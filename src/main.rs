@@ -1,4 +1,5 @@
 #![allow(dead_code)] // only until every module is wired
+mod agent;
 mod audit;
 mod config;
 mod dns;
@@ -6,12 +7,14 @@ mod engine;
 mod gui;
 mod jobs;
 mod lists;
+mod mcp;
 mod memes;
 mod net;
 mod nft;
 mod pages;
 mod shaper;
 mod sys;
+mod tools;
 mod web;
 mod wireguard;
 
@@ -20,7 +23,8 @@ use std::{env, fs, process::exit};
 const USAGE: &str = "slopwall: nftables firewall with a web GUI on a Unix socket
 
   slopwall load SETTINGS   load the saved rules (boot, and after the GUI stops)
-  slopwall gui SETTINGS    serve the GUI on $RUNTIME_DIRECTORY/gui.sock";
+  slopwall gui SETTINGS    serve the GUI on $RUNTIME_DIRECTORY/gui.sock
+  slopwall mcp             MCP server on stdio, for an AI client: it reads, and proposes drafts";
 
 fn settings(path: &str) -> Result<config::Settings, String> {
     let json = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
@@ -32,6 +36,7 @@ fn main() {
     let done = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["load", path] => settings(path).and_then(|s| engine::load(&s).map(drop)),
         ["gui", path] => settings(path).and_then(engine::Engine::start).and_then(|e| web::serve(e).map_err(|e| e.to_string())),
+        ["mcp"] => mcp::serve().map_err(|e| e.to_string()),
         _ => Err(USAGE.into()),
     };
     if let Err(e) = done {

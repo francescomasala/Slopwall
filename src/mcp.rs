@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::tools;
+use crate::{engine, tools};
 
 const MODERN: &str = "2026-07-28";
 /// Newest first: clients read this order as a preference.
@@ -141,7 +141,7 @@ fn dispatch(method: &str, params: &Value, session: &mut Option<&'static str>) ->
                 return Err(bad_params("arguments must be an object"));
             }
             std::thread::sleep(Duration::from_millis(50)); // the spec requires a rate limit: at most 20 calls per second
-            let outcome = tools::call(name, &args);
+            let outcome = tools::call(&tools::Socket(engine::socket()), name, &args);
             let is_error = outcome.is_err();
             let text = outcome.unwrap_or_else(|e| e);
             json!({"content": [{"type": "text", "text": text}], "isError": is_error})
