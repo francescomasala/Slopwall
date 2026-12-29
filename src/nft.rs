@@ -231,7 +231,8 @@ flush table inet slopwall\n";
     out + "  }\n" + &shaper::chain(cfg, s) + "}\n"
 }
 
-fn table() -> Result<Value, String> {
+/// Without what is in the sets.
+pub fn table() -> Result<Value, String> {
     sys::json(&["nft", "-j", "-t", "list", "table", "inet", "slopwall"])
 }
 

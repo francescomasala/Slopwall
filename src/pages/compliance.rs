@@ -1,5 +1,5 @@
 //! Evidence for some controls of ISO/IEC 27001:2022, Annex A. It checks this machine now, not the organisation, and it certifies nothing.
-use crate::{audit, chain, config::{Action, Ids, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, pages::history::{COPIED, day}, sys};
+use crate::{audit, chain, config::{Action, Ids, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, sys};
 use maud::{Html, html};
 use std::{fs, net::TcpStream, path::Path, sync::mpsc, thread, time::Duration};
 
@@ -81,7 +81,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         0 => good("Il caos è a 0: un blocco è un blocco."),
         n => bad(format!("Caos al {n}%: una regola di blocco può lasciare passare. Nessun blocco è garantito.")),
     });
-    let table = sys::json(&["timeout", "5", "nft", "-j", "list", "table", "inet", "slopwall"]).unwrap_or_default();
+    let table = nft::table().unwrap_or_default();
     let closed = |hook: &str| table["nftables"].as_array().into_iter().flatten().any(|o| o["chain"]["hook"] == hook && o["chain"]["policy"] == "drop");
     check("8.20", "Regole caricate", if closed("input") && closed("forward") { good("Le regole sono caricate e quello che nessuna regola permette viene bloccato.") }
         else { bad("Le regole non sono caricate, o il criterio di base lascia passare.") });
