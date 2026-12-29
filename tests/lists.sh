@@ -57,7 +57,7 @@ has "a web page is no list" "$(state html)" "pagina web"
 has "no valid line" "$(state junk)" "nemmeno un indirizzo"
 has "empty file" "$(state empty)" "nemmeno un indirizzo"
 for n in missing cut huge many html junk empty; do hasnt "$n: nothing in the kernel" "$(set_ $n)" "elements"; done
-has "a blocklist that dnsmasq could not carry" "$(cat "$tmp/lists/$(printf %s "$W/names2" | sha256sum | cut -d' ' -f1).json")" "il massimo è 500000"
+has "a blocklist with too many names" "$(cat "$tmp/lists/$(printf %s "$W/names2" | sha256sum | cut -d' ' -f1).json")" "il massimo è 500000"
 is "blocklist downloaded" "$(cat "$tmp/lists/$(printf %s "$W/names" | sha256sum | cut -d' ' -f1)")" "$(cat "$tmp/www/names")"
 
 echo 8.8.4.4 > "$tmp/www/good"; post $A do=update >/dev/null
