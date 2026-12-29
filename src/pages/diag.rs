@@ -275,9 +275,10 @@ pub fn capture(cx: &Ctx) -> Html {
 
 pub fn capture_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     let pcap = get(form, "do") == "pcap";
+    // A file without packets is a header of 24 bytes. A text without packets is an empty line.
+    let nothing = |out: &[u8]| if pcap { out.len() <= 24 } else { out.trim_ascii().is_empty() };
     let done = match capture_run(cx, form) {
-        // 24 bytes: the header of a file without packets.
-        Ok((_, out)) if out.len() <= if pcap { 24 } else { 0 } => Ok(html! { p { b { "Nessun pacchetto con questi filtri." } " Il cavo giura di aver fatto il possibile." } }),
+        Ok((_, out)) if nothing(&out) => Ok(html! { p { b { "Nessun pacchetto con questi filtri." } " Il cavo giura di aver fatto il possibile." } }),
         Ok((dev, out)) if pcap => return Ok(Reply::File(format!("cattura-{dev}.pcap"), out)),
         done => done.map(|(_, out)| shown(out)),
     };
