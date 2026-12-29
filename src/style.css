@@ -81,7 +81,7 @@ footer .badges { margin: 4px 0 12px; }
 .banner.dirty, .banner.hold { padding-top: 20px; background: repeating-linear-gradient(-45deg, var(--ink) 0 12px, var(--yellow) 0 24px) top / 100% 10px no-repeat, #fff3d1; }
 .banner.hold { background: repeating-linear-gradient(-45deg, var(--ink) 0 12px, var(--pink) 0 24px) top / 100% 10px no-repeat, #ffe9f3; }
 .banner.error { border-color: var(--block); border-left-width: 12px; background: #ffeaf0; }
-.banner form { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; } .banner label { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+.banner form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .banner .right { justify-content: flex-end; } .banner label { display: flex; align-items: center; gap: 8px; margin-right: auto; }
 .countdown { width: 100%; height: 26px; border: 0; display: block; } .hold .countdown { height: 38px; margin-bottom: 4px; }
 .secs { font: 29px/38px var(--pixel); } .secs b { font-weight: 400; padding: 0 8px; color: #fff; background: var(--hot); }
 .diff { max-height: 40vh; overflow-y: auto; margin: 6px 0 10px; padding: 0; list-style: none; }
@@ -99,7 +99,7 @@ button, .button { display: inline-block; min-height: 36px; padding: 5px 14px; bo
 button:hover, .button:hover { background: #fff; } button:active { border-style: inset; }
 .main { background: var(--slop); color: #fff; } .main:hover { background: #3b0a75; }
 button:disabled { opacity: .35; cursor: default; }
-.icon { display: inline-grid; place-items: center; width: 32px; min-height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: var(--deep); vertical-align: middle; }
+.icon { display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: var(--deep); vertical-align: middle; }
 .icon:hover:not(:disabled) { background: var(--violet); color: #fff; }
 .icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -126,6 +126,13 @@ button:disabled { opacity: .35; cursor: default; }
 form:has(.help input:not(:checked)) .hint { display: none; }
 
 /* Things the pages share */
+ul, ol { margin: 0 0 10px; padding-left: 22px; } .box li { margin-bottom: 4px; } .box li::marker { color: var(--hot); }
+fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
+.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 6px; }
+label.level { display: grid; justify-items: center; align-content: start; gap: 4px; padding: 10px 8px; text-align: center; border: 3px outset #c9a6ff; background: var(--row); } .level b { font: 32px/1 var(--pixel); } .level span { font-weight: 600; } .level small { color: var(--dim); font-size: 13px; }
+.level:has(:checked) { border-style: inset; background: var(--yellow); } .level:has(:checked) small { color: inherit; }
+.counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; } .counts li { margin: 0; padding: 3px 10px; background: var(--row); border: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.events { margin: 0; padding: 0; list-style: none; } .events li { margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); border-left: 6px solid var(--orange); overflow-wrap: anywhere; } .events li:nth-child(even) { background: var(--row); }
 .live { display: block; width: 100%; border: 0; } .h-s { height: 90px; } .h-m { height: 220px; } .h-l { height: 420px; }
 .output { margin: 0 0 10px; padding: 12px; overflow-x: auto; background: #031202; color: var(--mint); border: 3px inset var(--lime); font: 13px/1.5 var(--mono); }
 .warn { padding: 8px 12px; border: 3px dashed var(--block); background: #fff; }
@@ -154,7 +161,7 @@ form:has(.help input:not(:checked)) .hint { display: none; }
   .cards, .cards tbody { display: block; } .cards thead { display: none; }
   .cards tr { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 10px; border: 2px solid var(--line); }
   .cards td { border-bottom: 1px dotted var(--line); overflow-wrap: anywhere; } .cards td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--dim); }
-  .cards .commands { grid-column: 1 / -1; width: auto; border: 0; display: flex; justify-content: flex-end; gap: 6px; } .cards .commands .icon { width: 42px; min-height: 40px; } .cards .commands::before { margin: auto auto auto 0; }
+  .cards .commands { grid-column: 1 / -1; width: auto; border: 0; display: flex; justify-content: flex-end; gap: 6px; } .cards .commands .icon { min-width: 42px; min-height: 40px; } .cards .commands::before { margin: auto auto auto 0; }
 }
 
 /* Only decorations move, and only for those who did not ask for less. */
