@@ -1,4 +1,4 @@
-use crate::{audit, config::{Config, Wg}, gui::{Ctx, Pairs, Reply, ago, bytes, get, page, table}, pages::MENU, sys, wireguard};
+use crate::{audit, config::{Config, Wg}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, bytes, get, page, table}, pages::MENU, sys, wireguard};
 use maud::{Html, html};
 use qrcode::{Color, EcLevel, QrCode};
 use serde_json::json;
@@ -21,7 +21,7 @@ pub fn instances(cx: &Ctx) -> Html {
         @if let Err(e) = &live { p.warn role="alert" { b { "Stato sconosciuto: " } (e) "." } }
         (table(&["Istanza", "Interfaccia", "Stato", "Chiave pubblica"], &rows))
         ul {
-            li { "La chiave privata nasce qui, resta qui e nessuna pagina la mostra. È legata al nome: se rinomini l'istanza cambia, e i client vanno rifatti." }
+            li { "La chiave privata nasce qui, resta qui e nessuna pagina la mostra. È legata al nome: se rinomini l'istanza cambia, e i client vanno rifatti. Il backup della configurazione non la contiene: sta in " code { (state_dir().join("wg").display()) } "." }
             li { "Chi entra nel tunnel può usare il DNS e, se la regola finale lo permette, uscire su Internet. Per arrivare alla LAN serve una riga in " a href="/firewall/rules" { "Firewall: Regole" } "." }
             li { "Un peer con 0.0.0.0/0 può mandare di tutto, ma questo firewall continua a uscire dalla WAN." }
         }
