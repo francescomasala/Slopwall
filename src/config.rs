@@ -316,7 +316,7 @@ pub const SECTIONS: &[Section] = &[
     Section { key: "rules", title: "Firewall: Regole", one: "regola", cols: &["action", "iface", "proto", "src", "dst", "port", "schedule"], fields: &[
         ON, NAME,
         f("action", "Azione", Kind::Pick(ACTIONS), "drop", "Blocca tace, Rifiuta risponde subito di no"),
-        f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Management non c'è: SSH da lì è sempre aperto"),
+        f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
         f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""),
         f("src_not", "Inverti sorgente", Kind::Bool, "false", "Tutti tranne questa sorgente"), SRC,
         f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione"), DST, PORT, LOG,

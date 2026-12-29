@@ -129,6 +129,8 @@ flush table inet slopwall\n";
     let live = |r: &Rule| r.on && r.schedule.as_ref().is_none_or(|n| cfg.schedules.iter().zip(&active).any(|(s, on)| s.name == *n && *on));
     let rules: Vec<_> = cfg.rules.iter().enumerate().filter(|(_, r)| live(r)).collect();
     let from = |r: &Rule| match &*r.iface {
+        // A floating pass is for the inside networks: what opens from the Internet has to say so.
+        "any" if r.action == Action::Accept => Some(format!("iifname {insides} ")),
         "any" => Some(String::new()),
         z => cfg.dev(s, z).map(|d| format!("iifname \"{d}\" ")),
     };

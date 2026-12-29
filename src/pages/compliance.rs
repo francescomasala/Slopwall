@@ -87,7 +87,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         else { bad("Le regole non sono caricate, o il criterio di base lascia passare.") });
     check("8.20", "Porte aperte da Internet", {
         let what = |p: &Ports| if *p == Ports::Any { "tutte".to_string() } else { p.to_string() };
-        let rules: Vec<_> = c.rules.iter().filter(|r| r.on && r.action == Action::Accept && matches!(&*r.iface, "wan" | "any")).collect();
+        let rules: Vec<_> = c.rules.iter().filter(|r| r.on && r.action == Action::Accept && &*r.iface == "wan").collect();
         let mut open: Vec<String> = c.forwards.iter().filter(|f| f.on).map(|f| format!("porta {}", what(&f.port))).collect();
         open.extend(rules.iter().map(|r| format!("regola WAN, porte {}", what(&r.port))));
         open.extend(c.wg.iter().filter(|w| w.on).map(|w| format!("WireGuard {}", w.port)));
