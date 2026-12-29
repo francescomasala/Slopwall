@@ -16,7 +16,7 @@ ExecStart=/usr/bin/slopwall load /etc/slopwall/settings.json
 # Runs before the network starts, unlike OnFailure.
 ExecStopPost=/usr/lib/slopwall/closed
 StateDirectory=slopwall
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
