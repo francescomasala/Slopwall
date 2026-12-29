@@ -119,7 +119,7 @@ testers.runNixOSTest {
 
     with subtest("what the pages need, with the capabilities of the daemon"):
         for command in (
-            "ip link add wg-t type wireguard; tc qdisc add dev wg-t root handle 1: htb; tc qdisc add dev wg-t parent 1: fq_codel; ip link del wg-t",
+            "ip link add wg-t type wireguard; tc qdisc add dev wg-t root handle 1: htb; tc class add dev wg-t parent 1: classid 1:1 htb rate 1mbit; tc qdisc add dev wg-t parent 1:1 fq_codel; ip link del wg-t",
             "ip link add link lan0 name lan0.7 type vlan id 7; ip link del lan0.7",
             "journalctl -b -n 5 | grep .; conntrack -L; ping -c1 -W5 203.0.113.1; tcpdump --version; dig -v; traceroute --version; wg --version",
             "ss -Hltnup | grep -F sshd; ss -Hlunp | grep -F dnsmasq; findmnt -no SOURCE /; lsblk -J; nix-env -q",

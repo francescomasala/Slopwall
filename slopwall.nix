@@ -107,6 +107,7 @@ in
     # The routes and rules that slopwall adds are not networkd's to remove.
     systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
     systemd.network.wait-online.enable = false; # a firewall boots without cables too
+    services.resolved.settings.Resolve = { LLMNR = false; MulticastDNS = false; }; # only a client: no open ports on the networks
 
     services.timesyncd.enable = lib.mkDefault true; # certificates, schedules and the audit log need the right time
     services.journald.settings.Journal.Storage = "persistent";
