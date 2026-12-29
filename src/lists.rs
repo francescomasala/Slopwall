@@ -5,3 +5,8 @@ use crate::config::Net;
 pub fn nets(_url: &str) -> Vec<Net> {
     vec![]
 }
+
+/// Names of a list that was downloaded before. Empty if it never was.
+pub fn domains(_url: &str) -> Vec<crate::config::Host> {
+    vec![]
+}
