@@ -26,7 +26,7 @@ pub fn dashboard(cx: &Ctx) -> Html {
     let first = memes::pick(NEWS);
     html! { div.ticker aria-hidden="true" { p { @for m in memes::MARQUEE { (m) " ✨ " } } } div.widgets {
         section.box.wide.bay { h2 { a href="/interfaces/overview" { "Pannello frontale" } } (frame("ports", &format!("jacks r{rows}"))) }
-        (widget("Informazioni di sistema", "/reporting/health", "system", "tall", false))
+        (widget("Informazioni di sistema", "/reporting/health", "system", "info", false))
         section.box.span { h2 { "Lame Software" } (blades(cx)) }
         (widget("Traffico", "/reporting/traffic", "traffic", "tall", true))
         (widget("Gateway", "/system/gateways", "gateway", "mid", false))
