@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages, rulesets, suricata};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -219,6 +219,7 @@ fn banner(cx: &Ctx, v: &View, error: Option<&str>) -> Html {
             iframe.countdown src={ "/live/banner/" (id) "/" (seen) } title="Stato delle modifiche, dal vivo" tabindex="-1" {}
             @if let Some((_, _, by)) = &v.pending {
                 p { "Applicate da " b { (by) } ". Prova ad aprire una nuova sessione SSH: se non confermi, tornano le regole di prima." }
+                @if suricata::loading() { p { b { "Suricata sta ancora caricando le regole. " } "Quello che fermano si vedrà solo dopo, forse a prova già finita." } }
                 (changes(&v.active, &v.running))
                 // Conferma is not where Applica was: a double click must not skip the trial.
                 form method="post" action=(cx.path) { input type="hidden" name="id" value=(id); button.main name="do" value="confirm" { "Conferma" } " " button name="do" value="rollback" { "Annulla" } }
@@ -295,8 +296,13 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
         _ if bare(sec, old) == bare(sec, new) => false,
         "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
-        "blocklists" | "rulesets" => on(old),
-        "suricata" => new["on"] == false || new["mode"] == "ids" || new["zones"] == "wan",
+        "blocklists" => on(old),
+        // Whoever writes a collection decides what goes through. We know those of the catalog.
+        "rulesets" => on(old) || on(new) && rulesets::CATALOG.iter().all(|s| new["url"] != s.url),
+        "suricata" => {
+            let hours = |v: &Value| v["hours"].as_str().and_then(|h| h.parse::<u32>().ok());
+            new["on"] == false || new["mode"] == "ids" || new["zones"] == "wan" || hours(new) > hours(old)
+        }
         "domains" => on(old) || on(new) && new["to"] != "",
         "syslog" => on(old) || on(new),
         "cron" => on(new) && new["what"] == "reboot",
@@ -355,7 +361,7 @@ pub fn changes(from: &Config, to: &Config) -> Html {
         out.extend(gone.iter().map(|(n, r)| (weakens(sec, r, &Value::Null) && !is.contains(&was[*n]), false, html! { (sec.title) ". " b { "Toglie" } " riga " (n + 1) ": " (describe(sec, r)) })));
         let kept = |a: &[Vec<Value>], b: &[Vec<Value>]| a.iter().filter(|r| b.contains(r)).cloned().collect::<Vec<_>>();
         if kept(&was, &is) != kept(&is, &was) {
-            out.push((matches!(sec.key, "rules" | "outbound" | "forwards"), false, html! { (sec.title) ". " b { "Riordina" } " le righe: vale la prima che corrisponde" }));
+            out.push((matches!(sec.key, "rules" | "outbound" | "forwards" | "rulesets"), false, html! { (sec.title) ". " b { "Riordina" } " le righe: vale la prima che corrisponde" }));
         }
     }
     out.sort_by_key(|l| (!l.0, !l.1));

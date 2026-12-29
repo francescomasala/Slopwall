@@ -1,8 +1,8 @@
 //! Suricata: does it run, what does it read, what did it find. Its log holds text written by whoever sent the packets: cut and escaped here.
-use crate::{audit, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, bytes, get, num, table}, jobs, pages::fwlog::enc, rulesets, suricata, sys};
+use crate::{audit, config::{Config, odd}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, bytes, get, num, table}, jobs, memes, pages::fwlog::enc, rulesets, suricata, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, net::{IpAddr, SocketAddr}, ops::Range, time::Duration};
+use std::{collections::{HashMap, HashSet}, fs, io::{BufRead, BufReader}, net::{IpAddr, SocketAddr}, ops::Range, sync::Mutex, time::{Duration, SystemTime}};
 
 /// The filters look at this many alerts, a page shows this many.
 const READ: usize = 2000;
@@ -25,6 +25,9 @@ fn update(cx: &Ctx) -> Result<Reply, String> {
     if jobs::busy() {
         return Err("C'è già un download in corso: riprova tra poco".into());
     }
+    if !cx.e.view().running.suricata.on {
+        return Err("Suricata è spento: le raccolte si scaricano quando lo accendi e applichi".into());
+    }
     let _ = jobs::start(&cx.e, &cx.who, "lists").recv_timeout(Duration::from_secs(5));
     Ok(Reply::Go(cx.path.clone()))
 }
@@ -43,9 +46,10 @@ pub fn admin(cx: &Ctx) -> Html {
                 @else { span.block { "✖ non guarda il traffico" } }
                 @if let Some(phase) = s.phase { ". Adesso " (phase) ": con tante raccolte ci vuole qualche minuto" } "." }
             @if let Some(why) = &s.error { p.warn role="alert" {
-                b { "Non riuscito. " } bdi { (why) } "."
-                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall, su Omarchy si prende dall'AUR: " code { "yay -S suricata-nfqueue" } "." }
+                b { "Non riuscito. " } bdi { (why) } ". Si riprova da soli tra un'ora, o subito con «Riavvia Suricata»."
+                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall. Su Omarchy si prende dall'AUR: i passi sono in " code { "/usr/share/doc/slopwall/omarchy.md" } "." }
             } }
+            @if let Some(ago_) = suricata::behind().filter(|s| *s < 86400) { p.warn role="alert" { b { "Non sta al passo. " } "L'ultima volta " (ago(ago_)) " fa: quando succede, parte del traffico passa senza ispezione." } }
             @if s.running { (table(&["Da quando gira", "Quanto"], &[
                 ("Versione", html! { bdi { (s.version) } }),
                 ("Regole caricate", html! { (num(s.loaded)) }),
@@ -59,11 +63,12 @@ pub fn admin(cx: &Ctx) -> Html {
                 button name="do" value="update" { "Aggiorna le regole adesso" } " "
                 button name="do" value="restart" disabled[!c.on] { "Riavvia Suricata" }
             } }
-            p.hint { "Mentre Suricata riparte la rete continua a funzionare, ma per un minuto o due nessuno guarda dentro il traffico, e i contatori tornano a zero." }
+            p.hint { "Mentre Suricata riparte la rete continua a funzionare, ma per qualche minuto nessuno guarda dentro il traffico, e i contatori tornano a zero. Le connessioni già aperte vengono poi controllate solo in parte." }
         }
         section.box {
             h2 { "Prima di accenderlo" }
-            p.warn { b { "Con tutte le raccolte vuole circa 2,5 GB di RAM, e di più mentre le aggiorna. " } "Su una CPU vecchia la connessione rallenta: provala con Suricata acceso e spento. Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione." }
+            p.warn { b { "Con tutte le raccolte vuole circa 3 GB di RAM, e fino a 4,3 per qualche minuto quando le aggiorna. " } "Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione. Su una CPU vecchia può non stare al passo: allora parte del traffico passa senza ispezione, e questa pagina lo dice." }
+            p.hint { "Suricata legge traffico ostile, e per farlo ha bisogno di un permesso con cui chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi di WireGuard. Per questo gira senza essere root, chiusa in una cartella sua: è una porta in più, accendila se ti serve." }
             h3 { "Cosa può fare" }
             ul {
                 li { "Confronta il traffico con le regole delle " a href="/services/suricata/rulesets" { "raccolte" } " e con le " a href="/services/suricata/sigs" { "tue" } ", e scrive un " a href="/services/suricata/alerts" { "avviso" } " per ogni corrispondenza." }
@@ -72,25 +77,32 @@ pub fn admin(cx: &Ctx) -> Html {
             h3 { "Cosa non può fare" }
             ul {
                 li { "Aprire qualcosa. Vede solo il traffico che le regole del firewall fanno già passare, e può solo scartarlo." }
-                li { "Leggere il traffico cifrato, cioè quasi tutto. Di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro. Dentro WireGuard e le altre VPN non vede niente." }
+                li { "Leggere il traffico cifrato, cioè quasi tutto. Di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro. Dentro le VPN che attraversano il firewall non vede niente. Il traffico dei client WireGuard di slopwall invece lo vede in chiaro, anche quello verso Internet." }
                 li { "Riconoscere quello che nessuna regola descrive. Zero avvisi non vuol dire zero problemi." }
-                li { "Fermare la rete quando non gira: il traffico passa senza ispezione. Le regole del firewall valgono comunque." }
+                li { "Fermare la rete quando non gira: il traffico passa senza ispezione. Se si blocca, dopo mezzo minuto slopwall la ferma. Le regole del firewall valgono comunque." }
+                li { "Stare dietro a qualunque velocità. Quando non ce la fa il traffico in più passa senza ispezione, anche in modalità IPS." }
+                li { "Seguire una connessione fino in fondo: ne guarda il primo MB in ogni direzione." }
                 li { "Guardare Management, che non passa mai da qui, o il traffico tra due dispositivi della stessa rete, che non passa dal firewall." }
             }
         }
     }
 }
 
+/// Also for the page of the services.
+pub fn restart(cx: &Ctx) -> Result<Reply, String> {
+    if !cx.e.view().running.suricata.on {
+        return Err("Suricata è spento".into());
+    }
+    suricata::forget();
+    audit::log(&cx.who, "Riavviato Suricata");
+    cx.e.refresh_suricata()?;
+    Ok(Reply::Go(cx.path.clone()))
+}
+
 pub fn admin_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     match get(form, "do") {
         "update" => update(cx),
-        "restart" if !cx.e.view().running.suricata.on => Err("Suricata è spento".into()),
-        "restart" => {
-            // It reads all the rules before it is ready.
-            sys::run(&["systemctl", "restart", "--no-block", "slopwall-suricata.service"])?;
-            audit::log(&cx.who, "Riavviato Suricata");
-            Ok(Reply::Go(cx.path.clone()))
-        }
+        "restart" => restart(cx),
         _ => Err("Questo pulsante non esiste".into()),
     }
 }
@@ -100,9 +112,9 @@ const PAID: &[&str] = &["ET Pro (Proofpoint)", "Secureworks CTU: enhanced, malwa
 
 pub fn rulesets(cx: &Ctx) -> Html {
     let v = cx.e.view();
-    let state = |url: &str| html! { @match v.draft.rulesets.iter().find(|r| *r.url == *url) {
-        Some(r) if r.on => span.pass { "✔ accesa" },
-        Some(_) => span.none { "spenta" },
+    let state = |url: &str| html! { @match v.draft.rulesets.iter().filter(|r| *r.url == *url).map(|r| r.on).max() {
+        Some(true) => span.pass { "✔ accesa" },
+        Some(false) => span.none { "spenta" },
         None => span.block { "manca" },
     } };
     let news = |url: &str| {
@@ -135,7 +147,7 @@ pub fn rulesets(cx: &Ctx) -> Html {
             h2 { "Raccolte in abbonamento" }
             p { "Per queste servono un contratto o un account presso chi le scrive, quindi qui non ci sono:" }
             ul { @for name in PAID { li { (name) } } }
-            p.hint { "Se hai un abbonamento con un indirizzo di download tutto tuo, aggiungilo come raccolta. Attenzione: l'indirizzo contiene il codice e finisce nella configurazione, nei backup e nello storico." }
+            p.hint { "Se hai un abbonamento con un indirizzo di download tutto tuo, aggiungilo come raccolta. Attenzione: l'indirizzo contiene il codice e finisce nella configurazione, nei backup e nello storico, e la configurazione la legge anche l'agente AI." }
         }
     }
 }
@@ -159,9 +171,9 @@ pub fn rulesets_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 /// Shown to be copied. Checked with `suricata -T` by tests/suripages.sh, which reads them here.
 const EXAMPLES: [(&str, &str); 2] = [
     ("Avvisa quando un dispositivo della rete chiede un dominio, o un suo sottodominio:",
-        r#"alert dns $HOME_NET any -> any any (msg:"Dominio sospetto"; dns.query; dotprefix; content:".cattivo.example"; nocase; endswith; classtype:bad-unknown; sid:4030001; rev:1;)"#),
+        r#"alert dns $HOME_NET any -> any any (msg:"Dominio sospetto"; dns.query; dotprefix; content:".cattivo.example"; nocase; endswith; classtype:bad-unknown; sid:4030100; rev:1;)"#),
     ("Scarta le connessioni cifrate verso un sito, riconosciuto dal nome (scarta solo in modalità IPS):",
-        r#"drop tls $HOME_NET any -> $EXTERNAL_NET any (msg:"Sito vietato"; tls.sni; dotprefix; content:".vietato.example"; nocase; endswith; classtype:policy-violation; sid:4030002; rev:1;)"#),
+        r#"drop tls $HOME_NET any -> $EXTERNAL_NET any (msg:"Sito vietato"; tls.sni; dotprefix; content:".vietato.example"; nocase; endswith; classtype:policy-violation; sid:4030101; rev:1;)"#),
 ];
 
 pub fn sigs(_cx: &Ctx) -> Html {
@@ -171,9 +183,9 @@ pub fn sigs(_cx: &Ctx) -> Html {
             @for (what, rule) in EXAMPLES { p { (what) } pre.output tabindex="0" { (rule) } }
             ul {
                 li { "Una regola sta su una riga: azione, protocollo, sorgente, direzione, destinazione, poi le opzioni tra parentesi." }
-                li { b { "alert" } " avvisa, " b { "drop" } " scarta, " b { "reject" } " scarta e lo dice a chi chiama, " b { "pass" } " smette di guardare. Nessuna può far passare quello che il firewall blocca." }
-                li { b { "sid" } " è il numero della regola e deve essere unico. Da 4030000 a 4039999 sono liberi per le tue. Quando cambi una regola, aumenta " b { "rev" } "." }
-                li { code { "$HOME_NET" } " sono le reti interne, " code { "$EXTERNAL_NET" } " tutto il resto." }
+                li { b { "alert" } " avvisa, " b { "drop" } " scarta, " b { "pass" } " smette di guardare. Nessuna può far passare quello che il firewall blocca." }
+                li { b { "sid" } " è il numero della regola e deve essere unico. Da 4030100 a 4039999 sono liberi per le tue: i cento prima sono delle firme di slopwall. Quando cambi una regola, aumenta " b { "rev" } "." }
+                li { code { "$HOME_NET" } " sono le reti interne e l'indirizzo WAN del firewall, " code { "$EXTERNAL_NET" } " tutto il resto." }
             }
         }
         section.box {
@@ -197,27 +209,41 @@ pub fn alerts(cx: &Ctx) -> Html {
             label { "Testo " input name="text" value=(q("text")) size="16" autocomplete="off"; }
             span { button.main { "Filtra" } " " a.button href=(cx.path) { "Togli i filtri" } }
         }
-        iframe.live.h-l src=(with_filters(cx, "/live/suricata")) title="Avvisi di Suricata, dal vivo" tabindex="-1" {}
-        p.hint { "«Avvisato» vuol dire che il traffico è passato, «Scartato» che è stato fermato. Si cerca negli ultimi " (num(READ as u64)) " avvisi e se ne vedono al massimo " (SHOWN) "." }
+        iframe.live.h-l src=(with_filters(cx, "/live/suricata")) title="Avvisi di Suricata, dal vivo" {}
+        p.hint { "«Avvisato» vuol dire che il traffico è passato, «Scartato» che è stato fermato. Si cerca al massimo negli ultimi " (num(READ as u64)) " avvisi e se ne vedono " (SHOWN) "." }
         p.hint { "Un avviso non è una condanna: le regole sbagliano, e parte del testo la scrive chi manda i pacchetti. «Spegni» mette nella bozza una riga spenta in " a href="/services/suricata/sigs" { "Regole personali" } ": quella regola smette di avvisare e di bloccare quando applichi." }
     } }
 }
 
 fn sid(rule: &str) -> Option<u64> {
-    rule.rsplit_once("sid:")?.1.split(';').next()?.trim().parse().ok()
+    rulesets::sid(rule).map(u64::from)
 }
 
 /// Text of these rules and address of the collection they came from: the line that starts with # above them.
 fn rules(sids: &[u64]) -> HashMap<u64, (String, String)> {
-    let text = fs::read(state_dir().join("suricata/slopwall.rules")).unwrap_or_default();
-    let (mut from, mut found) = (String::new(), HashMap::new());
-    for line in String::from_utf8_lossy(&text).lines() {
-        match line.strip_prefix("# ") {
-            Some(url) => from = url.trim().to_string(),
-            None => if let Some(sid) = sid(line).filter(|s| sids.contains(s)) { found.insert(sid, (from.clone(), line.to_string())); },
+    type Known = HashMap<u64, Option<(String, String)>>;
+    // The file may have 90 MB, and the alerts come back every five seconds: what was found stays until the file changes.
+    static KNOWN: Mutex<Option<(SystemTime, Known)>> = Mutex::new(None);
+    let mut state = KNOWN.lock().unwrap();
+    let Ok((file, time)) = fs::File::open(state_dir().join("suricata/slopwall.rules")).and_then(|f| { let t = f.metadata()?.modified()?; Ok((f, t)) }) else { return HashMap::new() };
+    if !state.as_ref().is_some_and(|(t, known)| *t == time && known.len() < 5000) {
+        *state = Some((time, HashMap::new()));
+    }
+    let known = &mut state.as_mut().unwrap().1;
+    let missing: HashSet<u64> = sids.iter().copied().filter(|s| !known.contains_key(s)).collect();
+    if !missing.is_empty() {
+        known.extend(missing.iter().map(|s| (*s, None)));
+        let mut from = String::new();
+        for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            // `merge` writes the number last.
+            match line.strip_prefix("# ") {
+                Some(url) => from = url.trim().to_string(),
+                None => if let Some(sid) = line.strip_suffix(";)").and_then(|l| l.rsplit_once(" sid:")?.1.parse().ok()).filter(|s| missing.contains(s)) { known.insert(sid, Some((from.clone(), line.to_string()))); },
+            }
         }
     }
-    found
+    sids.iter().filter_map(|s| Some((*s, known.get(s)?.clone()?))).collect()
 }
 
 fn passes(cx: &Ctx, e: &Value) -> bool {
@@ -230,35 +256,45 @@ fn passes(cx: &Ctx, e: &Value) -> bool {
 
 pub fn alerts_live(cx: &Ctx) -> Html {
     let v = cx.e.view();
-    let list: Vec<_> = suricata::alerts(READ).into_iter().filter(|e| passes(cx, e)).take(SHOWN).collect();
+    let all = suricata::alerts(READ);
+    let back = all.last().map(when);
+    let list: Vec<_> = all.into_iter().filter(|e| passes(cx, e)).take(SHOWN).collect();
     let known = rules(&list.iter().filter_map(|e| e["alert"]["signature_id"].as_u64()).collect::<Vec<_>>());
-    let off: Vec<_> = v.draft.sigs.iter().filter(|s| !s.on).filter_map(|s| sid(&s.rule)).collect();
+    let off = |c: &Config, id: u64| { let mut rows = c.sigs.iter().filter(|s| sid(&s.rule) == Some(id)).peekable(); rows.peek().is_some() && rows.all(|s| !s.on) };
     let name = |url: &str| v.running.json["rulesets"].as_array().into_iter().flatten().find(|r| r["url"] == url).and_then(|r| r["name"].as_str()).unwrap_or(url).to_string();
     let end = |ip: &Value, port: &Value| match (ip.as_str().unwrap_or_default().parse::<IpAddr>(), port.as_u64()) {
         (Ok(ip), Some(p)) => html! { (SocketAddr::new(ip, p as u16)) },
         _ => html! { bdi { (cut(ip, 45)) } },
     };
-    let rows: Vec<_> = list.iter().map(|e| {
+    let row = |e: &Value| {
         let (a, id) = (&e["alert"], e["alert"]["signature_id"].as_u64().unwrap_or(0));
-        vec![
-            html! { (when(e)) },
-            html! { @match a["severity"].as_u64() { Some(1) => span.block { "▲ Alta" }, Some(2) => b { "Media" }, Some(3) => "Bassa", n => (n.map_or("?".into(), |n| n.to_string())) } },
-            html! { bdi { (cut(&a["signature"], 160)) } },
-            html! { bdi { (cut(&a["category"], 60)) } },
-            end(&e["src_ip"], &e["src_port"]),
-            end(&e["dest_ip"], &e["dest_port"]),
-            html! { (cut(&e["proto"], 12)) @if let Some(app) = e["app_proto"].as_str().filter(|p| *p != "failed") { ", " (app.chars().take(12).collect::<String>()) } },
-            if a["action"] == "blocked" { html! { span.block { "✖ Scartato" } } } else { html! { span.pass { "▶ Avvisato" } } },
-            html! { (id) @if let Some((from, _)) = known.get(&id) { br; bdi { (name(from)) } } },
-            html! { @if off.contains(&id) { "Spenta nella bozza" } @else if known.contains_key(&id) { button name="do" value={ "off:" (id) } aria-label={ "Spegni la regola " (id) } { "Spegni" } } @else { span.none { "–" } } },
-        ]
-    }).collect();
+        html! { tr {
+            td data-label="Quando" { (when(e)) }
+            td data-label="Esito" { @if a["action"] == "blocked" { span.block { "✖ Scartato" } } @else { span.pass { "▶ Avvisato" } } }
+            td data-label="Priorità" { @match a["severity"].as_u64() { Some(1) => span.block { "▲ Alta" }, Some(2) => b { "Media" }, Some(3) => "Bassa", n => (n.map_or("?".into(), |n| n.to_string())) } }
+            td data-label="Messaggio" { bdi { (cut(&a["signature"], 160)) } @if a["category"] != "" { br; small { bdi { (cut(&a["category"], 60)) } } } }
+            td data-label="Da" { (end(&e["src_ip"], &e["src_port"])) }
+            td data-label="A" { (end(&e["dest_ip"], &e["dest_port"])) }
+            td data-label="Protocollo" { (cut(&e["proto"], 12)) @if let Some(app) = e["app_proto"].as_str().filter(|p| *p != "failed") { ", " (app.chars().take(12).collect::<String>()) } }
+            td data-label="Regola" { (id) @if let Some((from, _)) = known.get(&id) { br; small { bdi { (name(from)) } } } }
+            td.commands data-label="Comandi" {
+                @if off(&v.running, id) { "Spenta" } @else if off(&v.draft, id) { "Spenta nella bozza" }
+                @else if known.contains_key(&id) { button name="do" value={ "off:" (id) } aria-label={ "Spegni la regola " (id) } { "Spegni" } } @else { span.none { "–" } }
+            }
+        } }
+    };
     html! {
         @if !v.running.suricata.on { p.warn { b { "Suricata è spento: " } "non arrivano avvisi nuovi." } }
+        @else if !suricata::awake() { p.warn role="alert" { b { "Adesso Suricata non guarda il traffico: " } "questi avvisi sono vecchi. Il perché è in " a href="/services/suricata" target="_top" { "Amministrazione" } "." } }
         // The answer is a whole page: it must not open in here.
         form method="post" action=(with_filters(cx, "/services/suricata/alerts")) target="_top" {
-            (table(&["Quando", "Priorità", "Messaggio", "Categoria", "Da", "A", "Protocollo", "Esito", "Regola", "Comandi"], &rows))
+            div.scroll { table.grid.cards {
+                thead { tr { @for h in ["Quando", "Esito", "Priorità", "Messaggio", "Da", "A", "Protocollo", "Regola", "Comandi"] { th scope="col" { (h) } } } }
+                tbody { @for e in &list { (row(e)) } }
+            } }
+            @if list.is_empty() { p.empty { b { "Niente da mostrare. " } (memes::pick(memes::EMPTY)) "." } }
         }
+        @if let Some(back) = back { p.hint { "Qui si cerca tra gli avvisi dal " (back) " in poi." } }
     }
 }
 
@@ -266,14 +302,12 @@ pub fn alerts_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     let id: u64 = get(form, "do").strip_prefix("off:").and_then(|n| n.parse().ok()).ok_or("Questo pulsante non esiste")?;
     let (_, rule) = rules(&[id]).remove(&id).ok_or(format!("La regola {id} non è più tra quelle in uso"))?;
     // The whole rule, not only its number: whoever turns the row on gets back what was there.
-    let rule: String = rule.trim().chars().map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
-    let name = rule.split_once("msg:\"").and_then(|r| r.1.split('"').next()).unwrap_or_default();
+    let rule: String = rule.trim().chars().map(|c| if odd(c) { '?' } else { c }).collect();
+    let name = rulesets::msg(&rule);
     cx.e.change(|draft| {
         let list = draft["sigs"].as_array_mut().unwrap();
-        match list.iter_mut().find(|r| r["rule"].as_str().and_then(sid) == Some(id)) {
-            Some(r) => r["on"] = json!(false),
-            None => list.push(json!({"on": false, "name": name, "rule": rule})),
-        }
+        let mut rows = list.iter_mut().filter(|r| r["rule"].as_str().and_then(sid) == Some(id)).peekable();
+        if rows.peek().is_some() { rows.for_each(|r| r["on"] = json!(false)) } else { list.push(json!({"on": false, "name": name, "rule": rule})) }
         Ok(())
     })?;
     Ok(Reply::Go(with_filters(cx, &cx.path)))
@@ -292,7 +326,9 @@ mod tests {
 
     #[test]
     fn number_of_a_rule() {
-        assert_eq!(sid(EXAMPLES[0].1), Some(4030001));
+        assert_eq!(sid(EXAMPLES[0].1), Some(4030100));
+        // Whoever copies an example must not switch off one of our own rules: a personal one takes the place of the one with its number.
+        for (_, rule) in EXAMPLES { assert!(!include_str!("../../rules/slopwall.rules").contains(&format!("sid:{};", sid(rule).unwrap()))); }
         assert_eq!(sid(r#"alert tcp any any -> any any (msg:"x"; content:"sid:9;"; sid: 12 ; rev:1;)"#), Some(12));
         assert_eq!([sid("# niente"), sid("alert (sid:x;)")], [None, None]);
     }

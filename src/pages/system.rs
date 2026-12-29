@@ -1,5 +1,5 @@
 //! Sistema, Ora di rete, Alimentazione: what the Linux under the firewall is and does.
-use crate::{audit, config::{Kind, section}, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, output, table}, sys};
+use crate::{audit, config::{Kind, section}, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, output, table}, pages, suricata, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, os::unix::fs::MetadataExt, path::{Path, PathBuf}, sync::Mutex, thread, time::Duration};
 
@@ -187,6 +187,7 @@ pub fn services_live(_cx: &Ctx) -> Html {
         let since = get("StateChangeTimestampMonotonic").parse::<f64>().ok().filter(|t| *t > 0.0).map(|t| ago((up - t / 1e6).max(0.0) as u64));
         vec![html! { b { (name) } }, match (get("ActiveState"), get("SubState")) {
             ("active", "exited") => html! { span.pass { "✔ fatto" } },
+            ("active", _) if *name == "slopwall-suricata" && !suricata::awake() => html! { "si sta avviando, non guarda ancora" },
             ("active", _) => html! { span.pass { "▶ in funzione" } },
             ("failed", _) => html! { span.block { "✖ guasto" } },
             ("inactive", _) => html! { span.none { "■ fermo" } },
@@ -225,6 +226,9 @@ pub fn services_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     let (act, label) = acts.iter().find(|a| a.0 == act).ok_or(format!("Questo comando per {unit} non c'è"))?;
     if *unit == "slopwall-gui" {
         return Ok(later(cx, "Riavvio della GUI", &["systemctl", "restart", "--no-block", "slopwall-gui"]));
+    }
+    if *unit == "slopwall-suricata" {
+        return pages::suricata::restart(cx);
     }
     audit::log(&cx.who, &format!("{label} {unit}"));
     sys::run(&["systemctl", act, unit])?;

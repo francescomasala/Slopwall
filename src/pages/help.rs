@@ -14,7 +14,8 @@ pub fn license(_cx: &Ctx) -> Html {
     html! {
         section.box {
             h2 { "La licenza vera" }
-            p.warn { b { "Non c'è ancora. " } "Nel repository di slopwall manca un file di licenza: finché non arriva, il codice resta di chi l'ha scritto e nessuno ha il permesso di ridistribuirlo o modificarlo." }
+            p { b { "MIT. " } "Puoi usare, copiare, modificare e ridistribuire slopwall, anche per lavoro. Devi solo lasciare questo testo, con il nome di chi l'ha scritto. Garanzie: nessuna." }
+            pre.output tabindex="0" { (include_str!("../../LICENSE")) }
         }
         section.box {
             h2 { "Cose di altri, con grazie" }
@@ -99,7 +100,7 @@ pub fn docs(cx: &Ctx) -> Html {
             h2 { "Da sapere prima di fidarsi" }
             ul {
                 li { b { "Caos. " } "Sopra lo 0 un blocco non è una garanzia: ogni tanto una connessione vietata passa. Se il blocco conta, metti " a href="/firewall/chaos" { "il caos a 0" } "." }
-                li { b { "Intrusioni. " } "Il rilevamento guarda indirizzi, porte e frequenza sulla WAN. Dentro i pacchetti guarda solo " a href="/services/suricata" { "Suricata" } ", se lo accendi: vuole circa 2 GB di RAM e non legge il traffico cifrato." }
+                li { b { "Intrusioni. " } "Il rilevamento guarda indirizzi, porte e frequenza sulla WAN. Dentro i pacchetti guarda solo " a href="/services/suricata" { "Suricata" } ", se lo accendi: con tutte le raccolte vuole circa 3 GB di RAM, e non legge il traffico cifrato." }
                 li { b { "Agente e MCP. " } "Possono solo scrivere nella bozza. Applicare e confermare tocca a una persona: tu." }
                 li { b { "LAN. " } "slopwall distribuisce indirizzi con DHCP. Non collegare la sua porta LAN a una rete che ha già un server DHCP, quella del Congress compresa: lì è vietato e lasceresti a piedi i vicini." }
             }

@@ -21,7 +21,7 @@ RuntimeDirectoryMode=0750
 StateDirectory=slopwall
 # Rotates the DNS log. Optional: without the folder ExecCondition fails, and systemd takes that for a no.
 ReadWritePaths=-/var/lib/slopwall-dns
-# Without memory it is the test of Suricata's rules that dies, not the GUI.
+# A command that dies for want of memory does not take the GUI along.
 OOMPolicy=continue
 # RAW: ping and packet capture. The last two: `ss -p`, to name the program behind an open port.
 # Restarting services and rebooting go through systemd, and the journal belongs to root.

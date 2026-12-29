@@ -1,14 +1,14 @@
 # The pages of Suricata: hostile alerts, switching a rule off, collections. Needs python3, and suricata for the examples.
-mkdir -p "$tmp/suricata"
+mkdir -p "$tmp/suricata/run"
 url=$(grep -o 'https://[^"]*' src/rulesets.rs | head -1)
 sid() { grep -o "off:[0-9]*" <<<"$1" | sort -u | tr '\n' ' '; }
-python3 - "$tmp/suricata/eve.json" <<'P'
+python3 - "$tmp/suricata/run/eve.json" <<'P'
 import json, sys
 def alert(second, sid, priority, action, text, src): return json.dumps({"timestamp": f"2026-12-29T14:10:0{second}.123456+0100", "event_type": "alert", "src_ip": src, "src_port": 4000, "dest_ip": "10.91.0.2", "dest_port": 80,
     "proto": "TCP", "app_proto": "http", "alert": {"action": action, "signature_id": sid, "signature": text, "category": "<i>prova</i>", "severity": priority}})
 open(sys.argv[1], "w").write("\n".join([alert(1, 2000001, 1, "blocked", "cattivo", "10.92.0.31"), alert(2, 2000002, 3, "allowed", "<script>x</script>" + "A" * 5000, "<b>1</b>"), '{"event_type":"alert"}', '{"rotto']))
 P
-printf 'alert tcp any any -> any any (msg:"mia"; sid:4030001; rev:1;)\n# %s\nalert tcp any any -> any any (msg:"cattivo"; sid:2000001; rev:3;)\nalert tcp any any -> any any (msg:"altro"; sid:2000002; rev:1;)\n' "$url" > "$tmp/suricata/slopwall.rules"
+printf 'alert tcp any any -> any any (msg:"mia"; rev:1; sid:4030001;)\n# %s\nalert tcp any any -> any any (msg:"cattivo"; rev:3; sid:2000001;)\nalert tcp any any -> any any (msg:"altro"; rev:1; sid:2000002;)\n' "$url" > "$tmp/suricata/slopwall.rules"
 gui
 code "$U/live/suricata" >/dev/null; page=$(cat "$tmp/out")
 has "alert: time" "$page" "29/12/2026 14:10:01"

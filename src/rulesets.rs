@@ -1,14 +1,24 @@
-//! Rule collections for Suricata: which ones exist, how they are downloaded and turned into one file.
-//! The downloads sit next to the other lists, as they came. `compile` reads them again every time something changed.
-use crate::{config::{Config, Ids, OnMatch}, engine::state_dir, lists, sys};
+//! Rule collections for Suricata: which ones exist, how they are downloaded, checked and turned into one file.
+//! The downloads sit next to the other lists, as they came. Whoever writes them is a stranger: a rule is taken apart
+//! and written again from its parts, so that Suricata cannot read in it what this code did not see.
+use crate::{config::{Config, Ids, OnMatch}, engine::state_dir, lists, suricata, sys};
 use flate2::read::MultiGzDecoder;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fs, io::Read, path::PathBuf, sync::Mutex, time::Duration};
+use std::{borrow::Cow, collections::{HashMap, HashSet}, fs, io::{BufWriter, Read, Write}, ops::Range, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
 
 const MAX_BYTES: u64 = 60_000_000;
 /// All the files of an archive together: the largest one that exists holds 70 MB.
-const MAX_UNPACKED: u64 = 250_000_000;
+const MAX_UNPACKED: u64 = 150_000_000;
+/// The largest collection has 57.000.
+const MAX_RULES: usize = 200_000;
+/// As long as a rule may be. The longest that exists has 4500 bytes, and Suricata reads a line in pieces of 8191.
+pub const MAX_RULE: usize = 8000;
+/// Rules that Suricata checks at once. For 20.000 it needs half a GB, for all of them together more than 6.
+const PORTION: usize = 20_000;
+/// A check that failed is tried again after an hour: maybe the memory was short.
+const AGAIN: u64 = 3600;
 const OWN: &str = include_str!("../rules/slopwall.rules");
 
 pub struct Source {
@@ -63,137 +73,354 @@ fn hex(data: impl AsRef<[u8]>) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Files of a download by name, without their folder. A .rules file on its own has no name.
-fn unpack(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if !raw.starts_with(&[0x1f, 0x8b]) {
-        return Ok(vec![(".rules".into(), raw.to_vec())]);
-    }
-    let (mut tar, mut files) = (vec![], vec![]);
-    MultiGzDecoder::new(raw).take(MAX_UNPACKED + 1).read_to_end(&mut tar).map_err(|e| format!("Archivio rotto: {e}"))?;
-    if tar.len() as u64 > MAX_UNPACKED {
-        return Err(format!("L'archivio aperto supera i {} MB", MAX_UNPACKED / 1_000_000));
-    }
-    let mut rest = &tar[..];
-    while let Some((head, body)) = rest.split_at_checked(512).filter(|(h, _)| h[0] != 0) {
-        let text = |r: std::ops::Range<usize>| String::from_utf8_lossy(&head[r]).trim_matches(['\0', ' ']).to_string();
-        let size = usize::from_str_radix(&text(124..136), 8).ok().filter(|n| *n <= body.len()).ok_or("Archivio rotto: non è un .tar.gz")?;
-        if matches!(head[156], b'0' | 0) {
-            files.push((text(0..100).rsplit('/').next().unwrap().to_string(), body[..size].to_vec()));
-        }
-        rest = body.get(size.next_multiple_of(512)..).unwrap_or(&[]);
-    }
-    Ok(files)
+/// A new version of this file may read or write the rules in another way.
+fn version() -> &'static str {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| hex([OWN, include_str!("rulesets.rs")].concat()))
 }
 
-/// The rules in use of a file: action and the rest. Those commented out stay out.
-fn rules(text: &str) -> Vec<(String, String)> {
-    text.replace("\\\r\n", "").replace("\\\n", "").lines().filter_map(|l| {
-        let (action, rest) = l.trim().split_once(char::is_whitespace)?;
-        (["alert", "drop", "reject", "rejectsrc", "rejectdst", "rejectboth", "pass"].contains(&action) && rest.ends_with(')')).then(|| (action.into(), rest.trim_start().into()))
-    }).collect()
+/// What marks the files, lists and names of a collection.
+fn id(url: &str) -> String {
+    hex(url)[..8].into()
 }
 
-/// `key: value` pairs between the brackets. A ; inside a value has a \ before it.
-fn options(rest: &str) -> Vec<(&str, &str)> {
-    let (Some(from), Some(to)) = (rest.find('('), rest.rfind(')')) else { return vec![] };
-    let (body, mut at, mut escaped, mut out) = (&rest[from + 1..to], 0, false, vec![]);
-    for (n, c) in body.char_indices() {
-        if c == ';' && !escaped {
-            let (key, value) = body[at..n].split_once(':').unwrap_or((&body[at..n], ""));
-            out.push((key.trim(), value.trim()));
-            at = n + 1;
+/// The files of a download: one piece of memory, and where in it each of them is.
+struct Files {
+    all: Vec<u8>,
+    /// Names come without their folder. A .rules file on its own has none.
+    at: Vec<(String, Range<usize>)>,
+}
+
+impl Files {
+    fn open(raw: Vec<u8>) -> Result<Self, String> {
+        if !raw.starts_with(&[0x1f, 0x8b]) {
+            return Ok(Files { at: vec![(".rules".into(), 0..raw.len())], all: raw });
         }
-        escaped = c == '\\' && !escaped;
+        let mut all = vec![];
+        MultiGzDecoder::new(&raw[..]).take(MAX_UNPACKED + 1).read_to_end(&mut all).map_err(|e| format!("Archivio rotto: {e}"))?;
+        if all.len() as u64 > MAX_UNPACKED {
+            return Err(format!("L'archivio aperto supera i {} MB", MAX_UNPACKED / 1_000_000));
+        }
+        let (mut at, mut here) = (vec![], 0);
+        while let Some(head) = all.get(here..here + 512).filter(|h| h[0] != 0) {
+            let text = |r: Range<usize>| String::from_utf8_lossy(&head[r]).trim_matches(['\0', ' ']).to_string();
+            let from = here + 512;
+            let size = usize::from_str_radix(&text(124..136), 8).ok().filter(|n| *n <= all.len() - from).ok_or("Archivio rotto: non è un .tar.gz")?;
+            if matches!(head[156], b'0' | 0) {
+                at.push((text(0..100).rsplit('/').next().unwrap().to_string(), from..from + size));
+            }
+            if at.len() > 10_000 {
+                return Err("L'archivio ha troppi file".into());
+            }
+            here = from + size.next_multiple_of(512);
+        }
+        Ok(Files { all, at })
     }
-    out
+
+    fn get(&self, name: &str) -> Option<&[u8]> {
+        self.at.iter().find(|f| f.0 == name).map(|f| &self.all[f.1.clone()])
+    }
+
+    /// Hands over the lines that hold a rule. Those commented out stay out.
+    fn each(&self, mut f: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+        for (_, at) in self.at.iter().filter(|f| f.0.ends_with(".rules")) {
+            let mut text = String::from_utf8_lossy(&self.all[at.clone()]);
+            // A rule may go on in the next line.
+            if text.contains("\\\n") || text.contains("\\\r\n") {
+                text = Cow::Owned(text.replace("\\\r\n", "").replace("\\\n", ""));
+            }
+            text.lines().map(str::trim).filter(|l| l.split(BLANK).next().is_some_and(|a| ACTIONS.contains(&a))).try_for_each(&mut f)?;
+        }
+        Ok(())
+    }
+
+    fn count(&self) -> usize {
+        let mut n = 0;
+        let _ = self.each(|_| { n += 1; Ok(()) });
+        n
+    }
+}
+
+const BLANK: [char; 2] = [' ', '\t'];
+const ACTIONS: [&str; 7] = ["alert", "drop", "reject", "rejectsrc", "rejectdst", "rejectboth", "pass"];
+
+/// The parts of a rule, cut where Suricata cuts them.
+struct Rule<'a> {
+    action: &'a str,
+    /// Protocol, source, port, direction, destination, port.
+    head: Vec<&'a str>,
+    /// Without the number, which may change.
+    options: Vec<(&'a str, &'a str)>,
+    sid: u32,
+}
+
+impl<'a> Rule<'a> {
+    fn parse(line: &'a str) -> Result<Self, String> {
+        let form = || "serve la forma: azione protocollo sorgente porta -> destinazione porta (opzioni)".to_string();
+        if line.len() > MAX_RULE {
+            return Err(format!("è più lunga di {MAX_RULE} caratteri"));
+        }
+        // At a zero byte Suricata stops reading.
+        if line.contains(|c: char| c.is_control() && c != '\t') {
+            return Err("contiene caratteri che non si vedono".into());
+        }
+        let (action, mut rest) = line.trim().split_once(BLANK).filter(|r| ACTIONS.contains(&r.0)).ok_or_else(form)?;
+        let mut head = vec![];
+        for _ in 0..6 {
+            rest = rest.trim_start_matches(BLANK);
+            // A list in square brackets may have blanks.
+            let mut depth = 0;
+            let end = rest.find(|c| { depth += (c == '[') as i32 - (c == ']') as i32; depth <= 0 && BLANK.contains(&c) }).ok_or_else(form)?;
+            head.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        // Without the bracket Suricata would take what follows for options all the same.
+        if head.iter().any(|w| w.contains(['(', ')', ';', '"', '\\'])) || !rest.trim_start_matches(BLANK).starts_with('(') {
+            return Err(form());
+        }
+        let mut rest = rest.trim_matches([' ', '\t', '(', ')']);
+        let (mut options, mut sids) = (vec![], vec![]);
+        while !rest.is_empty() {
+            // A ; ends the option unless there is a \ right before it, whatever comes before that.
+            let end = rest.match_indices(';').map(|m| m.0).find(|n| !rest[..*n].ends_with('\\')).ok_or("dopo ogni opzione serve un ;")?;
+            let (key, value) = rest[..end].split_once(':').unwrap_or((&rest[..end], ""));
+            let (key, value) = (key.trim_matches(BLANK), value.trim_matches(BLANK));
+            // Without the blank that stood there it would hide the ;
+            if key.ends_with('\\') || value.ends_with('\\') {
+                return Err("un'opzione finisce con \\".into());
+            }
+            if key.eq_ignore_ascii_case("sid") { sids.push(value) } else { options.push((key, value)) }
+            rest = rest[end + 1..].trim_start_matches(BLANK);
+        }
+        // "sid:7 rev:1;": 14.000 rules of a well known collection forget the ; in between, and Suricata would take none of them.
+        let sid = match sids[..] { [one] => one.split(BLANK).next().unwrap().parse().ok().filter(|n| *n > 0), _ => None }.ok_or("serve un sid, uno solo")?;
+        Ok(Rule { action, head, options, sid })
+    }
+
+    /// To Suricata the case of a name does not matter.
+    fn option(&self, name: &str) -> Option<&'a str> {
+        self.options.iter().find(|o| o.0.eq_ignore_ascii_case(name)).map(|o| o.1)
+    }
+
+    fn msg(&self) -> &'a str {
+        self.option("msg").unwrap_or_default().trim_matches('"')
+    }
+
+    /// It only takes note of something for another rule.
+    fn quiet(&self) -> bool {
+        self.options.iter().any(|(k, v)| k.eq_ignore_ascii_case("noalert") || k.eq_ignore_ascii_case("flowbits") && *v == "noalert")
+    }
+
+    /// The option that may not be used here, if there is one. A rule warns, drops or, a personal one, lets pass: it runs no programs,
+    /// writes no files, changes no packets and does not make Suricata look away.
+    fn forbidden(&self) -> Option<&'a str> {
+        self.options.iter().find(|(key, value)| match &*key.to_ascii_lowercase() {
+            "replace" | "bypass" | "nfq_set_mark" | "config" => true,
+            "dataset" => value.split(',').any(|part| ["save", "state"].contains(&part.trim().split(BLANK).next().unwrap())),
+            k => k.starts_with("lua"),
+        }).map(|o| o.0)
+    }
+
+    /// The files that it loads.
+    fn lists(&self) -> Vec<&'a str> {
+        self.options.iter().flat_map(|(key, value)| match &*key.to_ascii_lowercase() {
+            "filemd5" | "filesha1" | "filesha256" => vec![value.trim_start_matches(['!', ' '])],
+            "dataset" | "datarep" => value.split(',').filter_map(|part| part.trim().strip_prefix("load ")).map(str::trim).collect(),
+            _ => vec![],
+        }).collect()
+    }
+
+    /// The same for the same rule, whatever its action and its number.
+    fn print(&self) -> String {
+        hex(format!("{:?} {:?}", self.head, self.options))[..16].into()
+    }
+
+    /// As a line for Suricata. Lists are in `folder`, their names and those of the datasets start with the mark of the collection:
+    /// to Suricata a dataset with the name of another one is the other one.
+    fn write(&self, action: &str, sid: u32, folder: &Path, id: &str) -> String {
+        let list = |f: &str| folder.join(format!("{id}-{}", f.rsplit('/').next().unwrap())).display().to_string();
+        let mut line = format!("{action} {} (", self.head.join(" "));
+        for (key, value) in &self.options {
+            line += key;
+            if !value.is_empty() {
+                line.push(':');
+                line += &match &*key.to_ascii_lowercase() {
+                    "filemd5" | "filesha1" | "filesha256" => { let f = value.trim_start_matches(['!', ' ']); format!("{}{}", if value.starts_with('!') { "!" } else { "" }, list(f)) }
+                    k @ ("dataset" | "datarep") => value.split(',').map(str::trim).enumerate().map(|(n, part)| match part.strip_prefix("load ") {
+                        Some(f) => format!("load {}", list(f.trim())),
+                        None if n == (k == "dataset") as usize => format!("{id}-{}", &hex(part)[..16]),
+                        None => part.into(),
+                    }).collect::<Vec<_>>().join(","),
+                    _ => value.to_string(),
+                };
+            }
+            line += "; ";
+        }
+        line + &format!("sid:{sid};)")
+    }
+}
+
+/// The number of a rule.
+pub fn sid(rule: &str) -> Option<u32> {
+    Rule::parse(rule).ok().map(|r| r.sid)
+}
+
+/// What a rule says when it warns.
+pub fn msg(rule: &str) -> String {
+    Rule::parse(rule).map(|r| r.msg().to_string()).unwrap_or_default()
+}
+
+/// A personal rule as Suricata will get it, or why it will not.
+pub fn personal(rule: &str) -> Result<String, String> {
+    let r = Rule::parse(rule)?;
+    if let Some(what) = r.forbidden() {
+        return Err(format!("«{what}» qui non si può usare: una regola avvisa, scarta o lascia stare, non cambia i pacchetti e non lancia programmi"));
+    }
+    if r.action.starts_with("reject") {
+        return Err("qui Suricata non può rispondere a chi chiama: usa «drop» al posto di «reject»".into());
+    }
+    // The lists of the collections are fine: a rule that the button «Spegni» copied has one, and the collection has the rule.
+    if r.lists().iter().any(|f| !Path::new(f).starts_with(dir().join("lists"))) {
+        return Err("una regola personale non può caricare una lista: metti regola e lista in un archivio .tar.gz e aggiungilo alle raccolte".into());
+    }
+    Ok(r.write(r.action, r.sid, Path::new(""), "mia"))
+}
+
+/// What Suricata said about the copy of a collection that is in use.
+#[derive(Serialize, Deserialize, Default)]
+struct Vetted {
+    key: String,
+    time: u64,
+    error: Option<String>,
+    refused: HashSet<String>,
+}
+
+fn vetted_file(url: &str) -> PathBuf {
+    dir().join("vetted").join(id(url))
+}
+
+/// Another copy, another Suricata or another slopwall: check it again.
+fn vet_key(url: &str) -> Option<String> {
+    let of = |p: &Path| fs::metadata(p).map(|m| (m.len(), m.modified().ok())).ok();
+    let program = suricata::program();
+    Some(hex(format!("{:?} {program:?} {:?} {}", of(&lists::file(url))?, program.as_deref().map(of), version())))
+}
+
+/// None: there is no copy, or Suricata has not seen it yet.
+fn vetted(url: &str) -> Option<Vetted> {
+    let v: Vetted = serde_json::from_slice(&fs::read(vetted_file(url)).ok()?).ok()?;
+    (v.key == vet_key(url)? && (v.error.is_none() || sys::now() < v.time + AGAIN)).then_some(v)
+}
+
+/// Suricata tries the rules of a collection, and says which ones it does not take. All of them take minutes: never call it with the engine locked.
+fn vet(url: &str) -> Result<HashSet<String>, String> {
+    let files = Files::open(fs::read(lists::file(url)).map_err(|e| e.to_string())?)?;
+    let (folder, id) = (dir().join("trial"), id(url));
+    let _ = fs::remove_dir_all(&folder);
+    let write = |name: &str, data: &[u8]| fs::create_dir_all(&folder).and_then(|()| fs::write(folder.join(name), data)).map_err(|e| format!("{}: {e}", folder.display()));
+    let (mut refused, mut lines, mut prints) = (HashSet::new(), String::new(), vec![]);
+    let mut portion = |lines: &mut String, prints: &mut Vec<String>| {
+        write("trial.rules", lines.as_bytes())?;
+        for n in suricata::refused("trial/trial.rules", lines)? {
+            refused.insert(std::mem::take(&mut prints[n]));
+        }
+        lines.clear();
+        prints.clear();
+        Ok::<_, String>(())
+    };
+    let mut written = HashSet::new();
+    let done = files.each(|line| {
+        let Ok(rule) = Rule::parse(line) else { return Ok(()) };
+        if rule.action == "pass" || rule.forbidden().is_some() || !put_lists(&rule, &files, &mut written, |name, data| write(&format!("{id}-{name}"), data))? {
+            return Ok(());
+        }
+        lines += &rule.write("alert", prints.len() as u32 + 1, &folder, &id);
+        lines.push('\n');
+        prints.push(rule.print());
+        if prints.len() == PORTION { portion(&mut lines, &mut prints) } else { Ok(()) }
+    }).and_then(|()| if prints.is_empty() { Ok(()) } else { portion(&mut lines, &mut prints) });
+    let _ = fs::remove_dir_all(&folder);
+    done.map(|()| refused)
+}
+
+/// Writes the lists that a rule loads, each of them once. False if one of them did not come with the collection.
+fn put_lists(rule: &Rule, files: &Files, written: &mut HashSet<String>, mut put: impl FnMut(&str, &[u8]) -> Result<(), String>) -> Result<bool, String> {
+    for f in rule.lists() {
+        let name = f.rsplit('/').next().unwrap();
+        let good = !name.is_empty() && name.len() <= 100 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        let Some(data) = files.get(name).filter(|_| good) else { return Ok(false) };
+        if written.insert(name.to_string()) {
+            put(name, data)?;
+        }
+    }
+    Ok(true)
 }
 
 /// Why rules were left out, and how many.
 #[derive(Default)]
-struct Out { double: usize, pass: usize, files: usize, refused: usize }
+struct Out { double: usize, pass: usize, barred: usize, refused: usize }
 
-/// What changes the result: only then is there work to do.
-fn key(cfg: &Config) -> String {
-    let refused = fs::read(dir().join("refused")).unwrap_or_default();
-    let of = |r: &crate::config::Ruleset| format!("{} {} {:?}\n", &*r.url, r.action, fs::metadata(lists::file(&r.url)).and_then(|m| m.modified()).ok());
-    let sigs: String = cfg.sigs.iter().map(|r| format!("{} {}\n", r.on, &*r.rule)).collect();
-    hex([hex(OWN), cfg.suricata.mode.to_string(), cfg.rulesets.iter().filter(|r| r.on).map(of).collect(), sigs, hex(refused)].join("\n"))
-}
-
-impl Config {
-    fn suricata_sigs(&self) -> impl Iterator<Item = &str> {
-        self.sigs.iter().filter(|r| r.on).map(|r| &*r.rule)
-    }
-}
-
-/// All the rules in one text, without those that Suricata refused before, and the lists that they load.
-fn merge(cfg: &Config) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
-    let refused: HashSet<String> = fs::read_to_string(dir().join("refused")).unwrap_or_default().lines().map(Into::into).collect();
-    let (ips, mut seen, mut text, mut files, mut out, mut count) = (cfg.suricata.mode == Ids::Ips, HashSet::new(), String::new(), BTreeMap::new(), Out::default(), 0);
-    // Personal rules first: they win over a download with the same sid.
-    let personal = cfg.suricata_sigs().collect::<Vec<_>>().join("\n");
-    // A personal row that is off takes the downloaded rule with its sid away: that is how a person silences one for good.
-    let off: HashSet<u32> = cfg.sigs.iter().filter(|r| !r.on).filter_map(|r| options(&r.rule).iter().find(|o| o.0 == "sid")?.1.parse().ok()).collect();
-    let mut all = vec![("", None, vec![(".rules".to_string(), personal.into_bytes())]), ("slopwall", Some(false), vec![(".rules".to_string(), OWN.as_bytes().to_vec())])];
-    all.extend(cfg.rulesets.iter().filter(|r| r.on).filter_map(|r| {
-        let raw = fs::read(lists::file(&r.url)).ok()?;
-        Some((&*r.url, Some(ips && r.action == OnMatch::Drop), unpack(&raw).ok()?))
-    }));
-    for (from, block, content) in all {
-        // The alerts page reads here which collection a rule came from.
-        if !from.is_empty() { text += &format!("# {from}\n") }
-        let id = hex(from)[..8].to_string();
-        let lists: HashMap<&str, &Vec<u8>> = content.iter().map(|(n, d)| (n.as_str(), d)).collect();
-        for (action, mut rest) in content.iter().filter(|(n, _)| n.ends_with(".rules")).flat_map(|(_, d)| rules(&String::from_utf8_lossy(d))) {
-            let (mut sid, mut quiet, mut wants, mut unusable) = (None, false, vec![], false);
-            for (key, value) in options(&rest) {
-                match key {
-                    "sid" => sid = value.parse::<u32>().ok(),
-                    "noalert" => quiet = true,
-                    "flowbits" => quiet |= value == "noalert",
-                    "filemd5" | "filesha1" | "filesha256" => wants.push(value.trim_start_matches('!').to_string()),
-                    "dataset" | "datarep" => for part in value.split(',').map(str::trim) {
-                        if let Some(f) = part.strip_prefix("load ") { wants.push(f.trim().into()) }
-                        // It would write a file that a stranger chose.
-                        unusable |= part.starts_with("save ") || part.starts_with("state ");
-                    },
-                    // Programs from the web do not run here.
-                    k if k.starts_with("lua") => unusable = true,
-                    _ => {}
-                }
+/// Writes every rule that `cfg` wants, and the lists that they load. Says how many there are.
+fn merge(cfg: &Config, to: &mut impl Write) -> Result<(String, HashSet<String>), String> {
+    let (ips, folder, io) = (cfg.suricata.mode == Ids::Ips, dir().join("lists"), |e: std::io::Error| format!("{}: {e}", dir().display()));
+    fs::create_dir_all(&folder).map_err(io)?;
+    let (mut out, mut count, mut lists) = (Out::default(), 0, HashSet::new());
+    // Personal rules come first: they win over a download with the same sid.
+    let mut mine = HashSet::new();
+    for r in cfg.sigs.iter().filter(|r| r.on) {
+        match Rule::parse(&r.rule).ok().filter(|r| r.forbidden().is_none() && r.lists().is_empty()) {
+            Some(r) if mine.insert(r.sid) => {
+                // In IDS mode nothing drops.
+                let action = match r.action { "pass" => "pass", "alert" => "alert", _ if ips => "drop", _ => "alert" };
+                writeln!(to, "{}", r.write(action, r.sid, &folder, "mia")).map_err(io)?;
+                count += 1;
             }
-            // A stranger may not switch off the rules of the others.
-            if action == "pass" && block.is_some() { out.pass += 1; continue }
-            for f in wants {
-                let name = f.rsplit('/').next().unwrap();
-                match lists.get(name) {
-                    Some(data) if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) => {
-                        let local = format!("{id}-{name}");
-                        rest = rest.replace(&f, &dir().join("lists").join(&local).display().to_string());
-                        files.entry(local).or_insert_with(|| (*data).clone());
-                    }
-                    _ => unusable = true,
-                }
-            }
-            let Some(sid) = sid.filter(|_| !unusable) else { out.files += 1; continue };
-            if !seen.insert(sid) || block.is_some() && off.contains(&sid) { out.double += 1; continue }
-            // A rule that only takes note for another one must not drop in silence. In IDS mode nothing drops.
-            let action = match block { None if ips || action == "pass" => action.as_str(), Some(true) if !quiet => "drop", _ => "alert" };
-            let line = format!("{action} {rest}");
-            if refused.contains(&hex(&line)) { out.refused += 1; continue }
-            text += &line;
-            text.push('\n');
-            count += 1;
+            Some(_) => out.double += 1,
+            None => out.barred += 1,
         }
     }
-    (text, files, out, count)
-}
-
-/// Two at a time would write the same files.
-static WORK: Mutex<()> = Mutex::new(());
-
-fn put_lists(files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
-    files.iter().try_for_each(|(name, data)| put(&format!("lists/{name}"), data))
+    // A personal row that is off takes the downloaded rule with its sid away: that is how a person silences one for good.
+    let off: HashSet<u32> = cfg.sigs.iter().filter(|r| !r.on).filter_map(|r| sid(&r.rule)).collect();
+    // Numbers in use, with a hash of the message.
+    let mut seen: HashMap<u32, String> = HashMap::new();
+    let mut known = HashSet::new();
+    for url in std::iter::once("slopwall").chain(cfg.rulesets.iter().filter(|r| r.on).map(|r| &*r.url)).filter(|u| known.insert(u.to_string())) {
+        let (files, refused) = if url == "slopwall" { (Files::open(OWN.into()), HashSet::new()) } else {
+            // What Suricata has not seen yet waits: it could take the running one down.
+            let Some(v) = vetted(url).filter(|v| v.error.is_none()) else { continue };
+            (fs::read(lists::file(url)).map_err(io).and_then(Files::open), v.refused)
+        };
+        let Ok(files) = files else { continue };
+        // The same address in two rows: the stricter one counts.
+        let drops = ips && cfg.rulesets.iter().any(|r| r.on && *r.url == *url && r.action == OnMatch::Drop);
+        // The alerts page reads here which collection a rule came from.
+        writeln!(to, "# {url}").map_err(io)?;
+        let (id, mut written) = (id(url), HashSet::new());
+        files.each(|line| {
+            let Ok(rule) = Rule::parse(line) else { out.barred += 1; return Ok(()) };
+            // A stranger may not switch off the rules of the others.
+            if rule.action == "pass" { out.pass += 1; return Ok(()) }
+            if refused.contains(&rule.print()) { out.refused += 1; return Ok(()) }
+            if rule.forbidden().is_some() || !put_lists(&rule, &files, &mut written, |name, data| put(&format!("lists/{id}-{name}"), data))? { out.barred += 1; return Ok(()) }
+            // Two collections may use the same number for different rules: the second one gets another, always the same one.
+            let msg = hex(rule.msg())[..16].to_string();
+            let other = 3_000_000_000 + u32::from_str_radix(&hex(format!("{url} {}", rule.sid))[..8], 16).unwrap() % 1_000_000_000;
+            let sid = match seen.get(&rule.sid) {
+                None => rule.sid,
+                Some(m) if *m == msg => { out.double += 1; return Ok(()) }
+                Some(_) => (other..).find(|n| !seen.contains_key(n)).unwrap(),
+            };
+            seen.insert(sid, msg);
+            if mine.contains(&rule.sid) || [sid, other].iter().any(|n| mine.contains(n) || off.contains(n)) { out.double += 1; return Ok(()) }
+            // A rule that only takes note for another one must not drop in silence.
+            let line = rule.write(if drops && !rule.quiet() { "drop" } else { "alert" }, sid, &folder, &id);
+            if line.len() > 8190 { out.barred += 1; return Ok(()) }
+            count += 1;
+            writeln!(to, "{line}").map_err(io)
+        })?;
+        lists.extend(written.into_iter().map(|name| format!("{id}-{name}")));
+    }
+    Ok((format!("Regole in uso: {count}. Lasciate fuori: {} doppie o spente a mano, {} che spegnono le altre, {} che qui non si possono usare, {} rifiutate da Suricata", out.double, out.pass, out.barred, out.refused), lists))
 }
 
 fn put(name: &str, data: &[u8]) -> Result<(), String> {
@@ -204,91 +431,112 @@ fn put(name: &str, data: &[u8]) -> Result<(), String> {
     fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path, data)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Writes $STATE_DIRECTORY/suricata/slopwall.rules from the downloaded files and the personal rules. True if it changed.
-/// Costs nothing when there is nothing new. Suricata itself skips a rule it does not like: `check` finds those later, without holding up an apply.
-pub fn compile(cfg: &Config) -> Result<bool, String> {
-    let _one = WORK.lock().unwrap();
-    let key = key(cfg);
-    if fs::read_to_string(dir().join("compiled")).is_ok_and(|k| k == key) && dir().join("slopwall.rules").exists() {
-        return Ok(false);
+/// Set while collections come in and are checked: until the last one is done the rules stay as they are. Otherwise a collection
+/// would be out until Suricata has seen the new copy, and every 15 seconds all the rules would load again.
+static FETCHING: AtomicBool = AtomicBool::new(false);
+
+/// What changes the result: only then is there work to do.
+pub fn key(cfg: &Config) -> String {
+    // The last answer, and for which rows.
+    static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+    let rows = hex(format!("{} {} {}", cfg.json["suricata"]["mode"], cfg.json["rulesets"], cfg.json["sigs"]));
+    let mut last = LAST.lock().unwrap();
+    if !FETCHING.load(Ordering::SeqCst) || last.0 != rows {
+        *last = (rows, fresh_key(cfg));
     }
-    let (text, files, ..) = merge(cfg);
-    put_lists(&files)?;
-    put("slopwall.rules", text.as_bytes())?;
-    put("compiled", key.as_bytes())?;
-    for f in fs::read_dir(dir().join("lists")).into_iter().flatten().flatten().filter(|f| !files.contains_key(&*f.file_name().to_string_lossy())) {
-        let _ = fs::remove_file(f.path());
-    }
-    // Not only when the rules differ: a list that they load may be new.
-    Ok(true)
+    last.1.clone()
 }
 
-/// Asks Suricata which rules it refuses, and remembers them for the next `compile`. It takes a while: never call it with the engine locked.
-fn check(cfg: &Config) -> Result<String, String> {
-    let (yaml, trial, key) = (dir().join("suricata.yaml"), dir().join("trial.rules"), key(cfg));
-    if !yaml.exists() || fs::read_to_string(dir().join("checked")).is_ok_and(|k| k == key) {
-        return Ok(String::new());
+fn fresh_key(cfg: &Config) -> String {
+    let of = |r: &crate::config::Ruleset| format!("{} {} {}\n", &*r.url, r.action, vetted(&r.url).filter(|v| v.error.is_none()).map_or(String::new(), |v| v.key));
+    let sigs: String = cfg.sigs.iter().map(|r| format!("{} {}\n", r.on, &*r.rule)).collect();
+    hex([version().into(), cfg.suricata.mode.to_string(), cfg.rulesets.iter().filter(|r| r.on).map(of).collect(), sigs].join("\n"))
+}
+
+/// Writes $STATE_DIRECTORY/suricata/slopwall.rules, if something changed. Says what is in it.
+pub fn compile(cfg: &Config) -> Result<String, String> {
+    // Two at a time would write the same files.
+    static WORK: Mutex<()> = Mutex::new(());
+    let _one = WORK.lock().unwrap();
+    let (rules, state, key, io) = (dir().join("slopwall.rules"), dir().join("compiled"), key(cfg), |e: std::io::Error| format!("{}: {e}", dir().display()));
+    // The key alone says nothing about a file that was cut or a folder that is gone.
+    let there = || format!("{} {}", fs::metadata(&rules).map_or(0, |m| m.len()), fs::read_dir(dir().join("lists")).map_or(0, |d| d.count()));
+    let before = fs::read_to_string(&state).unwrap_or_default();
+    if let [k, t, said] = before.splitn(3, '\n').collect::<Vec<_>>()[..] && k == key && t == there() {
+        return Ok(said.into());
     }
-    let one = WORK.lock().unwrap();
-    let (text, files, ..) = merge(cfg);
-    put_lists(&files)?;
-    put("trial.rules", text.as_bytes())?;
-    // An apply must not wait for Suricata.
-    drop(one);
-    let compiled = || fs::read(dir().join("compiled")).ok();
-    let before = compiled();
-    let (yaml, rules, logs) = (yaml.display().to_string(), trial.display().to_string(), dir().join("trial").display().to_string());
-    let _ = fs::create_dir_all(&logs);
-    // The cheap settings only change how fast it would run: checking 53.000 rules takes 8 seconds instead of 32, and less memory.
-    let run = sys::output(&["nice", "-n", "19", "suricata", "-T", "-c", &yaml, "-S", &rules, "-l", &logs, "--set", "detect.profile=low", "--set", "detect.sgh-mpm-context=single", "--set", "mpm-algo=ac-ks"], "", Duration::from_secs(900));
-    let _ = (fs::remove_file(&trial), fs::remove_dir_all(&logs));
-    let run = run?;
-    if compiled() != before {
-        // An apply took away lists that this run needed: what it says means nothing. The next round tries again.
-        return Ok(String::new());
+    // From here on the file and its key do not belong together, also if we die in between.
+    let _ = fs::remove_file(&state);
+    fs::create_dir_all(dir()).map_err(io)?;
+    let tmp = dir().join("slopwall.tmp");
+    let done = fs::File::create(&tmp).map_err(io).and_then(|f| {
+        let mut f = BufWriter::new(f);
+        let done = merge(cfg, &mut f)?;
+        f.into_inner().map_err(|e| io(e.into_error()))?.sync_all().and_then(|()| fs::rename(&tmp, &rules)).map_err(io)?;
+        Ok(done)
+    });
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    let said = String::from_utf8_lossy(&run.stderr).into_owned() + &String::from_utf8_lossy(&run.stdout);
-    let lines: Vec<&str> = text.lines().collect();
-    let bad: Vec<&str> = said.lines().filter(|l| l.contains("error parsing signature"))
-        .filter_map(|l| l.rsplit_once(" at line ")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse::<usize>().ok()).filter_map(|n| lines.get(n - 1).copied()).collect();
-    if bad.is_empty() && !run.status.success() {
-        return Err(format!("Suricata non ha potuto provare le regole: {}", said.lines().filter(|l| l.contains("rror") || l.starts_with("E:")).next_back().unwrap_or("non dice perché").chars().take(300).collect::<String>()));
+    let (said, lists) = done?;
+    for f in fs::read_dir(dir().join("lists")).into_iter().flatten().flatten().filter(|f| !lists.contains(&*f.file_name().to_string_lossy())) {
+        let _ = fs::remove_file(f.path());
     }
-    let mut known = fs::read_to_string(dir().join("refused")).unwrap_or_default();
-    bad.iter().for_each(|l| known += &(hex(l) + "\n"));
-    put("refused", known.as_bytes())?;
-    put("checked", self::key(cfg).as_bytes())?;
-    let (_, _, out, count) = merge(cfg);
-    let mine: Vec<&str> = cfg.suricata_sigs().filter(|s| bad.iter().any(|b| b.split_once(' ').map(|x| x.1) == s.split_once(' ').map(|x| x.1.trim_start()))).collect();
-    let mine = if mine.is_empty() { String::new() } else { format!(". Regole personali rifiutate da Suricata: {}", mine.join(" ")) };
-    Ok(format!("Regole in uso: {count}. Lasciate fuori: {} doppie o spente a mano, {} che spegnono le altre, {} senza il loro file o con un programma, {} rifiutate da Suricata{mine}", out.double, out.pass, out.files, out.refused))
+    put("compiled", format!("{key}\n{}\n{said}", there()).as_bytes())?;
+    // SAFETY: hands free memory back to the system. Otherwise 400 MB would stay with us for nothing.
+    unsafe { libc::malloc_trim(0) };
+    Ok(said)
+}
+
+fn wanted(cfg: &Config) -> Vec<&str> {
+    let mut known = HashSet::new();
+    cfg.rulesets.iter().filter(|r| r.on).map(|r| &*r.url).filter(|u| known.insert(*u)).collect()
 }
 
 fn stale(url: &str, hours: u32) -> bool {
     lists::stale(&lists::info(url), hours.into())
 }
 
-/// Something to download, or rules that Suricata has not seen yet.
+/// Something to download, or something that Suricata has not seen yet.
 pub fn due(cfg: &Config) -> bool {
-    cfg.suricata.on && (cfg.rulesets.iter().any(|r| r.on && stale(&r.url, cfg.suricata.hours))
-        || dir().join("suricata.yaml").exists() && fs::read_to_string(dir().join("checked")).map_or(true, |k| k != key(cfg)))
+    cfg.suricata.on && wanted(cfg).iter().any(|u| stale(u, cfg.suricata.hours) || lists::file(u).exists() && vetted(u).is_none())
 }
 
-/// Downloads what is old (or all of it). Says what happened, in Italian.
+/// Downloads what is old (or all of it) and has Suricata check what is new. Says what happened, in Italian.
 pub fn fetch(cfg: &Config, all: bool) -> Result<String, String> {
-    let (mut good, mut failed) = (0, vec![]);
-    for r in cfg.rulesets.iter().filter(|r| r.on && (all || stale(&r.url, cfg.suricata.hours))) {
-        let done = lists::fetch_if(&r.url, MAX_BYTES, |new| {
-            let count = unpack(new)?.iter().filter(|(n, _)| n.ends_with(".rules")).map(|(_, d)| rules(&String::from_utf8_lossy(d)).len()).sum();
-            if count == 0 { Err("Nella raccolta non c'è nemmeno una regola".into()) } else { Ok(count) }
-        });
-        match done {
-            Ok(_) => good += 1,
-            Err(why) => failed.push(format!("{}: {why}", &*r.url)),
+    key(cfg);
+    FETCHING.store(true, Ordering::SeqCst);
+    let done = take_in(cfg, all);
+    FETCHING.store(false, Ordering::SeqCst);
+    let ((good, failed), rules) = (done?, compile(cfg)?);
+    let said = format!("Raccolte scaricate: {good}. {rules}");
+    if failed.is_empty() { Ok(said) } else { Err(format!("{said}. Non riuscite: {}. {}", failed.len(), failed.join(". "))) }
+}
+
+/// How many came in, and what went wrong with the others.
+fn take_in(cfg: &Config, all: bool) -> Result<(usize, Vec<String>), String> {
+    let (mut good, mut failed, hours) = (0, vec![], cfg.suricata.hours);
+    // One that is due takes along those that would be due soon: a day costs one load of all the rules, not many. A second try after a failure does not count.
+    let hours = if wanted(cfg).iter().any(|u| stale(u, hours) && lists::info(u).error.is_none()) { hours.div_ceil(2) } else { hours };
+    for url in wanted(cfg) {
+        if all || stale(url, hours) {
+            match lists::fetch_if(url, MAX_BYTES, |new| match Files::open(new.to_vec())?.count() {
+                0 => Err("Nella raccolta non c'è nemmeno una regola".into()),
+                n if n > MAX_RULES => Err(format!("La raccolta ha {n} regole, il massimo è {MAX_RULES}")),
+                n => Ok(n),
+            }) {
+                Ok(_) => good += 1,
+                Err(why) => failed.push(format!("{url}: {why}")),
+            }
+        }
+        if let (Some(key), None) = (vet_key(url), vetted(url)) {
+            let done = vet(url);
+            let v = Vetted { key, time: sys::now(), error: done.clone().err(), refused: done.unwrap_or_default() };
+            if let Some(why) = &v.error { failed.push(format!("{url}: Suricata non ha potuto provare le regole: {why}")) }
+            put(&format!("vetted/{}", id(url)), &serde_json::to_vec(&v).unwrap())?;
         }
     }
-    let said = [format!("Raccolte scaricate: {good}"), check(cfg)?].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ");
-    if failed.is_empty() { Ok(said) } else { Err(format!("{said}. Non riuscite: {}. {}", failed.len(), failed.join(". "))) }
+    Ok((good, failed))
 }
 
 pub struct Info {
@@ -300,5 +548,5 @@ pub struct Info {
 
 pub fn info(url: &str) -> Info {
     let i = lists::info(url);
-    Info { age: i.age, rules: i.count, error: i.error }
+    Info { age: i.age, rules: i.count, error: i.error.or_else(|| vetted(url)?.error.map(|e| format!("Suricata non ha potuto provare le regole: {e}"))) }
 }

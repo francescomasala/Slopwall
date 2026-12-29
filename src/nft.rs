@@ -1,7 +1,7 @@
 //! Config to nftables, and back: counters.
 use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, lists, shaper, suricata, sys};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, sync::Mutex};
 
 /// Mark on connections that came in through a port forward. Not just any DNAT: one-to-one needs a WAN rule, and Docker
 /// publishes ports of its own. The shaper uses 1 to 500.
@@ -248,10 +248,25 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
         let fresh = format!("table inet slopwall\ndelete table inet slopwall\n{}", render(cfg, s, &[]));
         sys::run_with(&["nft", "-f", "-"], &fresh).map_err(|_| format!("nftables ha rifiutato le regole: {e}"))?;
     }
+    *LOADED.lock().unwrap() = print();
     let put = |key: &str, value: &str| fs::write(format!("/proc/sys/{key}"), value).map_err(|e| format!("{key}: {e}"));
     let _ = put("net/netfilter/nf_conntrack_acct", "1"); // traffic per connection, only for the reports
     // Only once the rules are in place.
     put("net/ipv4/ip_forward", "1")
+}
+
+/// The rules as the kernel had them after the last load.
+static LOADED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Our rules in the kernel, without counters and without what is in the sets.
+fn print() -> Option<String> {
+    sys::run(&["nft", "-s", "-t", "list", "table", "inet", "slopwall"]).ok()
+}
+
+/// Whether the rules in the kernel are still the ones that we loaded.
+pub fn intact() -> bool {
+    let now = print();
+    now.is_some() && now == *LOADED.lock().unwrap()
 }
 
 /// Packets per rule comment.

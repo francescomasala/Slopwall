@@ -1,6 +1,6 @@
 //! Small helpers around Linux: commands, files, the clock.
 use serde_json::Value;
-use std::{fs, io::{ErrorKind, Write}, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Output, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{ErrorKind, Read, Write}, os::unix::{fs::OpenOptionsExt, process::{CommandExt, ExitStatusExt}}, path::Path, process::{Command, Output, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 /// More than nft needs for the longest lists. The engine waits for these commands, and so does the rollback: one that hangs has to end.
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
@@ -30,6 +30,7 @@ pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
 pub fn output(cmd: &[&str], input: &str, patience: Duration) -> Result<Output, String> {
     let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()
         .map_err(|e| if e.kind() == ErrorKind::NotFound { missing(cmd[0]) } else { format!("{}: {e}", cmd[0]) })?;
+    let start = Instant::now();
     let (group, (done, over)) = (-(child.id() as libc::pid_t), channel::<()>());
     // The whole group: a child of the command could hold on to our pipes.
     // SAFETY: a signal to a group that this function still waits for.
@@ -39,9 +40,9 @@ pub fn output(cmd: &[&str], input: &str, patience: Duration) -> Result<Output, S
     let out = child.wait_with_output().map_err(|e| format!("{}: {e}", cmd[0]))?;
     drop(done);
     if out.status.signal() == Some(libc::SIGKILL) {
-        return Err(format!("{}: fermato, non ha finito in {} secondi", cmd[0], patience.as_secs()));
+        return Err(if start.elapsed() >= patience { format!("{}: fermato, non ha finito in {} secondi", cmd[0], patience.as_secs()) } else { format!("{}: fermato dal sistema, forse non c'era abbastanza memoria", cmd[0]) });
     }
-    if let (["timeout", _, tool, ..] | ["nice", _, _, tool, ..], Some(127)) = (cmd, out.status.code()) {
+    if let (["timeout", _, tool, ..], Some(127)) = (cmd, out.status.code()) {
         return Err(missing(tool));
     }
     Ok(out)
@@ -56,11 +57,27 @@ pub fn json(cmd: &[&str]) -> Result<Value, String> {
 /// Old file or new file, never half a file, not even after a power cut.
 pub fn save(path: &Path, text: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(text)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path)?;
+    let done = fs::File::create(&tmp).and_then(|mut f| f.write_all(text).and_then(|()| f.sync_all())).and_then(|()| fs::rename(&tmp, path));
+    if done.is_err() {
+        // On a full disk it would keep the last bytes for itself.
+        let _ = fs::remove_file(&tmp);
+    }
+    done?;
     fs::File::open(path.parent().unwrap())?.sync_all()
+}
+
+/// Opens a file in a folder where a program writes that reads what strangers send. If somebody took it over
+/// there may be a link to a file of ours, or something that never answers.
+pub fn peek(path: &Path) -> std::io::Result<fs::File> {
+    let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if f.metadata()?.is_file() { Ok(f) } else { Err(ErrorKind::InvalidInput.into()) }
+}
+
+/// The text of such a file, at most the first `max` bytes. Empty if there is none.
+pub fn glance(path: &Path, max: u64) -> String {
+    let mut text = vec![];
+    let _ = peek(path).and_then(|f| f.take(max).read_to_end(&mut text));
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 pub fn now() -> u64 {
@@ -108,6 +125,19 @@ mod tests {
         let e = run_with(&["sh", "-c", "sleep 1000 & wait"], &"x".repeat(1_000_000)).unwrap_err();
         assert!(e.contains("non ha finito") && start.elapsed().unwrap() < PATIENCE * 3, "{e}");
         assert_eq!(run(&["echo", "ciao"]).unwrap(), "ciao\n");
+    }
+
+    #[test]
+    fn only_real_files_are_opened() {
+        let dir = std::env::temp_dir().join(format!("slopwall-peek-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let [file, link, pipe] = ["file", "link", "pipe"].map(|n| dir.join(n));
+        fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        run(&["mkfifo", &pipe.display().to_string()]).unwrap();
+        let got = [&file, &link, &pipe].map(|p| peek(p).is_ok());
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [true, false, false]);
     }
 
     #[test]

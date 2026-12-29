@@ -1,5 +1,5 @@
 //! The dashboard. Everything that moves is a frame of its own.
-use crate::{config::{Ids, OnMatch}, engine::state_dir, gui::{Ctx, ago, bytes, frame}, health::{self, Span, history, read}, memes, nft, panel::{Port, panel}, suricata, sys};
+use crate::{config::{Ids, OnMatch}, engine::state_dir, gui::{Ctx, ago, bytes, frame}, health::{self, Span, history, read}, lists, memes, nft, panel::{Port, panel}, rulesets, suricata, sys};
 use maud::{Html, html};
 use std::{env, fs, path::Path};
 
@@ -56,13 +56,16 @@ fn count(n: usize, one: &str, many: &str) -> String {
 fn blades(cx: &Ctx) -> Html {
     let c = cx.e.view().running;
     let rules = nft::hits();
-    let lists = c.blocklists.iter().filter(|b| b.on).count();
+    let lists = c.blocklists.iter().filter(|b| b.on && lists::info(&b.url).age.is_some()).count();
     let shaped = c.shaper.iter().filter(|s| s.on).count();
     let wg = c.wg.iter().filter(|w| w.on).count();
     let key = env::var_os("CREDENTIALS_DIRECTORY").is_some_and(|d| Path::new(&d).join("api-key").exists());
     let blocks = read(&state_dir().join("chain.jsonl").to_string_lossy()).lines().count();
     let looks = c.suricata.on && suricata::stats().running;
-    let (sets, drops) = (c.rulesets.iter().filter(|r| r.on).count(), c.rulesets.iter().filter(|r| r.on && r.action == OnMatch::Drop).count());
+    // Those that were downloaded: the others have no rules yet.
+    let sets: Vec<_> = c.rulesets.iter().filter(|r| r.on && rulesets::info(&r.url).age.is_some()).collect();
+    let (sets, drops, on) = (sets.len(), sets.iter().filter(|r| r.action == OnMatch::Drop).count(), c.rulesets.iter().filter(|r| r.on).count());
+    let sets = if sets < on { format!("{sets} di {}", count(on, "raccolta", "raccolte")) } else { count(sets, "raccolta", "raccolte") };
     let all: [(&str, &str, bool, String); 11] = [
         ("Firewall", "/firewall/rules", rules.is_ok(), match &rules { Ok(_) => format!("{}, {}", count(c.rules.iter().filter(|r| r.on).count(), "regola", "regole"), count(c.forwards.iter().filter(|f| f.on).count(), "porta aperta", "porte aperte")), Err(e) => e.clone() }),
         ("Caos", "/firewall/chaos", c.chaos > 0, format!("{} % di dadi", c.chaos)),
@@ -70,8 +73,8 @@ fn blades(cx: &Ctx) -> Html {
         ("Suricata", "/services/suricata", looks, match (c.suricata.on, looks, c.suricata.mode) {
             (false, ..) => "Non guarda dentro".into(),
             (_, false, _) => "Acceso, ma non guarda ancora".into(),
-            (.., Ids::Ips) => format!("{}, {drops} su blocca", count(sets, "raccolta", "raccolte")),
-            _ => format!("{}, avvisa e basta", count(sets, "raccolta", "raccolte")),
+            (.., Ids::Ips) => format!("{sets}, {drops} su blocca"),
+            _ => format!("{sets}, avvisa e basta"),
         }),
         ("DNS e DHCP", "/services/dns/general", c.dns.on, count(c.dhcp.iter().filter(|d| d.on).count(), "intervallo DHCP", "intervalli DHCP")),
         // The lists are read by the DNS server: without it they do nothing.

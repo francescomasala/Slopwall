@@ -16,17 +16,24 @@ RestartSec=10
 DynamicUser=yes
 Group=wheel
 UMask=0007
-TemporaryFileSystem=/run:ro /var/lib/slopwall:ro
-BindPaths=/var/lib/slopwall/suricata
+# The journal is hidden too: the group may read it.
+TemporaryFileSystem=/run:ro /var/log:ro /var/lib/slopwall:ro
+BindReadOnlyPaths=/var/lib/slopwall/suricata
+# Alerts and command socket.
+BindPaths=/var/lib/slopwall/suricata/run
 # NFQUEUE.
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 RestrictAddressFamilies=AF_NETLINK AF_UNIX
+# It reads packets from the queue, it has nobody to talk to.
+IPAddressDeny=any
 # The firewall comes first: never the last quarter of the RAM, never swapped, first to die, last to get a core.
 # Not less: while it reloads it holds the old rules and the new ones.
 MemoryMax=75%
 MemorySwapMax=0
 OOMScoreAdjust=1000
+# The packets wait until the last byte of a dump is written.
+CoredumpFilter=elf-headers
 Nice=10
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -39,3 +46,5 @@ ProtectKernelTunables=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 SystemCallFilter=@system-service
+# It would open connections behind the back of RestrictAddressFamilies.
+SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register

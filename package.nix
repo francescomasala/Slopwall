@@ -5,11 +5,11 @@ rustPlatform.buildRustPackage {
   # Only what cargo needs: no rebuild for a changed test, no stray key file in the store.
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./rules ];
+    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./rules ./LICENSE ];
   };
   cargoLock.lockFile = ./Cargo.lock;
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ aws-lc ]; # TLS library of ureq; the nixpkgs Rust hooks refuse the bundled copy
   doCheck = false; # panic = "abort" makes cargo compile every crate again for the tests: run cargo test and test.sh instead
-  meta.mainProgram = "slopwall";
+  meta = { mainProgram = "slopwall"; license = lib.licenses.mit; };
 }
