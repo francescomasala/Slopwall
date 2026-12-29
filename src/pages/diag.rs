@@ -20,6 +20,7 @@ fn tool(secs: u32, cmd: &[&str]) -> Result<Vec<u8>, String> {
         return Err(why);
     }
     // --preserve-status: tcpdump ends well when it is stopped.
+    // shortcut: a tcpdump that changes user (Debian) can only be stopped with CAP_KILL, so a unit that limits capabilities must keep it.
     let out = Command::new("timeout").args(["--preserve-status", "-k", "2", &secs.to_string()]).args(cmd).stdin(Stdio::null()).output().map_err(|e| format!("timeout: {e}"))?;
     if !out.status.success() && out.stdout.is_empty() {
         let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
