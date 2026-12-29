@@ -5,9 +5,10 @@ let
   slopwall = pkgs.callPackage ./package.nix { };
   settings = pkgs.writeText "slopwall.json" (builtins.toJSON {
     inherit (cfg) wan lan mgmt model initial;
-    leases = "/var/lib/slopwall-dns/dnsmasq.leases";
+    leases = "${dnsDir}/dnsmasq.leases";
   });
   dnsConf = "/var/lib/slopwall/dnsmasq.conf"; # written by the daemon
+  dnsDir = "/var/lib/slopwall-dns";
   run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
   # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
   closed = pkgs.writeText "closed.nft" ''
@@ -103,8 +104,8 @@ in
     systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
     systemd.network.wait-online.enable = false; # a firewall boots without cables too
 
-    services.timesyncd.enable = true; # certificates, schedules and the audit log need the right time
-    services.journald.storage = "persistent";
+    services.timesyncd.enable = lib.mkDefault true; # certificates, schedules and the audit log need the right time
+    services.journald.settings.Journal.Storage = "persistent";
 
     services.openssh.enable = true;
     services.openssh.settings = {
@@ -142,11 +143,14 @@ in
         UMask = "0007";
         RuntimeDirectory = "slopwall";
         RuntimeDirectoryMode = "0750";
+        ReadWritePaths = [ dnsDir ]; # rotates the DNS log
       };
     };
 
     users.users.dnsmasq = { isSystemUser = true; group = "dnsmasq"; description = "slopwall DNS and DHCP"; };
     users.groups.dnsmasq = { };
+    # Written by dnsmasq after it dropped root, and by the daemon, which is root without the right to ignore permissions.
+    systemd.tmpfiles.rules = [ "d ${dnsDir} 0770 root dnsmasq -" ];
     systemd.services.slopwall-dns = {
       description = "slopwall DNS and DHCP";
       wantedBy = [ "multi-user.target" ];
@@ -157,9 +161,8 @@ in
         ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user=dnsmasq --group=dnsmasq --pid-file= --conf-file=${dnsConf}";
         Restart = "on-failure";
         RestartSec = 3;
-        StateDirectory = "slopwall-dns";
+        ReadWritePaths = [ dnsDir ];
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID";
-        InaccessiblePaths = [ "-/run/slopwall" ];
         PrivateDevices = true;
         ProtectControlGroups = true;
         ProtectKernelModules = true;

@@ -11,6 +11,7 @@ testers.runNixOSTest {
   nodes.fw = {
     imports = [ ../host.nix ];
     services.slopwall = { wan = lib.mkForce "wan0"; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
+    services.timesyncd.enable = lib.mkForce true; # the VM module turns it off
     users.users.admin.openssh.authorizedKeys.keys = lib.mkForce [ keys.snakeOilEd25519PublicKey ];
     virtualisation = {
       interfaces = { wan0 = wire 1; lan0 = wire 2; mgmt0 = wire 3; };
