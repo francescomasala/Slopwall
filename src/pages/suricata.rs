@@ -67,7 +67,7 @@ pub fn admin(cx: &Ctx) -> Html {
         }
         section.box {
             h2 { "Prima di accenderlo" }
-            p.warn { b { "Con tutte le raccolte vuole circa 3 GB di RAM, e fino a 4,2 per qualche minuto quando le aggiorna. " } "Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione. Su una CPU vecchia può non stare al passo: allora parte del traffico passa senza ispezione, e questa pagina lo dice." }
+            p.warn { b { "Con tutte le raccolte vuole circa 3 GB di RAM, e fino a 4,3 per qualche minuto quando le aggiorna. " } "Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione. Su una CPU vecchia può non stare al passo: allora parte del traffico passa senza ispezione, e questa pagina lo dice." }
             p.hint { "Suricata legge traffico ostile, e per farlo ha bisogno di un permesso con cui chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi di WireGuard. Per questo gira senza essere root, chiusa in una cartella sua: è una porta in più, accendila se ti serve." }
             h3 { "Cosa può fare" }
             ul {

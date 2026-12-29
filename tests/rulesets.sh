@@ -38,6 +38,7 @@ r() { echo "$1 tcp any any -> any any (msg:\"$2\"; content:\"$2\"; ${4:-}sid:$3;
   echo 'alert http any any -> any any (msg:"programma"; lua:evil.lua; sid:109; rev:1;)'
   # To Suricata the case of a name does not matter.
   r alert riscrive 111 'REPLACE:"riscrivo"; '; r alert ignora 112 'Bypass; '; r alert segna 113 'nfq_set_mark:0x1/0x1; '; r alert vuota 114 'filemd5; '; r alert "$(printf 'lunga%08000d' 0)" 115; r alert muta 116 'NOALERT; '
+  echo 'alert tcp any any -> any any (msg:"distratta"; content:"distratta"; sid:117 rev:1;)'
   # What Suricata reads and a careless reader does not see: a second rule behind byte 8191, options without a bracket, a number behind a zero byte.
   printf 'alert tcp any any -> any any (msg:"fila"; sid:120; rev:1;)%*sdrop ip any any -> any any (msg:"nascosta"; sid:121; rev:1;)\n' 8133 ''
   echo 'alert tcp any any -> any any content:"tana"; replace:"buco"; msg:"(aperta"; sid:122; rev:1;)'
@@ -84,6 +85,7 @@ has "a list comes along with its rule" "$x" "load $tmp/suricata/lists/"
 has "in capitals too" "$x" 'alert tcp any any -> any any (msg:"muta"'
 for n in manca scrive programma riscrive ignora segna vuota; do hasnt "stays out: $n" "$x" "\"$n\""; done
 has "a rule on two lines" "$x" 'due righe'
+has "a forgotten ; behind the number" "$x" '"distratta"'
 has "personal rules" "$x" 'drop tcp any any -> any 7777'
 hasnt "stays out: longer than a rule can be" "$x" lunga
 for n in fila nascosta aperta nulla; do hasnt "nothing hides from us: $n" "$x" "$n"; done

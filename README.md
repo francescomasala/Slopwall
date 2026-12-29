@@ -65,7 +65,7 @@ Usa una chiave SSH dedicata che possa fare solo questo (*Servizi: MCP* spiega co
 
 - **Con il caos sopra 0 un blocco non è una garanzia.** Di fabbrica è all'1 %. Se un blocco ti serve, mettilo a 0.
 - Un nuovo blocco non chiude le connessioni già aperte: si tagliano in *Firewall: Diagnostica: Stati*.
-- Suricata è spento di fabbrica, ma `host.nix` lo accende in modalità IDS (solo avvisi). Con tutte le raccolte vuole circa 3 GB di RAM, fino a 4,2 per qualche minuto quando le aggiorna. Se la CPU non sta al passo, parte del traffico passa senza ispezione e la pagina di Suricata lo dice. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
+- Suricata è spento di fabbrica, ma `host.nix` lo accende in modalità IDS (solo avvisi). Con tutte le raccolte vuole circa 3 GB di RAM, fino a 4,3 per qualche minuto quando le aggiorna. Se la CPU non sta al passo, parte del traffico passa senza ispezione e la pagina di Suricata lo dice. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
 - Suricata legge traffico ostile e ha bisogno di `CAP_NET_ADMIN`: chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi di WireGuard. Gira senza essere root e vede solo la sua cartella, ma è una porta in più.
 - Il «Rilevamento intrusioni» è un'altra cosa: conta i tocchi sulle porte dal lato Internet e non guarda dentro i pacchetti.
 - L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.

@@ -6,7 +6,7 @@ use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::{HashMap, HashSet}, fs, io::{BufWriter, Read, Write}, ops::Range, path::{Path, PathBuf}, sync::Mutex};
+use std::{borrow::Cow, collections::{HashMap, HashSet}, fs, io::{BufWriter, Read, Write}, ops::Range, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
 
 const MAX_BYTES: u64 = 60_000_000;
 /// All the files of an archive together: the largest one that exists holds 70 MB.
@@ -192,7 +192,8 @@ impl<'a> Rule<'a> {
             if key.eq_ignore_ascii_case("sid") { sids.push(value) } else { options.push((key, value)) }
             rest = rest[end + 1..].trim_start_matches(BLANK);
         }
-        let sid = match sids[..] { [one] => one.parse().ok().filter(|n| *n > 0), _ => None }.ok_or("serve un sid, uno solo")?;
+        // "sid:7 rev:1;": 14.000 rules of a well known collection forget the ; in between, and Suricata would take none of them.
+        let sid = match sids[..] { [one] => one.split(BLANK).next().unwrap().parse().ok().filter(|n| *n > 0), _ => None }.ok_or("serve un sid, uno solo")?;
         Ok(Rule { action, head, options, sid })
     }
 
@@ -430,8 +431,23 @@ fn put(name: &str, data: &[u8]) -> Result<(), String> {
     fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path, data)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Set while collections come in and are checked: until the last one is done the rules stay as they are. Otherwise a collection
+/// would be out until Suricata has seen the new copy, and every 15 seconds all the rules would load again.
+static FETCHING: AtomicBool = AtomicBool::new(false);
+
 /// What changes the result: only then is there work to do.
 pub fn key(cfg: &Config) -> String {
+    // The last answer, and for which rows.
+    static LAST: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+    let rows = hex(format!("{} {} {}", cfg.json["suricata"]["mode"], cfg.json["rulesets"], cfg.json["sigs"]));
+    let mut last = LAST.lock().unwrap();
+    if !FETCHING.load(Ordering::SeqCst) || last.0 != rows {
+        *last = (rows, fresh_key(cfg));
+    }
+    last.1.clone()
+}
+
+fn fresh_key(cfg: &Config) -> String {
     let of = |r: &crate::config::Ruleset| format!("{} {} {}\n", &*r.url, r.action, vetted(&r.url).filter(|v| v.error.is_none()).map_or(String::new(), |v| v.key));
     let sigs: String = cfg.sigs.iter().map(|r| format!("{} {}\n", r.on, &*r.rule)).collect();
     hex([version().into(), cfg.suricata.mode.to_string(), cfg.rulesets.iter().filter(|r| r.on).map(of).collect(), sigs].join("\n"))
@@ -488,6 +504,17 @@ pub fn due(cfg: &Config) -> bool {
 
 /// Downloads what is old (or all of it) and has Suricata check what is new. Says what happened, in Italian.
 pub fn fetch(cfg: &Config, all: bool) -> Result<String, String> {
+    key(cfg);
+    FETCHING.store(true, Ordering::SeqCst);
+    let done = take_in(cfg, all);
+    FETCHING.store(false, Ordering::SeqCst);
+    let ((good, failed), rules) = (done?, compile(cfg)?);
+    let said = format!("Raccolte scaricate: {good}. {rules}");
+    if failed.is_empty() { Ok(said) } else { Err(format!("{said}. Non riuscite: {}. {}", failed.len(), failed.join(". "))) }
+}
+
+/// How many came in, and what went wrong with the others.
+fn take_in(cfg: &Config, all: bool) -> Result<(usize, Vec<String>), String> {
     let (mut good, mut failed, hours) = (0, vec![], cfg.suricata.hours);
     // One that is due takes along those that would be due soon: a day costs one load of all the rules, not many. A second try after a failure does not count.
     let hours = if wanted(cfg).iter().any(|u| stale(u, hours) && lists::info(u).error.is_none()) { hours.div_ceil(2) } else { hours };
@@ -509,8 +536,7 @@ pub fn fetch(cfg: &Config, all: bool) -> Result<String, String> {
             put(&format!("vetted/{}", id(url)), &serde_json::to_vec(&v).unwrap())?;
         }
     }
-    let said = format!("Raccolte scaricate: {good}. {}", compile(cfg)?);
-    if failed.is_empty() { Ok(said) } else { Err(format!("{said}. Non riuscite: {}. {}", failed.len(), failed.join(". "))) }
+    Ok((good, failed))
 }
 
 pub struct Info {
