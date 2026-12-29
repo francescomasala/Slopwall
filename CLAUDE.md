@@ -1,13 +1,25 @@
 # slopwall
 
-Joke firewall with a real engine: OPNsense-style, on NixOS, for old x86 hardware (first target: a Cisco ASA 5525-X, Xeon X3430, 8 GB RAM, probably legacy BIOS, 9600 baud console). The jokes are in the features and the copy. The packet filtering has to work.
+Joke firewall with a real engine: OPNsense-style, on NixOS, for old x86 hardware (first target: a Cisco ASA 5525-X, Xeon X3430, 8 GB RAM, legacy BIOS, serial console at 115200 baud). The jokes are in the features and the copy. The packet filtering has to work.
 
 UI text and memes in Italian. Code and comments in English.
 
 ## State
 
-- `prototype/`: Python v0. Works, 30 end-to-end checks in `prototype/test.sh`. GUI checked in Chrome through an SSH tunnel. The NixOS module evaluates on 26.11 but was never built or booted.
-- Rust version: nothing written yet. Port the prototype, keep its behaviour and its tests, then delete `prototype/`.
+The Rust version is complete: everything below is built and tested with real packets in network namespaces (`./test.sh`) and in a NixOS VM (`nix/vm-test.nix`). It never ran on a real ASA, and the agent never talked to the real Claude API.
+
+The user widened the brief at 40C3, and these count as much as the rest:
+- Same menus, pages and functions as OPNsense, GUI laid out like it, dressed as AI slop with 40C3 folklore. What is missing is listed honestly in `src/pages/help.rs`.
+- Runs on NixOS (main target) and on Omarchy, which is Arch Linux (`packaging/arch`).
+- Helps with ISO 27001 (audit log with real user names, history, four eyes, remote syslog, evidence page) and never claims to be certified.
+
+## Layout
+
+- `src/config.rs`: one table, `SECTIONS`, describes every field. Forms, checks, errors, the API, the MCP schema and the list of changes come from it. A new field goes there and in its typed struct.
+- `src/engine.rs`: draft, apply, confirm, roll back. `PARTS` are the modules that bring Linux to what the config says, every 15 seconds and at every apply.
+- `src/nft.rs`: the whole ruleset, one transaction. `src/net.rs`, `dns.rs`, `wireguard.rs`, `shaper.rs`, `syslog.rs`, `nflog.rs`: the other parts.
+- `src/gui.rs`: layout, menu, grids, forms. `src/pages/mod.rs`: the menu, one line per page. `src/pages/*.rs`: the pages.
+- `tests/*.sh`: one part per module, sourced by `test.sh`, all run side by side.
 
 ## What to build
 
@@ -20,7 +32,7 @@ One Rust binary, `slopwall`, with subcommands:
 Suggested crates: axum (serves on a `UnixListener`), tokio, serde, serde_json, maud, ureq. Nix: `rustPlatform.buildRustPackage` with `cargoLock.lockFile`, so commit `Cargo.lock`.
 
 ### 1. Engine
-Port `clean`, `render`, `apply`, `confirm`, `rollback`, `load`, `status` from `prototype/slopwall.py`.
+`clean`, `render`, `apply`, `confirm`, `rollback`, `load`, `status`.
 
 ### 2. GUI, strictly Rust, no JavaScript
 Server-rendered HTML with maud, plain forms, CSP without `script-src`. The draft config lives in the daemon. Every button is a form submit (`do=apply`, `do=add_rule`, `do=up:3`...). Live data (traffic, hits, countdown, alerts) goes in small iframes that refresh themselves, so a refresh never eats what the user is typing.
@@ -84,8 +96,4 @@ Keep `test.sh` style: throwaway network namespaces, real packets. Add checks for
 - the agent works against a fake API server and cannot apply
 - editing any old block breaks the chain check
 
-Then build the NixOS module for real and boot it in a VM (`nixos-rebuild build-vm`) before touching hardware.
-
-## Order
-
-Engine with tests, GUI, chaos, IDS/IPS, MCP, agent, SlopChain. Commit after each one.
+Then build the NixOS module for real and boot it in a VM (`nix build .#checks.x86_64-linux.vm`) before touching hardware.
