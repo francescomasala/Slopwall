@@ -29,5 +29,5 @@ is "add the free collections" "$(post /services/suricata/rulesets do=add; post /
 if command -v suricata >/dev/null; then
   grep -oP '^\s+r#"\K(alert|drop) .*(?="#)' src/pages/suricata.rs > "$tmp/examples.rules"
   is "two examples" "$(wc -l < "$tmp/examples.rules")" 2
-  if suricata -T -S "$tmp/examples.rules" -l "$tmp" --init-errors-fatal >"$tmp/log" 2>&1; then ok "Suricata takes the examples"; else bad "Suricata takes the examples"; fi
+  if suricata -T --user root --group root -S "$tmp/examples.rules" -l "$tmp" --init-errors-fatal >"$tmp/log" 2>&1; then ok "Suricata takes the examples"; else bad "Suricata takes the examples"; fi
 else echo "skip suripages: suricata is not installed"; fi
