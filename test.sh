@@ -30,7 +30,9 @@ echo "1 aa:bb:cc:dd:ee:ff 10.92.0.2 <b>nas</b> *" > "$tmp/leases"
 echo "{\"wan\":\"fw\",\"lan\":\"fl\",\"mgmt\":\"fm\",\"leases\":\"$tmp/leases\"}" > "$tmp/s.json"
 echo '{"lan_default":"accept","chaos":0,"rules":[],"forwards":[]}' > "$tmp/config.json" # chaos would make the checks flaky
 export STATE_DIRECTORY=$tmp RUNTIME_DIRECTORY=$tmp SLOPWALL_CONFIRM_SECONDS=60; [ "$part" != engine ] || SLOPWALL_CONFIRM_SECONDS=2
-gui() { ip netns exec "$f" "$bin" gui "$tmp/s.json" 2>>"$tmp/log" & pid=$!; for _ in $(seq 50); do api state >/dev/null 2>&1 && return; sleep 0.1; done; cat "$tmp/log"; exit 1; }
+# Without the systemd of this machine: the tests bring their own systemctl or none. The mount is gone with the process.
+nosystemd="$(command -v mount) -t tmpfs none /run/systemd 2>/dev/null; exec \"\$@\""
+gui() { ip netns exec "$f" /bin/sh -c "$nosystemd" - "$bin" gui "$tmp/s.json" 2>>"$tmp/log" & pid=$!; for _ in $(seq 50); do api state >/dev/null 2>&1 && return; sleep 0.1; done; cat "$tmp/log"; exit 1; }
 restart() { kill -9 "$pid"; wait "$pid" 2>/dev/null || true; gui; }
 U=http://localhost
 J=(-H 'Content-Type: application/json')

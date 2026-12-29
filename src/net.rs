@@ -123,11 +123,19 @@ fn sysctl(cfg: &Config, wrong: &mut Vec<String>) {
             if now.trim() == value {
                 return Ok(());
             }
-            if !old.contains_key(*key) {
+            let first = !old.contains_key(*key);
+            if first {
                 old.insert(key.to_string(), now.trim().into());
                 save(&old)?;
             }
-            fs::write(path(key), value).map_err(|e| format!("il kernel rifiuta {value}: {e}"))
+            fs::write(path(key), value).map_err(|e| {
+                // It never changed, so there is nothing to bring back.
+                if first {
+                    old.remove(*key);
+                    let _ = save(&old);
+                }
+                format!("il kernel rifiuta {value}: {e}")
+            })
         });
         wrong.extend(done.err().map(|e| format!("Parametro {key}: {e}")));
     }

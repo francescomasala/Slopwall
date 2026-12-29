@@ -11,6 +11,8 @@ StartLimitBurst=5
 ExecStart=/usr/bin/suricata -c /var/lib/slopwall/suricata/suricata.yaml -q 40 -q 41 -q 42 -q 43
 Restart=on-failure
 RestartSec=10
+# While it loads rules it does not hear SIGTERM: a stop or a reboot would wait 90 seconds.
+TimeoutStopSec=10
 # A user of its own that sees this folder and nothing else of slopwall. The empty /run hides the GUI and D-Bus,
 # which the group could open: it is there to share files and the command socket with the daemon.
 DynamicUser=yes

@@ -14,12 +14,14 @@ mod interfaces;
 mod lobby;
 mod reporting;
 mod shaper;
+mod slop;
 mod suricata;
 mod system;
 mod vpn;
 
 pub const MENU: &[Item] = &[
     Item { path: "/", title: "Lobby: Cruscotto", icon: "💻", show: Page, more: Some(lobby::dashboard), post: None },
+    Item { path: "/lobby/slop", title: "Lobby: Slop Score", icon: "", show: Page, more: Some(slop::page), post: None },
     Item { path: "/lobby/license", title: "Lobby: Licenza", icon: "", show: Page, more: Some(help::license), post: None },
     Item { path: "/lobby/password", title: "Lobby: Password", icon: "", show: Page, more: Some(help::password), post: None },
     Item { path: "/reporting/health", title: "Rapporti: Salute", icon: "📈", show: Page, more: Some(reporting::health), post: None },

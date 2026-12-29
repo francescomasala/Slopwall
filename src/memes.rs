@@ -244,6 +244,7 @@ pub const LEVELS: [(&str, &str); 6] = [
 /// Page title and its slogan, one for every page of the menu.
 pub const TAGLINES: &[(&str, &str)] = &[
     ("Lobby: Cruscotto", "Single pane of glass, come da brochure. Il vetraio ha detto giovedì"),
+    ("Lobby: Slop Score", "Il KPI che mancava alla riunione del lunedì, e anche la riunione"),
     ("Lobby: Licenza", "L'unica licenza che a dicembre non ti telefona per il rinnovo"),
     ("Lobby: Password", "Nel rispetto della policy: addio Autunno2026!, benvenuto Inverno2026!"),
     ("Rapporti: Salute", "Abbiamo chiesto alla ventola di dire trentatré. Non ha ancora smesso"),

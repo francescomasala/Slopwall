@@ -73,6 +73,7 @@ base.extend {
       with subtest("after a reboot the daemon starts it"):
           fw.reboot()
           healthy()
+          assert fw.succeed(f"stat -c '%a %G' {state}/run/cache").strip() == "770 wheel"  # systemd gave it to root: Suricata writes there as the group
           world.wait_until_succeeds(f"{lan} curl -sf -m 10 {web}/vm.rules", timeout=300)
           world.wait_until_fails(bad, timeout=300)
           world.succeed(f"{lan} curl -sf -m 10 {web}/vm.rules")
