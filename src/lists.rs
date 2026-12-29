@@ -8,6 +8,8 @@ use std::{fs, net::{IpAddr, Ipv4Addr}, path::PathBuf, time::Duration};
 const MAX_BYTES: u64 = 20_000_000;
 // shortcut: with 200.000 addresses nft needs up to ten seconds, and every apply and rollback waits for it. Raise it once a set can be updated on its own.
 const MAX_NETS: usize = 200_000;
+// shortcut: every apply waits while the names are sorted and dnsmasq reads them again: with 2.5 million a debug build held the GUI for 30 seconds. Raise it for faster machines.
+const MAX_DOMAINS: usize = 500_000;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Info {
@@ -96,8 +98,9 @@ pub fn fetch(url: &str, domains: bool) -> Result<bool, String> {
         if count == 0 {
             return Err(format!("Nella lista non c'è nemmeno un {} valido", if domains { "dominio" } else { "indirizzo IPv4" }));
         }
-        if !domains && count > MAX_NETS {
-            return Err(format!("La lista ha {count} indirizzi, il massimo è {MAX_NETS}"));
+        let (max, what) = if domains { (MAX_DOMAINS, "domini") } else { (MAX_NETS, "indirizzi") };
+        if count > max {
+            return Err(format!("La lista ha {count} {what}, il massimo è {max}"));
         }
         let changed = fs::read(&path).ok().as_ref() != Some(&new);
         if changed {
