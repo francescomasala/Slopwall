@@ -4,8 +4,8 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc='Agentic firewall with random chaos agent, done at 40C3'
 arch=(x86_64)
-license=(custom:none)
-depends=(bash bind conntrack-tools dnsmasq gcc-libs glibc iproute2 iputils nftables systemd tcpdump traceroute wireguard-tools)
+license=(LicenseRef-none)
+depends=(bash bind conntrack-tools dnsmasq glibc iproute2 iputils libgcc nftables systemd tcpdump traceroute wireguard-tools)
 makedepends=(rust)
 optdepends=('openssh: open the GUI from another computer'
             'socat: open the GUI on this computer')

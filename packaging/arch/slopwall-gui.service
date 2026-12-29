@@ -4,7 +4,7 @@ Wants=slopwall-load.service
 After=slopwall-load.service
 
 [Service]
-ExecCondition=/usr/bin/grep -qv CAMBIAMI -z /etc/slopwall/settings.json
+ExecCondition=/usr/bin/bash -c '! grep -q CAMBIAMI /etc/slopwall/settings.json'
 ExecStart=/usr/bin/slopwall gui /etc/slopwall/settings.json
 # Drops rules that nobody confirmed.
 ExecStopPost=/usr/bin/slopwall load /etc/slopwall/settings.json
