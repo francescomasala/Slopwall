@@ -240,9 +240,6 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
         sys::run_with(&["nft", "-f", "-"], &fresh).map_err(|_| format!("nftables ha rifiutato le regole: {e}"))?;
     }
     let put = |key: &str, value: &str| fs::write(format!("/proc/sys/{key}"), value).map_err(|e| format!("{key}: {e}"));
-    if let Some(max) = cfg.max_states {
-        put("net/netfilter/nf_conntrack_max", &max.to_string())?;
-    }
     let _ = put("net/netfilter/nf_conntrack_acct", "1"); // traffic per connection, only for the reports
     // Only once the rules are in place.
     put("net/ipv4/ip_forward", "1")

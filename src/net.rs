@@ -107,7 +107,8 @@ fn sysctl(cfg: &Config, wrong: &mut Vec<String>) {
     let save = |old: &BTreeMap<String, String>| sys::save(&file, json!({"boot": boot, "old": old}).to_string().as_bytes()).map_err(|e| e.to_string());
 
     // Two rows with the same key: the last one wins, or they would take turns.
-    let want: BTreeMap<&str, String> = cfg.sysctl.iter().filter(|r| r.on).map(|r| (&*r.key, r.value.to_string())).collect();
+    let mut want: BTreeMap<&str, String> = cfg.sysctl.iter().filter(|r| r.on).map(|r| (&*r.key, r.value.to_string())).collect();
+    want.extend(cfg.max_states.map(|n| ("net.netfilter.nf_conntrack_max", n.to_string())));
     for (key, value) in was.iter().filter(|(k, _)| !want.contains_key(k.as_str())) {
         match fs::write(path(key), value) {
             Ok(()) => { old.remove(key); }
