@@ -109,8 +109,9 @@ impl Engine {
     pub fn start(settings: Settings) -> Result<Arc<Self>, String> {
         let (active, broken) = load(&settings)?;
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
-        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules }) });
+        let problems = parts(&active, &settings);
+        // No schedules yet: one may have changed since the rules went in, so the first round loads them again.
+        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules: vec![] }) });
         audit::log("sistema", "Servizio avviato, regole salvate caricate");
         health::start();
         let me = e.clone();
@@ -186,6 +187,8 @@ impl Engine {
         }
         let cfg = st.draft.clone();
         cfg.fits(&self.settings)?;
+        // Read before the rules go in: one that changes from here on is for the next round of `tend`.
+        let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
         let wrong = parts(&cfg, &self.settings);
         if !wrong.is_empty() {
@@ -194,7 +197,7 @@ impl Engine {
         }
         st.applies += 1;
         let id = st.applies;
-        (st.schedules, st.problems) = (nft::schedules(&cfg), vec![]);
+        (st.schedules, st.problems) = (schedules, vec![]);
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
@@ -242,9 +245,9 @@ impl Engine {
     pub fn rollback(&self, who: &str, only: Option<u64>) {
         let mut st = self.lock();
         if st.pending.as_ref().is_some_and(|p| only.is_none_or(|id| id == p.id)) {
+            st.schedules = nft::schedules(&st.active);
             self.back_to(&st.active);
             st.pending = None;
-            st.schedules = nft::schedules(&st.active);
             audit::log(who, "Tornate le regole di prima");
         }
     }

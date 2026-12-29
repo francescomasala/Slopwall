@@ -21,3 +21,14 @@ fake tc '[ -e "$tmp/hung" ] || { touch "$tmp/hung"; sleep 300; }'
 is "a command that hangs" "$(code -m 60 "${J[@]}" -d "$C" $U/api/apply)" 400
 has "a command that hangs: says which one" "$(cat "$tmp/out")" "tc: nessuna risposta"
 deny "a command that hangs: its config is gone" "$w" 10.91.0.1 8080
+
+# A schedule that starts while the other parts are still at work, after the rules went in.
+[ "$(date +%-S)" -lt 50 ] || sleep 11
+start=$(date -d "+1 minute" +%H:%M)
+fake tc "while [ \$(date +%H%M) -lt ${start/:/} ]; do sleep 0.2; done"
+kill -9 "$pid"; wait "$pid" 2>/dev/null || true
+echo "{\"chaos\":0,\"rules\":[${R/\"on\":true/\"on\":true,\"schedule\":\"ora\"}],\"schedules\":[{\"name\":\"ora\",\"days\":\"mon,tue,wed,thu,fri,sat,sun\",\"from\":\"$start\",\"to\":\"$(date -d "+9 minutes" +%H:%M)\"}]}" > "$tmp/config.json"
+ip netns exec "$f" "$bin" gui "$tmp/s.json" 2>>"$tmp/log" & pid=$!; sleep 1
+allow "schedule: not yet" "$l" 10.91.0.2 443
+for _ in $(seq 80); do can "$l" 10.91.0.2 443 || break; sleep 1; done
+deny "schedule: starts, even if its minute came during the start" "$l" 10.91.0.2 443
