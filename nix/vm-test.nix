@@ -7,6 +7,7 @@ let
 in
 testers.runNixOSTest {
   name = "slopwall";
+  requiredFeatures.kvm = false; # works without it, only slower
 
   nodes.fw = {
     imports = [ ../host.nix ];
