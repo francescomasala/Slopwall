@@ -11,7 +11,7 @@ case "$1 $2" in
       case $u in slopwall-load) sub=exited ;; slopwall-dns) is=failed sub=failed ;; sshd | slopwall-gui) ;; *) load=not-found is=inactive sub=dead ;; esac
       printf '%s\n' MemoryCurrent=2000000 LoadState=$load ActiveState=$is SubState=$sub StateChangeTimestampMonotonic=1000000
     done ;;
-  "show "*) echo active ;;
+  "show "*) exit 1 ;; # the DNS module asks too: with no unit to start it must not wait for one
   "poweroff "*) echo "bus assente" >&2; exit 1 ;;
 esac
 X
