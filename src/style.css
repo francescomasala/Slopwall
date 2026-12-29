@@ -150,7 +150,8 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
 @media (min-width: 801px) { #nav { display: none; } }
 /* Next to the menu the sentence in the frame needs two lines. */
 @media (max-width: 1000px) { .dirty .countdown, .hold .countdown { height: 50px; } }
-@media (max-width: 1150px) { .marquee, .head .badges { display: none; } .who { margin-left: auto; } }
+@media (max-width: 1400px) { .head .badges { display: none; } }
+@media (max-width: 1150px) { .marquee { display: none; } .who { margin-left: auto; } }
 @media (max-width: 800px) {
   body { grid-template: auto auto 1fr / minmax(0, 1fr); }
   .top { flex-wrap: wrap; gap: 4px 12px; padding-inline: 10px; } .brand { width: auto; font-size: 34px; }
