@@ -3,6 +3,8 @@ use crate::{audit, config::{AliasKind, Config, Kind, section}, dns, engine::{Eng
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::{Arc, Mutex, mpsc::{Receiver, channel}}, thread};
 
+const SCHEDULER: &str = "pianificazione";
+
 /// Held while something runs: never two at a time.
 static WORK: Mutex<()> = Mutex::new(());
 
@@ -15,7 +17,7 @@ pub fn tick(e: &Arc<Engine>) {
     let v = e.view();
     // Only confirmed rows: a reboot during a trial would end it.
     for (what, time) in due_rows(&v.active) {
-        start(e, "pianificazione", what, time);
+        start(e, SCHEDULER, what, time);
     }
     if wanted(&v.running).iter().any(due) {
         let e = e.clone();
@@ -52,8 +54,8 @@ pub fn start(e: &Arc<Engine>, who: &str, what: String, time: u64) -> Receiver<()
 fn job(e: &Engine, who: &str, what: &str, time: u64) {
     let _one = WORK.lock().unwrap();
     let mut runs = runs();
-    // A double click, or this program started again within the same minute.
-    if runs.iter().any(|r| r["what"] == what && r["time"] == time) {
+    // Two rows for the same thing, or this program started again within the same minute.
+    if who == SCHEDULER && runs.iter().any(|r| r["what"] == what && r["time"] == time) {
         return;
     }
     runs.insert(0, json!({"time": time, "what": what, "who": who}));
