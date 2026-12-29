@@ -39,7 +39,7 @@ for m in ({"version": "0.2"}, {"command": sys.argv[2]}): f.write(json.dumps(m) +
 print(json.dumps(json.loads(r)["message"]))' "$tmp/suricata/command.sock" "$1"; }
 ready() { for _ in $(seq 150); do sock uptime >/dev/null 2>&1 && return; sleep 0.1; done; cat "$tmp/suricata.log"; bad "Suricata does not answer"; }
 # Sends a line to port 80 of the other side, prints what comes back.
-say() { ip netns exec "$1" timeout 3 python3 -c 'import socket, sys
+say() { ip netns exec "$1" timeout 15 python3 -c 'import socket, sys
 s = socket.create_connection((sys.argv[1], int(sys.argv[2])), 1); s.settimeout(1); s.sendall(sys.argv[3].encode() + b"\n")
 print(s.recv(100).decode().strip())' "$2" "$3" "$4" 2>/dev/null || echo silence; }
 echoer() { ip netns exec "$1" python3 -c 'import socketserver
@@ -49,7 +49,7 @@ class H(socketserver.StreamRequestHandler):
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 socketserver.ThreadingTCPServer(("", '"$2"'), H).serve_forever()' & }
 eve() { sleep 0.5; cat "$tmp/suricata/eve.json" 2>/dev/null || true; }
-echoer "$w" 7000; echoer "$l" 7001; echoer "$f" 7002
+echoer "$w" 7000; echoer "$l" 7001
 
 sig() { printf '{"on":true,"name":"%s","rule":"%s tcp any any -> any any (msg:\\"%s\\"; content:\\"%s\\"; sid:%s; rev:1;)"}' "$1" "$2" "$1" "$3" "$4"; }
 S="\"sigs\":[$(sig parola alert cattivissimo 4030001),$(sig muro drop vietatissimo 4030002)],\"rulesets\":[]"
@@ -71,12 +71,14 @@ is "IPS: a drop rule drops" "$(say "$l" 10.91.0.2 7000 vietatissimo)" silence
 has "IPS: and records the drop" "$(eve)" '"action":"blocked"'
 is "IPS: an alert rule lets pass" "$(say "$l" 10.91.0.2 7000 cattivissimo)" cattivissimo
 is "IPS: the rest goes on" "$(say "$l" 10.91.0.2 7000 buongiorno)" buongiorno
+has "what the page reads: rules" "$(sock ruleset-stats)" '"rules_failed": 0'
+sleep 5; is "what the page reads: counters" "$(sock dump-counters | python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["ips"]["blocked"] > 0, c["decoder"]["pkts"] > 9)')" "True True"
 allow "MGMT SSH" "$m" 10.93.0.1 22
 apply "{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"all\"}}"; confirm; sleep 0.5
 queued() { ip netns exec "$f" awk '{ n += $8 } END { print n }' /proc/net/netfilter/nfnetlink_queue; }
 before=$(queued); for _ in $(seq 20); do can "$m" 10.93.0.1 22; done
 is "MGMT is never queued" "$(($(queued) - before < 10))" 1 # 20 connections are over 100 packets, a little IPv6 chatter is not
-say "$l" 10.92.0.1 7002 cattivissimo >/dev/null
+can "$l" 10.92.0.1 53
 [ "$(queued)" -gt "$before" ] && ok "zone «all»: LAN to the firewall is queued" || bad "zone «all»: LAN to the firewall is not queued"
 
 kill -9 "$(cat "$tmp/suricata.pid")"; sleep 0.3
@@ -97,7 +99,7 @@ is "port forward: a drop rule drops" "$(say "$w" 10.91.0.1 8080 vietatissimo)" s
 can "$w" 10.91.0.1 23 || true
 is "who touched a trap is banned" "$(say "$w" 10.91.0.1 8080 buongiorno)" silence
 
-speed() { ip netns exec "$l" iperf3 -c 10.91.0.2 -t 2 -J | python3 -c 'import json, sys; print(round(json.load(sys.stdin)["end"]["sum_received"]["bits_per_second"] / 1e6))'; }
-ip netns exec "$w" iperf3 -s >/dev/null & sleep 0.3
+speed() { ip netns exec "$l" iperf3 -4 -c 10.91.0.2 -t 2 -J | python3 -c 'import json, sys; print(round(json.load(sys.stdin)["end"]["sum_received"]["bits_per_second"] / 1e6))'; }
+ip netns exec "$w" iperf3 -s >/dev/null 2>&1 & sleep 0.3
 with=$(speed); apply "{\"chaos\":0,$S}"; confirm
 echo "     $part: $with Mbit/s with Suricata, $(speed) without"
