@@ -14,7 +14,7 @@ pub fn page(cx: &Ctx) -> Html {
                 Some(why) => p.warn { b { "Non parte niente. " } (why) "." },
                 None => p { "Parte entro 15 secondi da ogni conferma, e ogni giorno alle " (format!("{:02}:{:02}", c.at / 60, c.at % 60)) ". Se non riesce, riprova da sola." },
             }
-            @if let Some(why) = &l.error { p.warn role="alert" { b { "L'ultimo tentativo non è riuscito, " (ago(now.saturating_sub(l.tried))) " fa. " } bdi { (why) } "." } }
+            @if let Some(why) = l.error.as_ref().filter(|_| !jobs::busy()) { p.warn role="alert" { b { "L'ultimo tentativo non è riuscito, " (ago(now.saturating_sub(l.tried))) " fa. " } bdi { (why) } "." } }
             p { @match l.good { Some(t) => { "Ultima caricata: " b { (ago(now.saturating_sub(t))) " fa" } ", " code { (l.name) } "." }, None => "Nessuna copia è mai stata caricata." } }
             form method="post" { p.buttons {
                 button.main name="do" value="run" disabled[offsite::missing(&v.active).is_some()] { "Esegui adesso" } " "
@@ -77,7 +77,7 @@ pub fn post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
             if to != account(&v.draft) || to.1.is_empty() {
                 return Err("Indirizzo o utente sono cambiati mentre scrivevi: guardali, poi riscrivi la password".into());
             }
-            offsite::set_password(to, get(form, "password"))?;
+            offsite::set_password(to, get(form, "password"), account(&v.active))?;
             audit::log(&cx.who, &format!("{} la password della copia esterna per {}", if get(form, "password").is_empty() { "Tolta" } else { "Salvata" }, to.0));
             Ok(Reply::Go(cx.path.clone()))
         }

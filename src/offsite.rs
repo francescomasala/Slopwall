@@ -17,6 +17,8 @@ pub struct Last {
     pub name: String,
     pub error: Option<String>,
     fails: u32,
+    /// SHA-256 of the password it went with, in the same closed folder: a new one is tried at once.
+    password: String,
 }
 
 /// Not in the config, which goes to the API, the history, the plain backup and the agent. It belongs to one address and one user:
@@ -55,18 +57,21 @@ pub fn account(cfg: &Config) -> (&str, &str) {
 }
 
 fn password((url, user): (&str, &str)) -> Option<String> {
-    let s: Secret = read("password.json");
-    (s.url == url && s.user == user && !s.password.is_empty()).then_some(s.password)
+    read::<Vec<Secret>>("password.json").into_iter().find(|s| s.url == url && s.user == user).map(|s| s.password)
 }
 
 pub fn has_password(of: (&str, &str)) -> bool {
     password(of).is_some()
 }
 
-pub fn set_password((url, user): (&str, &str), password: &str) -> Result<(), String> {
-    save("password.json", &Secret { url: url.into(), user: user.into(), password: password.into() })?;
-    // Tried at once, without waiting for tomorrow or for the end of a pause.
-    save("last.json", &Last { sha: String::new(), ..last() })
+/// `active`: the account of the confirmed config. It keeps its password while a new server is only in the draft, which may never be confirmed.
+pub fn set_password((url, user): (&str, &str), password: &str, active: (&str, &str)) -> Result<(), String> {
+    let mut all: Vec<Secret> = read("password.json");
+    all.retain(|s| (&*s.url, &*s.user) == active && active != (url, user));
+    if !password.is_empty() {
+        all.push(Secret { url: url.into(), user: user.into(), password: password.into() });
+    }
+    save("password.json", &all)
 }
 
 /// What keeps the copies from leaving, if anything.
@@ -84,13 +89,17 @@ fn latest(at: u16, now: u64) -> u64 {
     (now / 60).saturating_sub(ago.into()) * 60
 }
 
+fn stamp(cfg: &Config) -> String {
+    audit::sha256(password(account(cfg)).unwrap_or_default().as_bytes())
+}
+
 /// Whether the saved config is not up there yet, or today's copy is still to be made.
 pub fn due(cfg: &Config) -> bool {
     if missing(cfg).is_some() {
         return false;
     }
     let (l, now) = (last(), sys::now());
-    if l.sha != audit::sha256(cfg.text().as_bytes()) {
+    if l.sha != audit::sha256(cfg.text().as_bytes()) || l.password != stamp(cfg) {
         return true;
     }
     match l.error {
@@ -119,12 +128,15 @@ pub fn run(cfg: &Config) -> Result<String, String> {
     if let Some(why) = missing(cfg) {
         return Err(why.into());
     }
-    let mut l = Last { sha: audit::sha256(cfg.text().as_bytes()), tried: sys::now(), ..last() };
+    let mut l = Last { sha: audit::sha256(cfg.text().as_bytes()), tried: sys::now(), password: stamp(cfg), ..last() };
+    // Written before it starts: what takes this program down must not do it again right after the restart.
+    (l.error, l.fails) = (Some("L'invio non è arrivato in fondo".into()), l.fails + 1);
+    save("last.json", &l)?;
     let name = name();
     let done = encrypt(cfg, cfg.offsite.recipient.as_ref().unwrap()).and_then(|body| put(account(cfg), &name, &body));
     match &done {
         Ok(()) => (l.good, l.name, l.error, l.fails) = (Some(l.tried), name.clone(), None, 0),
-        Err(e) => (l.error, l.fails) = (Some(e.clone()), l.fails + 1),
+        Err(e) => l.error = Some(e.clone()),
     }
     save("last.json", &l)?;
     done.map(|()| format!("Caricata {name}"))

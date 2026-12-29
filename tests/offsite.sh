@@ -10,7 +10,7 @@ mkdir -p "$tmp/dav/fw" "$tmp/admin" "$tmp/ca"
   printf 'subjectAltName=IP:10.91.0.2\nbasicConstraints=CA:FALSE\n' > ext
   openssl x509 -req -in web.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out web.pem) 2>/dev/null
 cat > "$tmp/dav.py" <<'PY'
-import base64, http.server, os, socketserver, ssl, sys
+import base64, http.server, os, socketserver, ssl, sys, time
 root = sys.argv[1]
 class Dav(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -20,6 +20,7 @@ class Dav(http.server.BaseHTTPRequestHandler):
         with open(root + "/seen", "a") as f: print(self.path, "auth" if auth else "none", file=f)
         good = "Basic " + base64.b64encode("ada:pässw:ord".encode()).decode()
         code = 201
+        if self.path.startswith("/slow/"): time.sleep(4)
         if self.path.startswith("/moved/"): code = 302
         elif auth != good: code = 401
         elif not os.path.isdir(os.path.dirname(root + "/dav" + self.path)): code = 409
@@ -57,6 +58,7 @@ is "nothing set: no download" "$(post $O do=download)" 400
 is "the private key is refused" "$(post $O do=row-save "recipient=$(grep SECRET "$tmp/admin/key.txt")" "url=$W/fw" user=ada at=03:40)" 400
 has "and the page says why" "$(cat "$tmp/out")" "qui non deve arrivare"
 is "http is refused" "$(post $O do=row-save "recipient=$pub" "url=http://10.91.0.2/fw" user=ada at=03:40)" 400
+is "a port that does not exist is refused" "$(post $O do=row-save "recipient=$pub" "url=https://10.91.0.2:84430/fw" user=ada at=03:40)" 400
 is "a password in the address is refused" "$(post $O do=row-save "recipient=$pub" "url=https://ada:x@10.91.0.2/fw" user=ada at=03:40)" 400
 is "key, address and user go in the draft" "$(post $O do=row-save "recipient=$pub" "url=$W/fw" user=ada "at=$(other +2)")" 303
 out=$(page $O)
@@ -101,6 +103,20 @@ wait_files 4
 jq -c '.good-=172800' "$tmp/offsite/last.json" > "$tmp/last" && cat "$tmp/last" > "$tmp/offsite/last.json"
 wait_files 5; ok "once a day it leaves with the same config"
 sleep 16; is "and then not again" "$(files)" 5
+
+# A new server is prepared in the draft while the old one still works.
+api propose "${J[@]}" -d "$(section "$pub" "$W/slow")" >/dev/null
+is "password for a server that is only in the draft" "$(post $O do=password "url=$W/slow" user=ada password=sbagliata)" 303
+has "the confirmed server keeps its own password" "$(page $O)" "Parte entro 15 secondi"
+save "$(section "$pub" "$W/slow")"
+mkdir -p "$tmp/dav/slow"; wait_seen() { for _ in $(seq 250); do [ "$(grep -c "$1" "$tmp/seen")" -ge "$2" ] && return; sleep 0.1; done; bad "$1 not asked $2 times"; }
+wait_error() { for _ in $(seq 250); do grep -q "$1" "$tmp/offsite/last.json" && return; sleep 0.1; done; bad "no $1"; }
+wait_seen /slow/ 1; is "a new password while the old one is on its way" "$(post $O do=password "url=$W/slow" user=ada "password=$pass")" 303
+wait_error "errore 401"; wait_seen /slow/ 2; ok "it is tried at once, not after a pause"
+sleep 5; ls "$tmp/dav/slow"/*.age >/dev/null && ok "and it goes"
+save "{\"scan_rate\":41}"; wait_seen /slow/ 3; SSL_CERT_FILE=$tmp/ca/ca.pem restart
+has "killed while it sends: the page knows" "$(page $O)" "non è arrivato in fondo"
+sleep 16; is "and it does not start over at once" "$(grep -c /slow/ "$tmp/seen")" 3
 
 save "$(section "$pub" "$W/moved")"
 has "another address wants the password again" "$(page $O)" "Manca la password"

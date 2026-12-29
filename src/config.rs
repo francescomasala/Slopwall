@@ -132,7 +132,11 @@ checked_text! {
     /// A public key of age (X25519). The checksum in it is for age to check.
     Recipient: |s| s.len() == 62 && s.starts_with("age1") && s[4..].bytes().all(|b| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&b));
     /// A folder to upload to. A password in the address would end up in the config.
-    Https: |s| s.parse::<Url>().is_ok() && !s.contains(['?', '#']) && s.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|host| !host.is_empty() && !host.contains('@'));
+    /// Whole and with a real port: ureq goes to 443 when it cannot read one.
+    Https: |s| s.parse::<Url>().is_ok() && !s.contains(['?', '#']) && s.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|to| {
+        let (host, port) = to.split_once(':').unwrap_or((to, "443"));
+        host.parse::<Host>().is_ok() && port.parse::<u16>().is_ok_and(|p| p > 0)
+    });
     /// User of a web server. HTTP puts a colon between it and the password.
     Login: |s| (1..=100).contains(&s.chars().count()) && !s.contains(':') && !s.contains(odd);
 }
@@ -509,7 +513,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
         // The refused text is not repeated: it may be the private key.
         Kind::OptRecipient => s.parse::<Recipient>().map_err(|()| "serve la chiave pubblica di age: 62 caratteri, i primi sono age1. Se hai incollato quella privata (AGE-SECRET-KEY), qui non deve arrivare")?.to_string(),
-        Kind::OptHttps => typed::<Https>(s, "serve l'indirizzo di una cartella che inizia con https://, senza password e senza ? o #")?,
+        Kind::OptHttps => typed::<Https>(s, "serve l'indirizzo di una cartella che inizia con https://, con una porta che esiste se la scrivi, senza password e senza ? o #")?,
         Kind::OptLogin => typed::<Login>(s, "massimo 100 caratteri, senza due punti")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
@@ -1168,7 +1172,7 @@ mod tests {
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
             json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
-            json!({"offsite": {"url": "http://a.example/dav"}}), json!({"offsite": {"url": "https://u:p@a.example/dav"}}), json!({"offsite": {"url": "https:///dav"}}), json!({"offsite": {"user": "a:b"}}),
+            json!({"offsite": {"url": "http://a.example/dav"}}), json!({"offsite": {"url": "https://u:p@a.example/dav"}}), json!({"offsite": {"url": "https:///dav"}}), json!({"offsite": {"url": "https://a.example:84430/dav"}}), json!({"offsite": {"url": "https://a.example:/dav"}}), json!({"offsite": {"user": "a:b"}}),
             json!({"offsite": {"recipient": "AGE-SECRET-KEY-1QQQQ"}}), json!({"offsite": {"recipient": format!("age1{}", "-".repeat(58))}}),
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
