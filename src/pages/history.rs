@@ -169,7 +169,7 @@ pub fn wizard(cx: &Ctx) -> Html {
             div.field { label for="w-ids" { "Rilevamento intrusioni" } div { (pick("ids", &[("off", "Spento"), ("ids", "IDS: registra e basta"), ("ips", "IPS: registra e banna")])) p.hint { "Conta chi bussa dove non deve, sulla WAN. Non guarda dentro i pacchetti" } } }
             div.field { label for="w-upstream" { "Server DNS" } div { textarea id="w-upstream" name="upstream" rows="2" required spellcheck="false" { (d["dns"]["upstream"].as_str().unwrap_or_default()) } p.hint { "A chi girare le domande, un IP per riga" } } }
             div.field { span.label id="w-dhcp" { "Indirizzi automatici in LAN" } div role="group" aria-labelledby="w-dhcp" {
-                label { "Dal " input name="from" size="15" value=(range["from"].as_str().unwrap_or_default()) placeholder=[hint("100")]; } " " label { "al " input name="to" size="15" value=(range["to"].as_str().unwrap_or_default()) placeholder=[hint("200")]; }
+                @for (key, text, last) in [("from", "Dal", "100"), ("to", "Al", "200")] { p { label { (text) br; input name=(key) value=(range[key].as_str().unwrap_or_default()) placeholder=[hint(last)]; } } }
                 p.hint { "Vuoti = niente DHCP in LAN." @if let Some(a) = &addr { " Il firewall in LAN è " (a) "." } }
             } }
             div.field { span.label id="w-lists" { "Blocklist DNS" } div role="group" aria-labelledby="w-lists" {
