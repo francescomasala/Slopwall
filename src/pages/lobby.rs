@@ -1,5 +1,5 @@
 //! The dashboard. Everything that moves is a frame of its own.
-use crate::{config::{Ids, OnMatch}, engine::state_dir, gui::{Ctx, ago, bytes, frame}, health::{self, Span, history, read}, lists, memes, nft, panel::{Port, panel}, rulesets, suricata, sys};
+use crate::{config::{Ids, OnMatch}, engine::state_dir, gui::{Ctx, ago, bytes, frame}, health::{self, Span, history, read}, lists, memes, nft, pages::slop, panel::{Port, panel}, rulesets, suricata, sys};
 use maud::{Html, html};
 use std::{env, fs, path::Path};
 
@@ -117,7 +117,7 @@ fn jacks(cx: &Ctx) -> Vec<Port> {
 
 pub fn ports(cx: &Ctx) -> Html {
     let model = ["product_name", "board_name"].iter().map(|f| read(&format!("/sys/class/dmi/id/{f}"))).find(|m| !m.trim().is_empty() && !m.contains("O.E.M")).unwrap_or("Scatola senza targhetta".into());
-    panel(&model, &jacks(cx), "boh/100")
+    panel(&model, &jacks(cx), &format!("{}/100", slop::score(cx)))
 }
 
 /// Text after `key` in files like /etc/os-release and /proc/cpuinfo.

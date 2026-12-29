@@ -257,3 +257,8 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
 meter { width: 80px; height: 14px; vertical-align: middle; }
 .news { padding-left: 20px; margin: 8px 0; } .news li { margin-bottom: 8px; } .news li::marker { content: "🚀 "; }
 blockquote { margin: 0 0 12px; padding: 10px 14px; border-left: 6px solid var(--pink); background: var(--row); font-style: italic; }
+
+/* The certificate of the Slop Score. Printed, it is alone on the paper. */
+.diploma { text-align: center; border: 10px double var(--violet); background: repeating-radial-gradient(circle at 50% 0, #fff 0 22px, #f7f1ff 22px 44px); }
+.diploma h2 { font-size: 34px; background: none; border: 0; color: var(--ink); } .diploma .honor { font-size: 24px; font-weight: 700; } .diploma .score b { font-size: 84px; line-height: 1; color: var(--violet); } .diploma .stars { font-size: 28px; }
+@media print { body:has(.diploma) * { visibility: hidden; } .diploma, .diploma * { visibility: visible !important; } .diploma { position: absolute; top: 0; left: 0; right: 0; } }
