@@ -160,6 +160,10 @@ impl Engine {
         dns::activate(self.lock().running(), &self.settings)
     }
 
+    pub fn refresh_suricata(&self) -> Result<(), String> {
+        suricata::activate(self.lock().running(), &self.settings)
+    }
+
     /// Changes the draft. Whatever `f` does, the result has to be a valid config.
     pub fn change<R>(&self, f: impl FnOnce(&mut Value) -> Result<R, String>) -> Result<R, String> {
         let mut st = self.lock();
