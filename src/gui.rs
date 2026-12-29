@@ -206,7 +206,8 @@ fn menu(current: &str) -> Html {
 fn banner(cx: &Ctx, v: &View, error: Option<&str>) -> Html {
     let dirty = v.draft != v.running;
     let id = v.pending.as_ref().map_or(0, |p| p.0);
-    let seen = tag(&v.draft.json);
+    // The frame tells later how the trial ended: it needs the rules on trial, not the draft.
+    let seen = tag(if id > 0 { &v.running.json } else { &v.draft.json });
     html! {
         @if let Some(why) = error { div.banner.error role="alert" { p { b { "Non fatto. " } (why) } } }
         @if let Some(why) = &v.broken { div.banner.error role="alert" { p { b { "Girano le regole di fabbrica: la configurazione salvata non è utilizzabile. " } (why) } p { "La prossima conferma la sovrascrive: se vuoi recuperarla, copia prima " code { (crate::engine::state_dir().join("config.json").display()) } "." } } }
@@ -237,7 +238,8 @@ fn countdown(v: &View, id: u64, seen: &str) -> Html {
     html! { p.secs[v.pending.as_ref().is_some_and(|p| p.0 == id)] { @match &v.pending {
         Some((now, secs, _)) if *now == id => { "Regole in prova: conferma entro " b { (secs) } " secondi" }
         Some((_, secs, _)) => { "Ci sono altre regole in prova, ancora per " b { (secs) } " secondi. " (link("Vai a vederle")) }
-        None if id > 0 => { "Tempo scaduto: sono tornate le regole di prima. " (link("Ricarica")) }
+        None if id > 0 && tag(&v.active.json) == seen => { "Confermate: sono le regole salvate. " (link("Ricarica")) }
+        None if id > 0 => { "Prova finita senza conferma: sono tornate le regole di prima. " (link("Ricarica")) }
         None if tag(&v.draft.json) != seen => { "La bozza è cambiata altrove. " (link("Ricarica")) }
         None if v.draft != v.running => "La configurazione è cambiata. Le modifiche non hanno effetto finché non le applichi.",
         None => "Tutto applicato.",
