@@ -172,7 +172,8 @@ flush table inet slopwall\n";
         let (id, m) = (format!("r{n}"), body(r));
         // "Anywhere" is the Internet: inside networks talk to each other only when a rule names a destination.
         let out_wan = format!("oifname \"{wan}\" ");
-        let to = if r.dst == Addr::Any && r.action == Action::Accept { &*out_wan } else { "" };
+        // An exclusion names none, so it must not open more than the same rule without it.
+        let to = if (r.dst == Addr::Any || r.dst_not) && r.action == Action::Accept { &*out_wan } else { "" };
         let real = format!("{from}{to}{m}");
         // Chaos turns the verdict around only from the inside to the Internet. From the WAN it can only drop.
         if &*r.iface != "wan" {

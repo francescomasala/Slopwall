@@ -319,7 +319,7 @@ pub const SECTIONS: &[Section] = &[
         f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
         f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""),
         f("src_not", "Inverti sorgente", Kind::Bool, "false", "Tutti tranne questa sorgente"), SRC,
-        f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione"), DST, PORT, LOG,
+        f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione. Una regola che fa passare vale solo verso Internet"), DST, PORT, LOG,
         f("schedule", "Orario", Kind::Ref(&["schedules"], &[("", "Sempre")]), "", "Fuori orario la regola non esiste"), CATEGORY,
     ] },
     Section { key: "forwards", title: "Firewall: NAT: Port forward", one: "port forward", cols: &["proto", "src", "port", "to", "to_port"], fields: &[
