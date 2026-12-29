@@ -85,6 +85,10 @@ pub fn render(cfg: &Config, s: &Settings, stale: &[String]) -> String {
   chain mangle { type filter hook forward priority mangle; }
   chain prerouting { type nat hook prerouting priority dstnat; }
   chain postrouting { type nat hook postrouting priority srcnat; }
+  counter new_tcp { }
+  counter new_udp { }
+  chain new_in { type filter hook input priority 300; }
+  chain new_out { type filter hook postrouting priority 300; }
 }
 flush table inet slopwall\n";
     for name in stale {
@@ -230,7 +234,12 @@ flush table inet slopwall\n";
     if cfg.reflection {
         out += &format!("    meta nfproto ipv4 iifname {insides} oifname {insides} ct status dnat ct mark {FORWARDED} masquerade\n");
     }
-    out + "  }\n" + &shaper::chain(cfg, s) + &suricata::chain(cfg, s) + "}\n"
+    out += "  }\n";
+    // Behind every other chain. A connection is confirmed when its first packet gets through: each counts once, a blocked one never.
+    for chain in ["new_in", "new_out"] {
+        out += &format!("  chain {chain} {{\n    ct state new ct status & confirmed == 0 meta l4proto tcp counter name new_tcp\n    ct state new ct status & confirmed == 0 meta l4proto udp counter name new_udp\n  }}\n");
+    }
+    out + &shaper::chain(cfg, s) + &suricata::chain(cfg, s) + "}\n"
 }
 
 /// Without what is in the sets.
@@ -280,6 +289,13 @@ pub fn hits() -> Result<BTreeMap<String, u64>, String> {
         }
     }
     Ok(hits)
+}
+
+/// Connections opened since the table exists: TCP and UDP.
+pub fn opened() -> Option<[u64; 2]> {
+    let found = sys::json(&["nft", "-j", "list", "counters", "table", "inet", "slopwall"]).ok()?;
+    let one = |name| found["nftables"].as_array()?.iter().find(|x| x["counter"]["name"] == name)?["counter"]["packets"].as_u64();
+    Some([one("new_tcp")?, one("new_udp")?])
 }
 
 /// Elements of one of our sets with the seconds they have left.

@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages, rulesets, suricata};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, named, section, uses}, engine::{Engine, View, tag}, memes, pages, rulesets, suricata};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -165,6 +165,7 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
         main id="main" {
             header.head {
                 h1 { (title) }
+                @if item.is_some() { a.manual href=(pages::manual::link(title)) { "Come si usa" } }
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
                 ul.badges aria-hidden="true" { @for b in badges.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } }
             }
@@ -427,13 +428,19 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
                 form action=(cx.path) { @if !iface.is_empty() { input type="hidden" name="iface" value=(iface); } input type="search" name="q" value=(get(&cx.query, "q")) placeholder="Cerca" aria-label="Cerca nelle righe"; }
             }
             form method="post" action=(back(cx)) { div.scroll { table.grid.cards {
-                thead { tr { @if on { th scope="col" { "Attiva" } } @if name.is_some() { th scope="col" { (name.unwrap().label) } } @for f in &cols { th scope="col" { (f.label) } } th scope="col" { "Comandi" } } }
+                thead { tr { @if on { th scope="col" { "Attiva" } } @if name.is_some() { th scope="col" { (name.unwrap().label) } } @for f in &cols { th scope="col" { (f.label) } } @if named(sec.key) { th scope="col" { "Dove è usato" } } th scope="col" { "Comandi" } } }
                 tbody {
                     @for (n, r) in &shown {
                         tr id={ "r" (n) } .off[r["on"] == false].changed[!running.contains(r)] {
                             @if on { td data-label="Attiva" { (button(if r["on"] == true { "off" } else { "on" }, *n, r, if r["on"] == true { "Spegni" } else { "Accendi" }, if r["on"] == true { TICKED } else { EMPTY }, false)) } }
                             @if let Some(name) = name { td data-label=(name.label) { bdi { (r["name"].as_str().unwrap_or_default()) } @if let Some(c) = r["category"].as_str().filter(|c| !c.is_empty()) { " " (category(&v.draft, c)) } @if !running.contains(r) { " " mark { "non applicata" } } } }
                             @for f in &cols { td data-label=(f.label) { @if r[format!("{}_not", f.key)] == true { "! " } (cell(f, &r[f.key])) } }
+                            @if named(sec.key) { td data-label="Dove è usato" {
+                                @let used = places(&v.draft.json, sec, &r["name"]);
+                                @if used.is_empty() { span.none { "Da nessuna parte" } }
+                                @else if used.len() > 2 { details { summary { "In " (used.len()) " posti" } @for (at, to) in &used { a.place href=(to) { (at) } } } }
+                                @else { @for (at, to) in &used { a.place href=(to) { (at) } } }
+                            } }
                             td.commands data-label="Comandi" {
                                 (button("up", *n, r, "Sposta su", "M12 20V4M5 11l7-7 7 7", Some(*n) == first)) (button("down", *n, r, "Sposta giù", "M12 4v16M5 13l7 7 7-7", Some(*n) == last))
                                 a.icon href=(link(cx, &format!("edit={n}"))) title={ "Modifica riga " (n + 1) } aria-label={ "Modifica riga " (n + 1) } { (icon("M4 20l1-5L16 4l4 4L9 19zM14 6l4 4")) }
@@ -455,6 +462,24 @@ pub fn category(cfg: &Config, name: &str) -> Html {
     html! { span class={ "cat " (color) } { (name) } }
 }
 
+/// Page, row and address of each place that names this row.
+fn places(json: &Value, sec: &Section, name: &Value) -> Vec<(String, String)> {
+    let page = |s: &Section, f: &Field| pages::MENU.iter().find(|i| match i.show { Show::Grid(k) => k == s.key, Show::Form(k, keys) => k == s.key && (keys.is_empty() || keys.contains(&f.key)), Show::Page => false });
+    uses(json, sec.key, name.as_str().unwrap_or_default()).into_iter().map(|(s, n, f)| {
+        let (title, path) = page(s, f).map_or((s.title, ""), |i| (i.title, i.path));
+        match n { Some(n) => (format!("{title}, riga {}", n + 1), format!("{path}?edit={n}")), None => (format!("{title}, {}", f.label), path.into()) }
+    }).collect()
+}
+
+/// A name that other rows use can neither go nor change under them.
+fn free(json: &Value, sec: &Section, name: &Value) -> Result<(), String> {
+    let used = places(json, sec, name);
+    if !named(sec.key) || used.is_empty() { return Ok(()) }
+    let list = used.iter().take(5).map(|u| u.0.as_str()).collect::<Vec<_>>().join("; ");
+    let more = if used.len() > 5 { format!(" e in altri {} posti", used.len() - 5) } else { String::new() };
+    Err(format!("«{}» è in uso in {list}{more}. Prima cambia quelle righe, poi elimina o rinomina questa", name.as_str().unwrap_or_default()))
+}
+
 /// The row a button or a form was drawn for, wherever it is now.
 fn find(list: &[Value], n: usize, seen: &str) -> Option<usize> {
     if list.get(n).is_some_and(|r| tag(r) == seen) { Some(n) } else { list.iter().position(|r| tag(r) == seen) }
@@ -473,7 +498,12 @@ fn row_action(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
         let n = find(list, n, seen).ok_or("Questa riga è cambiata nel frattempo: guarda l'elenco aggiornato")?;
         match does {
             "on" | "off" => list[n]["on"] = json!(does == "on"),
-            "del" => { list.remove(n); }
+            "del" => {
+                free(draft, sec, &draft[sec.key][n]["name"])?;
+                draft[sec.key].as_array_mut().unwrap().remove(n);
+                at = n.min(draft[sec.key].as_array().unwrap().len().saturating_sub(1));
+                return Ok(());
+            }
             // Past the next row the person can see, or nothing seems to happen.
             "up" | "down" => if let Some(to) = if does == "up" { (0..n).rfind(|&i| passes(cx, sec, &list[i])) } else { (n + 1..list.len()).find(|&i| passes(cx, sec, &list[i])) } {
                 let row = list.remove(n);
@@ -530,7 +560,11 @@ fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
         }
         let n = n.parse().unwrap_or(usize::MAX);
         match find(list, n, seen) {
-            Some(n) => list[n] = row,
+            Some(n) => {
+                let old = list[n]["name"].clone();
+                if old != row["name"] { free(draft, sec, &old)? }
+                draft[sec.key][n] = row;
+            }
             None if list.get(n) == Some(&row) => {}
             None => return Err("Questa riga è cambiata o sparita mentre scrivevi. Torna all'elenco e riaprila".to_string()),
         }
@@ -573,8 +607,11 @@ fn edit(cx: &Ctx, v: &View, sec: &Section, typed: Option<&Pairs>) -> Html {
             Some(r) => (which.into(), r.clone(), tag(r)),
             None => {
                 let mut r: Map<String, Value> = fields.iter().map(|f| (f.key.into(), if let Kind::Bool = f.kind { json!(f.default == "true") } else { json!(f.default) })).collect();
-                let iface = get(&cx.query, "iface");
-                if let Some(i) = r.get_mut("iface").filter(|_| !iface.is_empty()) { *i = json!(iface) }
+                // A link may fill in the form. Nothing is saved until somebody presses the button.
+                for f in fields.iter().filter(|f| !get(&cx.query, f.key).is_empty()) {
+                    let given = get(&cx.query, f.key);
+                    r.insert(f.key.into(), if let Kind::Bool = f.kind { json!(given == "true") } else { json!(given) });
+                }
                 ("new".into(), r.into(), String::new())
             }
         },

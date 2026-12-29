@@ -14,7 +14,7 @@ fn when(e: &Value) -> String {
     format!("{}/{}/{} {}", part(8..10), part(5..7), part(0..4), part(11..19))
 }
 
-fn cut(v: &Value, max: usize) -> String {
+pub fn cut(v: &Value, max: usize) -> String {
     let s = v.as_str().unwrap_or_default();
     let short: String = s.chars().filter(|c| !c.is_control()).take(max).collect();
     if s.chars().nth(max).is_some() { short + "…" } else { short }

@@ -1,4 +1,4 @@
-use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, sys};
+use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::monitor, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, hash::Hash, net::{IpAddr, SocketAddr}};
 
@@ -11,7 +11,7 @@ pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn trouble() -> Html {
+pub fn trouble() -> Html {
     html! { @if let Some(why) = nflog::trouble() { p.warn role="alert" { b { "Il registro non riceve niente. " } "Il kernel risponde: " (why) ". Il firewall filtra lo stesso, riprovo ogni 5 secondi." } } }
 }
 
@@ -47,7 +47,7 @@ fn passes(cx: &Ctx, e: &Entry) -> bool {
         && (port.is_empty() || [e.sport, e.dport].iter().flatten().any(|p| p.to_string() == port)) && (text.is_empty() || nflog::text(e).to_lowercase().contains(&text))
 }
 
-fn at(ip: IpAddr, port: Option<u16>) -> String {
+pub fn at(ip: IpAddr, port: Option<u16>) -> String {
     port.map_or(ip.to_string(), |p| SocketAddr::new(ip, p).to_string())
 }
 
@@ -238,6 +238,7 @@ pub fn states_live(_cx: &Ctx) -> Html {
     let line = |rows: Vec<(String, u64)>| html! { @for (i, (name, n)) in rows.iter().enumerate() { @if i > 0 { ", " } (name) " " b { (num(*n)) } } };
     html! {
         p { "Connessioni: " b { (num(total)) } " su " (num(max)) " possibili." }
+        p { "Nuove al secondo: " (monitor::rates()) "." }
         @match &all {
             Err(e) => p { "Dettagli non disponibili. " (e) },
             Ok(all) if !all.is_empty() => {

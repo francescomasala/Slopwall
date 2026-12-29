@@ -28,11 +28,15 @@ pub fn instances(cx: &Ctx) -> Html {
     } }
 }
 
-pub fn status(cx: &Ctx) -> Html {
+/// Every peer of the running config, and whether it is there.
+pub fn sessions(cx: &Ctx) -> Html {
     let cfg = cx.e.view().running;
+    if cfg.wg.iter().all(|w| !w.on) {
+        return html! { p.empty { b { "Nessuna istanza WireGuard accesa. " } "I tunnel si fanno prima in due, poi in galleria." } };
+    }
     let live = match wireguard::dump() {
         Ok(rows) => rows,
-        Err(e) => return html! { section.box { p.warn role="alert" { b { "Stato sconosciuto: " } (e) "." } } },
+        Err(e) => return html! { p.warn role="alert" { b { "Stato sconosciuto: " } (e) "." } },
     };
     let rows: Vec<_> = cfg.peers.iter().enumerate().filter(|(_, p)| p.on).filter_map(|(n, p)| {
         let w = cfg.wg.iter().find(|w| w.on && w.name == p.wg)?;
@@ -52,8 +56,12 @@ pub fn status(cx: &Ctx) -> Html {
         }
         Some(cells)
     }).collect();
+    table(&["Istanza", "Peer", "Stato", "Ultimo handshake", "Da dove chiama", "Ricevuti", "Inviati"], &rows)
+}
+
+pub fn status(cx: &Ctx) -> Html {
     html! { section.box {
-        (table(&["Istanza", "Peer", "Stato", "Ultimo handshake", "Da dove chiama", "Ricevuti", "Inviati"], &rows))
+        (sessions(cx))
         p { "Silenzioso non vuol dire rotto: senza traffico WireGuard tace, come un condomino che ha capito l'assemblea. " a href=(cx.path) { "Aggiorna" } }
     } }
 }

@@ -106,6 +106,19 @@ pub fn date(time: u64) -> String {
     format!("{:02}/{:02}/{} {:02}:{:02}:{:02}", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900, t.tm_hour, t.tm_min, t.tm_sec)
 }
 
+/// Unix time out of 2026-12-29T14:10:04.123456+0100.
+pub fn epoch(t: &str) -> Option<u64> {
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i32>().ok();
+    let zone = t.get(t.len().checked_sub(5)?..)?.parse::<i32>().ok()?;
+    // SAFETY: an all-zero tm is a valid value, and the pointer is valid for the call.
+    let secs = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec) = (n(0..4)? - 1900, n(5..7)? - 1, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+        libc::timegm(&mut tm)
+    };
+    u64::try_from(secs - i64::from(zone / 100 * 60 + zone % 100) * 60).ok()
+}
+
 /// Name of a Unix user.
 pub fn user(uid: u32) -> String {
     let id = uid.to_string();
@@ -125,6 +138,12 @@ mod tests {
         let e = run_with(&["sh", "-c", "sleep 1000 & wait"], &"x".repeat(1_000_000)).unwrap_err();
         assert!(e.contains("non ha finito") && start.elapsed().unwrap() < PATIENCE * 3, "{e}");
         assert_eq!(run(&["echo", "ciao"]).unwrap(), "ciao\n");
+    }
+
+    #[test]
+    fn times_with_a_zone_become_unix_time() {
+        assert_eq!([epoch("2026-12-29T14:10:04.123456+0100"), epoch("2026-12-29T08:40:04.123456-0430"), epoch("1970-01-01T00:00:00.000000+0000")], [Some(1798549804), Some(1798549804), Some(0)]);
+        assert_eq!([epoch(""), epoch("+0100"), epoch("è̀è̀è̀è̀è̀è̀è̀"), epoch("2026-12-29T14:10:04Z")], [None; 4]);
     }
 
     #[test]
