@@ -125,7 +125,7 @@ testers.runNixOSTest {
         for command in (
             "ip link add wg-t type wireguard; tc qdisc add dev wg-t root handle 1: htb; tc class add dev wg-t parent 1: classid 1:1 htb rate 1mbit; tc qdisc add dev wg-t parent 1:1 fq_codel; ip link del wg-t",
             "ip link add link lan0 name lan0.7 type vlan id 7; ip link del lan0.7",
-            "journalctl -b -n 5 | grep .; conntrack -L; ping -c1 -W5 203.0.113.1; tcpdump --version; dig -v; traceroute --version; wg --version",
+            "journalctl -b -n 5 | grep .; conntrack -L; ping -c1 -W5 203.0.113.1; tcpdump --version; dig -v; traceroute --version; wg --version; age --version",
             "ss -Hltnup | grep -F sshd; ss -Hlunp | grep -F dnsmasq; findmnt -no SOURCE /; lsblk -J; nix-env -q",
             "sshd -T | grep -xi \"passwordauthentication no\"; sshd -T | grep -xi \"permitrootlogin no\"",
             "systemctl restart slopwall-dns",

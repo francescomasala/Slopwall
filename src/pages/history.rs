@@ -190,7 +190,7 @@ fn tidy(meme: &str) -> String {
 
 /// The saved config: the same bytes that are on disk, so its SHA-256 is the one in the last block.
 fn saved(cx: &Ctx) -> String {
-    serde_json::to_string_pretty(&cx.e.view().active.json).unwrap()
+    cx.e.view().active.text()
 }
 
 pub fn backup(cx: &Ctx) -> Html {
@@ -199,7 +199,8 @@ pub fn backup(cx: &Ctx) -> Html {
         section.box {
             h2 { "Scarica" }
             p { "Un file JSON con la configurazione salvata: regole, nomi e indirizzi della tua rete. Tienilo su un'altra macchina: se resta solo qui, sparisce insieme al firewall." }
-            p { "Non contiene le chiavi private di WireGuard né la chiave dell'agente AI. Su una macchina nuova vanno rifatte." }
+            p { "Non contiene le chiavi private di WireGuard, la chiave dell'agente AI e la password della copia esterna. Su una macchina nuova vanno rifatte." }
+            p { "Per mandarla fuori da sola, cifrata, c'è la " a href="/system/config/offsite" { "Copia esterna" } "." }
             p { @match &last { Some(l) => { "Ultima copia: " (ago(sys::now().saturating_sub(l.time))) " fa, scaricata da " bdi { b { (l.who) } } "." }, None => b { "Nessuna copia è mai stata scaricata." } } }
             p.hint { "SHA-256 del file: " code { (audit::sha256(saved(cx).as_bytes())) } }
             form method="post" { button.main name="do" value="download" { "Scarica la copia" } }

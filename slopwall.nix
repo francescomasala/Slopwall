@@ -46,7 +46,7 @@ let
   common = {
     # What the pages call by bare name.
     path = with pkgs; [
-      nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata
+      age nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata
       config.systemd.package config.services.openssh.package config.nix.package
     ];
     serviceConfig = hardening // {

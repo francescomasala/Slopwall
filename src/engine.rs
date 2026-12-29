@@ -262,7 +262,7 @@ impl Engine {
         }
         // Someone may have run `slopwall load` in the meantime.
         nft::activate(&p.cfg, &self.settings)?;
-        let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
+        let text = p.cfg.text();
         let file = state_dir().join("config.json");
         let before = fs::read(&file);
         if let Err(e) = sys::save(&file, text.as_bytes()) {

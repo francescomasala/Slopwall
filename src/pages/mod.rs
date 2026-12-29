@@ -13,6 +13,7 @@ mod help;
 mod history;
 mod interfaces;
 mod lobby;
+mod offsite;
 mod oracle;
 mod reporting;
 mod shaper;
@@ -32,6 +33,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/reporting/dns", title: "Rapporti: DNS", icon: "", show: Page, more: Some(dns::report), post: None },
     Item { path: "/system/access", title: "Sistema: Accesso", icon: "🗄️", show: Form("", &["four_eyes"]), more: Some(system::access), post: None },
     Item { path: "/system/config/backup", title: "Sistema: Configurazione: Backup", icon: "", show: Page, more: Some(history::backup), post: Some(history::backup_post) },
+    Item { path: "/system/config/offsite", title: "Sistema: Configurazione: Copia esterna", icon: "", show: Form("offsite", &[]), more: Some(offsite::page), post: Some(offsite::post) },
     Item { path: "/system/config/history", title: "Sistema: Configurazione: Storico", icon: "", show: Page, more: Some(history::history), post: Some(history::history_post) },
     Item { path: "/system/config/defaults", title: "Sistema: Configurazione: Valori di fabbrica", icon: "", show: Page, more: Some(history::defaults), post: Some(history::defaults_post) },
     Item { path: "/system/config/wizard", title: "Sistema: Configurazione: Procedura guidata", icon: "", show: Page, more: Some(history::wizard), post: Some(history::wizard_post) },

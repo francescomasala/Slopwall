@@ -6,6 +6,7 @@ license = "MIT"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "query", "tokio"] }
+base64 = "0.23" # ureq brings it anyway
 flate2 = "1"
 libc = "0.2"
 maud = "0.28"
