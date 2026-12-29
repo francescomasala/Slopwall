@@ -8,10 +8,12 @@ mod jobs;
 mod lists;
 mod memes;
 mod net;
+mod nflog;
 mod nft;
 mod pages;
 mod shaper;
 mod sys;
+mod syslog;
 mod web;
 mod wireguard;
 
