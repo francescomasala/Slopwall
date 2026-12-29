@@ -1,5 +1,5 @@
 //! Config to nftables, and back: counters.
-use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, lists, shaper, suricata, sys};
+use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, lists, shaper, suricata, sys};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, sync::Mutex};
 
@@ -27,6 +27,14 @@ fn addr(cfg: &Config, dir: &str, a: &Addr, not: bool) -> String {
         Addr::Net(n) => format!("ip {dir} {ne}{n} "),
         Addr::Alias(n) if cfg.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Mac) => format!("ether saddr {ne}@a_{n} "),
         Addr::Alias(n) => format!("ip {dir} {ne}@a_{n} "),
+    }
+}
+
+/// Interfaces for a match.
+pub fn names(devs: &[String]) -> String {
+    match devs {
+        [one] => format!("\"{one}\""),
+        all => format!("{{ {} }}", all.iter().map(|d| format!("\"{d}\"")).collect::<Vec<_>>().join(", ")),
     }
 }
 
@@ -66,7 +74,7 @@ fn verdict(m: &str, v: Action, id: &str) -> String {
 
 /// `stale`: alias sets that are in the kernel now.
 pub fn render(cfg: &Config, s: &Settings, stale: &[String]) -> String {
-    let (wan, mgmt) = (&*s.wan, &*s.mgmt);
+    let (wan, mgmt) = (names(&cfg.wans(s)), &*s.mgmt);
     let inside = cfg.inside(s);
     let insides = format!("{{ {} }}", inside.iter().map(|i| format!("\"{}\"", i.1)).collect::<Vec<_>>().join(", "));
     // nft refuses "< 100", and the tests need 100.
@@ -121,9 +129,9 @@ flush table inet slopwall\n";
     out += "    counter drop comment \"wan_drop\"\n  }\n";
 
     let not_trusted = if cfg.trusted == Addr::Any { String::new() } else { addr(cfg, "saddr", &cfg.trusted, true) };
-    let mut banned = if ips { format!("    iifname \"{wan}\" {not_trusted}ip saddr @banned counter drop comment \"banned\"\n") } else { String::new() };
+    let mut banned = if ips { format!("    iifname {wan} {not_trusted}ip saddr @banned counter drop comment \"banned\"\n") } else { String::new() };
     if cfg.block_bogons {
-        banned += &format!("    iifname \"{wan}\" ip saddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }} counter drop comment \"bogon\"\n");
+        banned += &format!("    iifname {wan} ip saddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }} counter drop comment \"bogon\"\n");
     }
 
     let active = schedules(cfg);
@@ -133,10 +141,13 @@ flush table inet slopwall\n";
         // A floating pass is for the inside networks: what opens from the Internet has to say so.
         "any" if r.action == Action::Accept => Some(format!("iifname {insides} ")),
         "any" => Some(String::new()),
+        "wan" => Some(format!("iifname {wan} ")),
         z => cfg.dev(s, z).map(|d| format!("iifname \"{d}\" ")),
     };
     let body = |r: &Rule| format!("{}{}{}", addr(cfg, "saddr", &r.src, r.src_not), addr(cfg, "daddr", &r.dst, r.dst_not), proto(r.proto, &r.port, "dport"));
 
+    // The sender has to be behind the interface that it came from. With two WANs the mark says which default route to look at.
+    let mark = if cfg.spare().is_some() { " . mark" } else { "" };
     // Established comes before the ban check: sources can be forged, and a forged ban on 9.9.9.9 must not kill DNS.
     // SSH from MGMT comes before the source check: a routing mistake must not lock the admin out.
     out += &format!("  chain input {{
@@ -145,7 +156,7 @@ flush table inet slopwall\n";
     ct state invalid drop
     iifname \"{mgmt}\" tcp dport 22 accept
     iifname {insides} udp dport 67 accept
-    fib saddr . iif oif missing drop
+    fib saddr{mark} . iif oif missing drop
 {banned}    meta l4proto {{ icmp, icmpv6 }} accept
 ");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst == Addr::Me) {
@@ -155,9 +166,9 @@ flush table inet slopwall\n";
     }
     out += &format!("    iifname {insides} meta l4proto {{ tcp, udp }} th dport 53 accept\n");
     for w in cfg.wg.iter().filter(|w| w.on) {
-        out += &format!("    iifname \"{wan}\" udp dport {} counter accept comment \"wg_{}\"\n", w.port, w.name);
+        out += &format!("    iifname {wan} udp dport {} counter accept comment \"wg_{}\"\n", w.port, w.name);
     }
-    out += &format!("    iifname \"{wan}\" jump wan_closed\n  }}\n");
+    out += &format!("    iifname {wan} jump wan_closed\n  }}\n");
 
     // MGMT forwards nothing. IPv6 is not routed: a block on an IPv4 address would not see it.
     out += &format!("  chain forward {{
@@ -166,13 +177,13 @@ flush table inet slopwall\n";
     iifname \"{mgmt}\" drop
     oifname \"{mgmt}\" drop
     meta nfproto ipv6 drop
-    fib saddr . iif oif missing drop
+    fib saddr{mark} . iif oif missing drop
 {banned}");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst != Addr::Me) {
         let Some(from) = from(r) else { continue };
         let (id, m) = (format!("r{n}"), body(r));
         // "Anywhere" is the Internet: inside networks talk to each other only when a rule names a destination.
-        let out_wan = format!("oifname \"{wan}\" ");
+        let out_wan = format!("oifname {wan} ");
         // An exclusion names none, so it must not open more than the same rule without it.
         let to = if (r.dst == Addr::Any || r.dst_not) && r.action == Action::Accept { &*out_wan } else { "" };
         let real = format!("{from}{to}{m}");
@@ -187,36 +198,37 @@ flush table inet slopwall\n";
         out += &(log(r.log, &real, r.action, &id) + &verdict(&real, r.action, &id));
     }
     // One-to-one only translates: a WAN rule decides who gets in.
-    let forwarded = format!("iifname \"{wan}\" oifname {insides} ct status dnat ct mark {FORWARDED} ");
+    let forwarded = format!("iifname {wan} oifname {insides} ct status dnat ct mark {FORWARDED} ");
     out += &(chaos(&forwarded, Action::Drop) + &format!("    {forwarded}accept\n"));
     if cfg.reflection {
         out += &format!("    iifname {insides} oifname {insides} ct status dnat ct mark {FORWARDED} accept\n");
     }
     for (name, dev, v) in &inside {
-        let m = format!("iifname \"{dev}\" oifname \"{wan}\" ");
+        let m = format!("iifname \"{dev}\" oifname {wan} ");
         let id = if name == "lan" { "default".to_string() } else { format!("default_{name}") };
         out += &(chaos(&m, if *v == Action::Accept { Action::Drop } else { Action::Accept }) + &verdict(&m, *v, &id));
     }
-    out += &format!("    iifname \"{wan}\" jump wan_closed\n    counter drop comment \"inside_drop\"\n  }}\n  chain mangle {{\n");
+    out += &format!("    iifname {wan} jump wan_closed\n    counter drop comment \"inside_drop\"\n  }}\n  chain mangle {{\n");
     if cfg.mss_clamp {
-        out += &format!("    oifname \"{wan}\" tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n    iifname \"{wan}\" tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n");
+        out += &format!("    oifname {wan} tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n    iifname {wan} tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n");
     }
     out += "  }\n  chain prerouting {\n";
     for (n, f) in cfg.forwards.iter().enumerate().filter(|(_, f)| f.on) {
         let m = format!("{}{}", addr(cfg, "saddr", &f.src, false), proto(f.proto, &f.port, "dport"));
         let to = f.to_port.map_or(String::new(), |p| format!(":{p}"));
-        out += &log(f.log, &format!("iifname \"{wan}\" fib daddr type local {m}"), Action::Accept, &format!("f{n}"));
-        out += &format!("    iifname \"{wan}\" fib daddr type local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
+        out += &log(f.log, &format!("iifname {wan} fib daddr type local {m}"), Action::Accept, &format!("f{n}"));
+        out += &format!("    iifname {wan} fib daddr type local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
         if cfg.reflection {
             out += &format!("    iifname {insides} fib daddr type local fib daddr . iif type != local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
         }
     }
     for o in cfg.onetoone.iter().filter(|o| o.on) {
-        out += &format!("    iifname \"{wan}\" ip daddr {} counter dnat ip to {}\n", o.ext, o.int);
+        out += &format!("    iifname \"{}\" ip daddr {} counter dnat ip to {}\n", s.wan, o.ext, o.int);
     }
     out += "  }\n  chain postrouting {\n";
+    // Virtual IPs are on the first WAN: through the second one they would leave with a sender that the provider does not know.
     for o in cfg.onetoone.iter().filter(|o| o.on) {
-        out += &format!("    oifname \"{wan}\" ip saddr {} counter snat ip to {}\n", o.int, o.ext);
+        out += &format!("    oifname \"{}\" ip saddr {} counter snat ip to {}\n", s.wan, o.int, o.ext);
     }
     for (n, o) in cfg.outbound.iter().enumerate().filter(|(_, o)| o.on) {
         let how = match (o.nonat, o.to) {
@@ -224,13 +236,14 @@ flush table inet slopwall\n";
             (_, Some(ip)) => format!("snat ip to {ip}"),
             _ => "masquerade".into(),
         };
-        out += &format!("    meta nfproto ipv4 oifname \"{wan}\" iifname {insides} {}{}{}counter {how} comment \"o{n}\"\n", addr(cfg, "saddr", &o.src, false), addr(cfg, "daddr", &o.dst, false), proto(o.proto, &o.port, "dport"));
+        let out_wan = if o.to.is_some() && !o.nonat { format!("\"{}\"", s.wan) } else { wan.clone() };
+        out += &format!("    meta nfproto ipv4 oifname {out_wan} iifname {insides} {}{}{}counter {how} comment \"o{n}\"\n", addr(cfg, "saddr", &o.src, false), addr(cfg, "daddr", &o.dst, false), proto(o.proto, &o.port, "dport"));
     }
-    out += &format!("    meta nfproto ipv4 iifname {insides} oifname \"{wan}\" masquerade\n");
+    out += &format!("    meta nfproto ipv4 iifname {insides} oifname {wan} masquerade\n");
     if cfg.reflection {
         out += &format!("    meta nfproto ipv4 iifname {insides} oifname {insides} ct status dnat ct mark {FORWARDED} masquerade\n");
     }
-    out + "  }\n" + &shaper::chain(cfg, s) + &suricata::chain(cfg, s) + "}\n"
+    out + "  }\n" + &failover::chain(cfg, s) + &shaper::chain(cfg, s) + &suricata::chain(cfg, s) + "}\n"
 }
 
 /// Without what is in the sets.
@@ -314,5 +327,18 @@ mod tests {
             assert!(l.contains("oifname \"w\"") && !l.contains("iifname \"w\"") && l.contains("iifname "), "{l}");
         }
         assert!(!render(&Config::new(&json!({"chaos": 0})).unwrap(), &s, &[]).contains("numgen"));
+
+        // With a second WAN every line about the first one is about both, except what uses its addresses.
+        let mut more = cfg.json.clone();
+        for (key, rows) in [("suricata", json!({"on": true})), ("wg", json!([{"name": "tunnel"}])), ("pipes", json!([{"name": "tubo"}])), ("shaper", json!([{"pipe": "tubo"}])), ("outbound", json!([{"nonat": true}])), ("block_bogons", json!(true))] {
+            more[key] = rows;
+        }
+        let one = render(&Config::new(&more).unwrap(), &s, &[]);
+        more["wan2"] = json!({"on": true, "iface": "w2"});
+        let both = render(&Config::new(&more).unwrap(), &s, &[]);
+        assert!(both.lines().filter(|l| l.contains("\"w\"") && !l.contains("ct label") && !l.contains("meta mark")).all(|l| l.contains("{ \"w\", \"w2\" }")), "{both}");
+        assert_eq!(one.matches("\"w\"").count(), both.matches("{ \"w\", \"w2\" }").count());
+        more["wan2"]["on"] = json!(false);
+        assert_eq!(render(&Config::new(&more).unwrap(), &s, &[]), one);
     }
 }

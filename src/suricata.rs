@@ -1,6 +1,6 @@
 //! Suricata: looks inside the traffic that the rules already let through. All we ask of it is to drop, never to open.
 //! The queue needs CAP_NET_ADMIN, and whoever took over the process could change the firewall with it and read the keys of WireGuard: see `Engine::tend`.
-use crate::{audit, config::{Config, Ids, Net, OnMatch, Settings}, engine::state_dir, health, rulesets, sys};
+use crate::{audit, config::{Config, Ids, Net, OnMatch, Settings}, engine::state_dir, health, nft, rulesets, sys};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, os::{fd::FromRawFd, unix::{ffi::OsStrExt, net::UnixStream}}, path::{Path, PathBuf}, process::Output, sync::{Condvar, Mutex, MutexGuard, atomic::{AtomicU64, Ordering}}, thread, time::{Duration, Instant}};
@@ -337,13 +337,13 @@ fn personal(cfg: &Config, file: &str) -> Result<(), String> {
 
 const ANYWHERE: &str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 
-/// The networks to protect: what the inside interfaces really have, and the address on the WAN.
+/// The networks to protect: what the inside interfaces really have, and the addresses on the WANs.
 fn home(cfg: &Config, s: &Settings) -> Result<String, String> {
-    let inside: Vec<_> = cfg.inside(s).into_iter().map(|i| i.1).collect();
+    let (wans, inside): (_, Vec<_>) = (cfg.wans(s), cfg.inside(s).into_iter().map(|i| i.1).collect());
     let mut nets = vec![];
     for i in sys::json(&["ip", "-j", "-4", "addr"])?.as_array().into_iter().flatten() {
         let name = i["ifname"].as_str().unwrap_or_default();
-        let wan = name == &*s.wan;
+        let wan = wans.iter().any(|w| w == name);
         if !wan && !inside.iter().any(|d| d == name) {
             continue;
         }
@@ -523,7 +523,7 @@ pub fn chain(cfg: &Config, s: &Settings) -> String {
         for side in sides {
             out += &format!("    {side} {{ \"lo\", \"{}\" }} return\n", &*s.mgmt);
         }
-        let which: Vec<_> = if cfg.suricata.zones == "all" { vec![String::new()] } else { sides.iter().map(|side| format!("{side} \"{}\" ", &*s.wan)).collect() };
+        let which: Vec<_> = if cfg.suricata.zones == "all" { vec![String::new()] } else { sides.iter().map(|side| format!("{side} {} ", nft::names(&cfg.wans(s)))).collect() };
         for m in which {
             out += &format!("    {m}queue flags bypass to {QUEUES}\n");
         }

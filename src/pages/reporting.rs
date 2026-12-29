@@ -9,7 +9,7 @@ const DAY: (&str, &str) = ("24 ore fa", "adesso");
 /// Interfaces with a job, WAN first and management last: what to call them, and their Linux name.
 fn named(cx: &Ctx) -> Result<Vec<(String, String, Value)>, String> {
     let mut all = cx.e.ifaces(&cx.e.view().running)?;
-    all.sort_by_key(|i| match i["role"].as_str() { Some("wan") => 0, Some("lan") => 1, Some("mgmt") => 3, _ => 2 });
+    all.sort_by_key(|i| match i["role"].as_str() { Some("wan" | "wan 2") => 0, Some("lan") => 1, Some("mgmt") => 3, _ => 2 });
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     Ok(all.into_iter().filter(|i| i["role"] != "").map(|i| (format!("{} ({})", text(&i["role"]).to_uppercase(), text(&i["name"])), text(&i["name"]), i)).collect())
 }
@@ -81,7 +81,7 @@ fn talkers(text: &str, inside: &[(Ipv4Addr, Net)]) -> Option<Vec<(Ipv4Addr, Talk
 
 pub fn traffic(cx: &Ctx) -> Html {
     let found = named(cx).and_then(|ifaces| {
-        let inside: Vec<_> = ifaces.iter().filter(|i| i.2["role"] != "wan" && i.2["role"] != "mgmt").flat_map(|i| i.2["addr"].as_array().into_iter().flatten())
+        let inside: Vec<_> = ifaces.iter().filter(|i| !["wan", "wan 2", "mgmt"].iter().any(|r| i.2["role"] == *r)).flat_map(|i| i.2["addr"].as_array().into_iter().flatten())
             .filter_map(|a| a.as_str()?.parse::<Cidr>().ok()).map(|a| (a.0, a.net())).collect();
         let text = sys::run(&["conntrack", "-L", "-f", "ipv4"])?;
         talkers(&text, &inside).ok_or("il kernel non conta i byte delle connessioni: net.netfilter.nf_conntrack_acct è 0. Il servizio lo accende quando carica le regole, e vale per le connessioni nuove".into())

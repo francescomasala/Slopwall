@@ -14,12 +14,13 @@ fn rules<'a>(cfg: &'a Config, s: &Settings) -> Vec<(&'a Shape, String, usize)> {
 /// The nftables side. The first rule that matches wins: `return` leaves this chain, the filter still decides who passes.
 pub fn chain(cfg: &Config, s: &Settings) -> String {
     let mut out = "  chain shaper {\n    type filter hook forward priority mangle;\n".to_string();
+    let wan = nft::names(&cfg.wans(s));
     for (r, dev, n) in rules(cfg, s) {
         // The way back does not carry the MAC of the device inside, so the connection remembers its pipe.
         let mac = matches!(&r.src, Addr::Alias(a) if cfg.aliases.iter().any(|x| x.name == *a && x.kind == AliasKind::Mac));
         let (mark, back) = if mac { (format!("ct mark set {n} "), format!("ct mark {n} ")) } else { (String::new(), nft::source(cfg, &r.src, "daddr")) };
-        out += &format!("    iifname \"{dev}\" oifname \"{}\" {}{}{mark}meta priority set {ROOT}{n:x} return\n", s.wan, nft::source(cfg, &r.src, "saddr"), nft::proto(r.proto, &r.port, "dport"));
-        out += &format!("    iifname \"{}\" oifname \"{dev}\" {back}{}meta priority set {ROOT}{n:x} return\n", s.wan, nft::proto(r.proto, &r.port, "sport"));
+        out += &format!("    iifname \"{dev}\" oifname {wan} {}{}{mark}meta priority set {ROOT}{n:x} return\n", nft::source(cfg, &r.src, "saddr"), nft::proto(r.proto, &r.port, "dport"));
+        out += &format!("    iifname {wan} oifname \"{dev}\" {back}{}meta priority set {ROOT}{n:x} return\n", nft::proto(r.proto, &r.port, "sport"));
     }
     out + "  }\n"
 }
@@ -30,7 +31,9 @@ pub fn wanted(cfg: &Config, s: &Settings) -> BTreeMap<String, BTreeMap<usize, u3
     for (_, dev, n) in rules(cfg, s) {
         // shortcut: two inside networks in one pipe share its upload but get its whole download each, an ifb device when someone needs one total
         want.entry(dev).or_default().insert(n, cfg.pipes[n - 1].down);
-        want.entry(s.wan.to_string()).or_default().insert(n, cfg.pipes[n - 1].up);
+        for wan in cfg.wans(s) {
+            want.entry(wan).or_default().insert(n, cfg.pipes[n - 1].up);
+        }
     }
     want
 }

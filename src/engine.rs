@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, failover, health, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -46,7 +46,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
     ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
@@ -121,6 +121,7 @@ impl Engine {
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules: vec![] }) });
         audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
         health::start();
+        failover::start(&e);
         let me = e.clone();
         thread::spawn(move || loop {
             thread::sleep(Duration::from_secs(15));
@@ -153,6 +154,7 @@ impl Engine {
         }
         st.problems = parts(st.running(), &self.settings);
         st.problems.extend(gone);
+        st.problems.extend(failover::trouble());
         if let Some(left) = health::disk().map(|(used, whole)| whole - used).filter(|left| *left < health::ROOM) {
             st.problems.push(format!("Disco quasi pieno: restano {} MB. Quando finiscono non si può più confermare niente", (left / 1e6) as u64));
         }
@@ -166,6 +168,10 @@ impl Engine {
     /// The same for DNS blocklists. The lock keeps it from running next to the one in `tend`.
     pub fn refresh_dns(&self) -> Result<(), String> {
         dns::activate(self.lock().running(), &self.settings)
+    }
+
+    pub fn refresh_wan(&self) -> Result<(), String> {
+        failover::activate(self.lock().running(), &self.settings)
     }
 
     pub fn refresh_suricata(&self) -> Result<(), String> {
@@ -326,6 +332,8 @@ impl Engine {
     pub fn ifaces(&self, cfg: &Config) -> Result<Vec<Value>, String> {
         let s = &self.settings;
         let mut roles = vec![("wan".to_string(), s.wan.to_string()), ("mgmt".into(), s.mgmt.to_string())];
+        // A name with a space: no network can have it.
+        roles.extend(cfg.spare().map(|w| ("wan 2".into(), w.to_string())));
         roles.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev)));
         let mut found = vec![];
         for i in sys::json(&["ip", "-j", "-s", "addr"])?.as_array().into_iter().flatten() {

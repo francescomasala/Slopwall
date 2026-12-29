@@ -5,6 +5,7 @@ mod charts;
 mod config;
 mod dns;
 mod engine;
+mod failover;
 mod gui;
 mod health;
 mod jobs;

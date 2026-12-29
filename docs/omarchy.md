@@ -35,6 +35,15 @@ Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CA
 
    Con i cavi già collegati la scheda tiene il profilo vecchio finché non gli dici `sudo nmcli connection up slopwall-lan` (e `slopwall-mgmt`). Senza cavo l'indirizzo compare quando lo colleghi. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
 
+   **Seconda WAN, facoltativa.** È una linea di riserva: si usa quando la prima non risponde. Il suo profilo NetworkManager prende indirizzo e gateway dal DHCP come al solito, ma con una metrica più alta della prima WAN (qui `enp4s0`; il Wi-Fi di solito ha 600, il cavo 100):
+
+   ```sh
+   sudo nmcli connection add type ethernet con-name slopwall-wan2 ifname enp4s0 ipv4.method auto ipv4.route-metric 2048 ipv6.method disabled
+   sudo nmcli connection up slopwall-wan2
+   ```
+
+   Non va scritta in `settings.json`: si accende nella GUI, in Interfacce: WAN di riserva. Finché è spenta quella scheda è chiusa. Se la riserva è un Wi-Fi che usi già, basta `sudo nmcli connection modify NOME ipv4.route-metric 2048`.
+
 3. **ufw.** Va spento con il suo comando, altrimenti il primo `ufw reload` di uno script di Omarchy lo riaccende:
 
    ```sh
@@ -112,10 +121,10 @@ Prima si riaccende ufw, poi si toglie slopwall: così il computer non resta mai 
 sudo systemctl enable ufw
 sudo ufw enable
 sudo pacman -Rns slopwall
-sudo nmcli connection delete slopwall-lan slopwall-mgmt
+sudo nmcli connection delete slopwall-lan slopwall-mgmt   # e slopwall-wan2, se l'hai creata
 ```
 
-VLAN, WireGuard e shaper spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard, shaper e la scelta tra due WAN spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 

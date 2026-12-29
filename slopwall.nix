@@ -61,6 +61,11 @@ in
   options.services.slopwall = {
     enable = lib.mkEnableOption "slopwall firewall";
     wan = ifname "Internet interface (DHCP).";
+    wan2 = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}");
+      default = null;
+      description = "Second Internet interface (DHCP), used when the first one does not answer. Once a config is confirmed in the GUI, it is switched on there: Interfacce: WAN di riserva.";
+    };
     lan = ifname "LAN interface.";
     mgmt = ifname "Management interface: the only one that accepts SSH.";
     lanAddress = str "LAN address, e.g. 192.168.10.1/24.";
@@ -87,8 +92,8 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = lib.allUnique [ cfg.wan cfg.lan cfg.mgmt ];
-        message = "slopwall: wan, lan and mgmt must be three different interfaces";
+        assertion = lib.allUnique ([ cfg.wan cfg.lan cfg.mgmt ] ++ lib.optional (cfg.wan2 != null) cfg.wan2);
+        message = "slopwall: wan, wan2, lan and mgmt must be different interfaces";
       }
       {
         assertion = !config.networking.networkmanager.enable;
@@ -103,7 +108,7 @@ in
     services.slopwall.initial = {
       dhcp = lib.mkDefault [ { iface = "lan"; inherit (cfg.dhcpRange) from to; } ];
       dns.upstream = lib.mkDefault cfg.dnsServers;
-    };
+    } // lib.optionalAttrs (cfg.wan2 != null) { wan2 = { on = lib.mkDefault true; iface = lib.mkDefault cfg.wan2; }; };
 
     environment.systemPackages = [ slopwall ]; # for: ssh admin@host slopwall mcp
 
@@ -117,6 +122,9 @@ in
       "10-wan" = { matchConfig.Name = cfg.wan; networkConfig.DHCP = "ipv4"; };
       "10-lan" = { matchConfig.Name = cfg.lan; address = [ cfg.lanAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
       "10-mgmt" = { matchConfig.Name = cfg.mgmt; address = [ cfg.mgmtAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
+    } // lib.optionalAttrs (cfg.wan2 != null) {
+      # The metric keeps its default route behind the one of the first WAN (1024). slopwall decides when to use it.
+      "10-wan2" = { matchConfig.Name = cfg.wan2; networkConfig.DHCP = "ipv4"; dhcpV4Config.RouteMetric = 2048; };
     };
     # The routes and rules that slopwall adds are not networkd's to remove.
     systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
