@@ -24,7 +24,7 @@ makepkg -si
 
 Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CAMBIAMI, i servizi non partono e la rete resta com'è.
 
-1. **Schede.** `sudoedit /etc/slopwall/settings.json`: al posto di CAMBIAMI i nomi veri, tre nomi diversi.
+1. **Schede.** `sudoedit /etc/slopwall/settings.json`: al posto di CAMBIAMI i nomi veri, tre nomi diversi. In `initial` ci sono gli indirizzi che il DHCP dà ai dispositivi: devono stare nella rete della LAN, quella del punto 2. Vale finché non confermi la prima configurazione; da lì in poi si cambia nella GUI, in Servizi: DNS e DHCP: Intervalli DHCP.
 
 2. **Indirizzi.** Omarchy usa NetworkManager. La WAN resta com'è. Per le altre due (qui `enp2s0` e `enp3s0`):
 
