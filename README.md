@@ -39,7 +39,7 @@ Con i flake:
 }
 ```
 
-`firewall.nix` parte da [host.nix](host.nix): cambia tutto quello che è segnato `CHANGE`. Senza flake: copia questa cartella in `/etc/nixos/slopwall` e importa `./slopwall/host.nix`.
+`firewall.nix` è una copia di [host.nix](host.nix) senza la riga `imports`: cambia tutto quello che è segnato `CHANGE`. Senza flake: copia questa cartella in `/etc/nixos/slopwall` e importa `./slopwall/host.nix`.
 
 Su un Cisco ASA 5525-X: [docs/asa-5525x.md](docs/asa-5525x.md). Su Omarchy: [docs/omarchy.md](docs/omarchy.md).
 
@@ -63,7 +63,7 @@ claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
 
 - **Con il caos sopra 0 un blocco non è una garanzia.** Di fabbrica è all'1 %. Se un blocco ti serve, mettilo a 0.
 - Un nuovo blocco non chiude le connessioni già aperte: si tagliano in *Firewall: Diagnostica: Stati*.
-- Suricata è spento di fabbrica: con tutte le raccolte vuole circa 2,5 GB di RAM e su una CPU vecchia la connessione rallenta. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
+- Suricata è spento di fabbrica, ma `host.nix` lo accende in modalità IDS (solo avvisi). Con tutte le raccolte vuole circa 2,5 GB di RAM, 4 o più per qualche minuto quando le aggiorna, e su una CPU vecchia la connessione rallenta. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
 - Il «Rilevamento intrusioni» è un'altra cosa: conta i tocchi sulle porte dal lato Internet e non guarda dentro i pacchetti.
 - L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.
 - Un prodotto non può essere certificato ISO 27001: slopwall aiuta con i controlli e raccoglie prove, il resto è lavoro dell'organizzazione. Vedi [docs/iso27001.md](docs/iso27001.md).
@@ -78,8 +78,12 @@ Servono root, cargo, nftables, iproute2, dnsmasq, conntrack, wireguard-tools, tc
 sudo ./test.sh
 ```
 
-Il test in macchina virtuale, con un NixOS completo:
+I test in macchina virtuale, con un NixOS completo e un client, un host su Internet e un amministratore finti:
 
 ```bash
 nix build .#checks.x86_64-linux.vm
+```
+
+```bash
+nix build .#checks.x86_64-linux.suricata
 ```
