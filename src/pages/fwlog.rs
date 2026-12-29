@@ -1,4 +1,4 @@
-use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, sys};
+use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::oracle, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, hash::Hash, net::{IpAddr, SocketAddr}};
 
@@ -47,7 +47,7 @@ fn passes(cx: &Ctx, e: &Entry) -> bool {
         && (port.is_empty() || [e.sport, e.dport].iter().flatten().any(|p| p.to_string() == port)) && (text.is_empty() || nflog::text(e).to_lowercase().contains(&text))
 }
 
-fn at(ip: IpAddr, port: Option<u16>) -> String {
+pub fn at(ip: IpAddr, port: Option<u16>) -> String {
     port.map_or(ip.to_string(), |p| SocketAddr::new(ip, p).to_string())
 }
 
@@ -56,8 +56,8 @@ pub fn live_rows(cx: &Ctx) -> Html {
         html! { (sys::date(e.time / 1000)) },
         match e.verdict() {
             "accept" => html! { span.pass { "▶ Passato" } },
-            "reject" => html! { span.block { "↩ Rifiutato" } },
-            _ => html! { span.block { "✖ Bloccato" } },
+            "reject" => html! { span.block { "↩ Rifiutato" } " " (oracle::link(e)) },
+            _ => html! { span.block { "✖ Bloccato" } " " (oracle::link(e)) },
         },
         html! { bdi { (e.rule) } },
         html! { (e.iif) @if !e.oif.is_empty() { " → " (e.oif) } },
@@ -107,6 +107,7 @@ pub fn overview(_cx: &Ctx) -> Html {
             (list("Porte più bloccate", "Porta", "port", top(blocked.iter().filter_map(|e| Some((e.dport?, e.protocol())))).into_iter().map(|((port, proto), n)| (format!("{port}/{proto}"), port.to_string(), n)).collect()))
             (list("Interfacce", "Interfaccia", "iface", top(blocked.iter().map(|e| e.iif.clone())).into_iter().map(|(i, n)| (i.clone(), i, n)).collect()))
         }
+        section.box { h2 { "Gli ultimi bloccati" } (oracle::latest(10)) }
     }
 }
 

@@ -109,7 +109,7 @@ fn live(cx: &Ctx, name: &str) -> Reply {
         return Reply::Frame(shell("Stato delle modifiche", Some(1), html! { body.frame { (countdown(&cx.e.view(), id.parse().unwrap_or(0), seen)) } }));
     }
     match pages::FRAMES.iter().find(|f| f.name == name) {
-        Some(f) => Reply::Frame(shell(f.title, Some(f.every), html! { body.frame { ((f.body)(cx)) } })),
+        Some(f) => Reply::Frame(shell(f.title, Some(f.every), html! { body.frame.congress[pages::congress::today(&cx.e.view().running).is_some()] { ((f.body)(cx)) } })),
         None => Reply::Missing(shell("Manca", None, html! { body.frame { "Riquadro sconosciuto" } })),
     }
 }
@@ -149,13 +149,15 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
     let v = cx.e.view();
     // Next to real checks for an auditor, a joke certificate looks like a claim.
     let badges = if cx.path == "/system/compliance" { &[] } else { memes::BADGES };
-    shell(&format!("{title} | slopwall ✨"), None, html! { body {
+    let congress = pages::congress::today(&v.running);
+    let lines = if congress.is_some() { memes::CONGRESS } else { memes::MARQUEE };
+    shell(&format!("{title} | slopwall ✨"), None, html! { body.congress[congress.is_some()] {
         a.skip.button href="#main" { "Vai al contenuto" }
         header.top {
             a.brand href="/" { "slopwall" span aria-hidden="true" { "✨" } }
             label.burger for="nav" { "☰ Menu" }
             // Twice, so that the loop has no seam.
-            div.marquee aria-hidden="true" { p { @for _ in 0..2 { span { @for line in memes::MARQUEE { (line) " ✨ " } } } } }
+            div.marquee aria-hidden="true" { p { @for _ in 0..2 { span { @for line in lines { (line) " ✨ " } } } } }
             span.who { (cx.who) "@" (host.trim()) }
             a.led.bad[!v.problems.is_empty() || v.broken.is_some()] href="/system/diag/services" { @if v.problems.is_empty() && v.broken.is_none() { "Tutto acceso" } @else { "C'è un problema" } }
             form.quick action="/cerca" { input type="search" name="q" list="pages" placeholder="Cerca una pagina" aria-label="Cerca una pagina"; datalist id="pages" { @for i in pages::MENU { option value=(i.title) {} } } }
@@ -168,10 +170,11 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
                 ul.badges aria-hidden="true" { @for b in badges.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } }
             }
+            @if let Some((day, line)) = &congress { p.today { b { (day) } span { (line) "." } } }
             (banner(cx, &v, error))
             (body)
             p.note { b { "🤖 Assistente inutile. " } (memes::note(title)) "." }
-            footer { ul.badges aria-hidden="true" { @for b in badges { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
+            footer { ul.badges aria-hidden="true" { @for b in badges { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(lines)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
         }
     } })
 }
@@ -268,7 +271,7 @@ fn words(f: &Field, v: &Value) -> String {
 }
 
 /// The columns of the grid, and whatever else is not at its default: an inverted source must not read like a plain one.
-fn describe(sec: &Section, row: &Value) -> Html {
+pub fn describe(sec: &Section, row: &Value) -> Html {
     let default = |f: &Field| row[f.key].as_str().map_or(row[f.key].to_string() == f.default, |s| s == f.default);
     let shown = |f: &&Field| sec.cols.contains(&f.key) || !default(f) && !matches!(f.key, "on" | "name" | "note");
     html! {

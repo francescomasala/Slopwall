@@ -140,6 +140,11 @@ pub fn minutes() -> Vec<(u64, u64)> {
     with(|l| l.minutes.iter().copied().collect())
 }
 
+/// What the rule with this number is called now.
+pub fn name(id: &str) -> Option<String> {
+    with(|l| l.names.get(id).cloned())
+}
+
 /// Why nothing is being read.
 pub fn trouble() -> Option<String> {
     with(|l| l.trouble.clone())

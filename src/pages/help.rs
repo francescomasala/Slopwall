@@ -64,7 +64,7 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Dare sempre lo stesso indirizzo a una macchina", "/services/dns/hosts", "Servizi: DNS e DHCP: Host"),
         ("Togliere pubblicità e domini noiosi", "/services/dns/blocklists", "Servizi: DNS e DHCP: Blocklist"),
         ("Entrare da fuori", "/vpn/wireguard/instances", "VPN: WireGuard: Istanze"),
-        ("Capire perché qualcosa è bloccato", "/firewall/log/live", "Firewall: File di log: Dal vivo"),
+        ("Capire perché qualcosa è bloccato", "/firewall/log/oracle", "Firewall: File di log: Oracolo"),
         ("Tornare a una configurazione vecchia", "/system/config/history", "Sistema: Configurazione: Storico"),
         ("Salvare una copia prima di fare danni", "/system/config/backup", "Sistema: Configurazione: Backup"),
     ];

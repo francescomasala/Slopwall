@@ -51,7 +51,8 @@ fn next(last: Option<&Block>) -> (u64, String) {
     }
 }
 
-fn parse(data: &[u8]) -> Chain {
+/// Also for the chain of somebody else: whatever is in there, it only gets read.
+pub fn parse(data: &[u8]) -> Chain {
     let mut chain = Chain { blocks: Vec::new(), broken: None };
     for (n, line) in data.split_inclusive(|&c| c == b'\n').enumerate() {
         let block = serde_json::from_slice::<Block>(line).ok();
@@ -97,7 +98,8 @@ pub fn append(dir: &Path, config_json: &str) -> io::Result<()> {
     })
 }
 
-pub fn read(dir: &Path) -> Chain {
+/// The file as it is, to download. Empty if there is none yet.
+pub fn raw(dir: &Path) -> io::Result<Vec<u8>> {
     let data = File::open(dir.join(FILE)).and_then(|mut file| {
         // Without the lock a reader can see half of the block that append() is writing.
         file.lock_shared()?;
@@ -106,9 +108,19 @@ pub fn read(dir: &Path) -> Chain {
         Ok(data)
     });
     match data {
-        Ok(data) => parse(&data),
-        Err(e) if e.kind() == ErrorKind::NotFound => parse(b""),
-        Err(_) => Chain { blocks: Vec::new(), broken: Some(0) },
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        data => data,
+    }
+}
+
+pub fn read(dir: &Path) -> Chain {
+    raw(dir).map_or(Chain { blocks: Vec::new(), broken: Some(0) }, |data| parse(&data))
+}
+
+impl Chain {
+    /// How many blocks are the same in both, from the first one on. The hash covers everything else in a block.
+    pub fn shared(&self, other: &Chain) -> usize {
+        self.blocks.iter().zip(&other.blocks).take_while(|(a, b)| a.hash == b.hash).count()
     }
 }
 

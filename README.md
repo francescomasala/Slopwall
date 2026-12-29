@@ -14,7 +14,7 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 | **Interfacce** | LAN, WAN, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
 | **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
 | **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, pianificazioni, pagina di conformità ISO 27001 |
-| **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta), agente AI, server MCP, Lame Software, meme del Congress |
+| **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta) da sfidare contro quella di un altro firewall, senza rete, Oracolo che spiega perché un pacchetto è stato bloccato e gli fa l'oroscopo, Modalità Congress dal 26 al 31 dicembre, agente AI, server MCP, Lame Software, meme del Congress |
 
 Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, OpenVPN, captive portal, alta disponibilità, più WAN, IPv6 e altro.
 
