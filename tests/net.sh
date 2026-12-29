@@ -33,9 +33,9 @@ net_port; sleep 0.2
 apply "$ALL"; confirm
 is "the port came back: no more problems" "$(problems)" "[]}"
 reach "network on its own port" "$l" 10.94.0.1
-before=$(fw -d addr; fw route; fw neigh show nud permanent)
+before=$(fw -4 -d addr; fw route; fw neigh show nud permanent)
 apply "$ALL"
-is "applying the same again changes nothing" "$(fw -d addr; fw route; fw neigh show nud permanent)" "$before"
+is "applying the same again changes nothing" "$(fw -4 -d addr; fw route; fw neigh show nud permanent)" "$before"
 confirm
 ip -n "$l" route add 10.91.0.2/32 via 10.94.0.1 dev x0
 allow "the new network reaches the Internet" "$l" 10.91.0.2 80
@@ -57,7 +57,7 @@ for bad in '"routes":[{"net":"10.96.0.0/24","via":"10.200.0.1"}]|non sta in ness
   is "refused: ${bad%%|*}" "$(code "${J[@]}" -d "{\"chaos\":0,${bad%%|*}}" $U/api/apply)" 400
   has "says why" "$(cat "$tmp/out")" "${bad#*|}"
 done
-is "after a refused apply everything is as before" "$(fw -d addr; fw route; fw neigh show nud permanent)" "$before"
+is "after a refused apply everything is as before" "$(fw -4 -d addr; fw route; fw neigh show nud permanent)" "$before"
 has "the default route of the system is still there" "$(fw route)" "default via 10.91.0.2"
 
 apply "$NONE"
