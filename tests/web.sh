@@ -30,3 +30,10 @@ done
 kill $flood; wait $flood 2>/dev/null || true
 ok "a proposal never rides on an apply"
 api rollback "${J[@]}" -d '{}' >/dev/null
+
+restart
+apply '{"chaos":0}'; code $U/ >/dev/null; id=$(field id)
+sleep 1; restart
+apply "{\"chaos\":0,\"forwards\":[$F]}"
+is "a page from before a restart cannot confirm other rules" "$(post / do=confirm "id=$id")" 400
+hasnt "nothing was saved" "$(cat "$tmp/config.json")" 8080

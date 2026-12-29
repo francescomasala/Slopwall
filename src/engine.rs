@@ -62,6 +62,7 @@ pub struct Engine {
 struct State {
     active: Config,
     pending: Option<Pending>,
+    /// Id of the last apply. It starts from the clock: a page may outlive a restart, and must not confirm the rules of another run.
     applies: u64,
     draft: Config,
     broken: Option<String>,
@@ -115,7 +116,7 @@ impl Engine {
         let (active, broken) = load(&settings)?;
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
         let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
-        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules }) });
+        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules }) });
         audit::log("sistema", "Servizio avviato, regole salvate caricate");
         health::start();
         let me = e.clone();
