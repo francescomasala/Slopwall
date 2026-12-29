@@ -87,7 +87,7 @@ pub fn docs(cx: &Ctx) -> Html {
             h2 { "Sono rimasto chiuso fuori" }
             ol {
                 li { "Aspetta 60 secondi: se non avevi confermato, si sistema da solo." }
-                li { "Riapri il tunnel dalla rete di management: " code { (tunnel(cx)) } }
+                li { "Riapri il tunnel dalla rete di management:" pre.output tabindex="0" { (tunnel(cx)) } }
                 li { "Se SSH non risponde, attacca monitor e tastiera" @if let Some(b) = baud { " oppure la console seriale (" (b) " baud, 8N1)" } " ed entra con il tuo utente." }
                 li { "Guarda le regole in vigore:" pre.output tabindex="0" { "sudo nft list table inet slopwall" } }
                 li { "Ricarica le regole salvate, buttando quelle in prova:" pre.output tabindex="0" { "sudo systemctl restart slopwall-gui" } }
