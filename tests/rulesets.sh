@@ -36,6 +36,8 @@ r() { echo "$1 tcp any any -> any any (msg:\"$2\"; content:\"$2\"; ${4:-}sid:$3;
   echo 'alert http any any -> any any (msg:"manca"; http.host; dataset:isset,altri,type string,load altri.lst; sid:107; rev:1;)'
   echo 'alert http any any -> any any (msg:"scrive"; http.host; dataset:set,scritti,type string,state scritti.lst; sid:108; rev:1;)'
   echo 'alert http any any -> any any (msg:"programma"; lua:evil.lua; sid:109; rev:1;)'
+  # To Suricata the case of a name does not matter.
+  r alert riscrive 111 'REPLACE:"riscrivo"; '; r alert ignora 112 'Bypass; '; r alert segna 113 'nfq_set_mark:0x1/0x1; '; r alert vuota 114 'filemd5; '; r alert "$(printf 'lunga%08000d' 0)" 115; r alert muta 116 'NOALERT; '
   printf 'alert tcp any any -> any any (msg:"due righe"; \\\n content:"a\\;b"; sid:110; rev:1;)\n'; } > "$tmp/tar/a.rules"
 echo ZXZpbC5leGFtcGxl > "$tmp/tar/sub/cattivi.lst"; echo 'root::0:0::/:/bin/sh' > "$tmp/tar/passwd"
 tar -C "$tmp/tar" --transform='s,^passwd,../../../passwd,' -czPf "$tmp/www/a.tar.gz" a.rules sub/cattivi.lst passwd
@@ -64,7 +66,7 @@ has "missing file" "$said" "missing.rules: Il server ha risposto con l'errore 40
 has "half an archive" "$said" "cut.tar.gz: Archivio rotto"
 has "a bomb" "$said" "bomb.tar.gz: L'archivio aperto supera i 250 MB"
 has "a file without rules" "$said" "nemmeno una regola"
-has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spegnono le altre, 3 senza il loro file o con un programma, 2 rifiutate da Suricata"
+has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spegnono le altre, 8 che qui non si possono usare, 2 rifiutate da Suricata"
 has "names the personal rule that Suricata refuses" "$said" "mia rotta"
 
 x=$(cat "$S")
@@ -75,15 +77,19 @@ hasnt "a stranger cannot switch rules off" "$x" zittisce
 has "a rule that only takes note never drops" "$x" 'alert tcp any any -> any any (msg:"nota"'
 hasnt "Suricata refuses it: out" "$x" rotta
 has "a list comes along with its rule" "$x" "load $tmp/suricata/lists/"
-for n in manca scrive programma doppia; do hasnt "stays out: $n" "$x" "\"$n\""; done
+has "in capitals too" "$x" 'alert tcp any any -> any any (msg:"muta"'
+for n in manca scrive programma doppia riscrive ignora segna vuota; do hasnt "stays out: $n" "$x" "\"$n\""; done
 has "a rule on two lines" "$x" 'due righe'
 has "personal rules" "$x" 'drop tcp any any -> any 7777'
+hasnt "stays out: longer than a rule can be" "$x" lunga
 is "nothing else came out of the archive" "$(find "$tmp" -name '*passwd*' -not -path "$tmp/tar/*" | wc -l)" 0
 is "Suricata loads the file" "$(suricata -T -c "$tmp/t.yaml" -S "$S" -l "$tmp/logs" >/dev/null 2>&1; echo $?)" 0
 
 r alert dopo 300 > "$tmp/www/b.rules"; echo rotto > "$tmp/www/a.tar.gz"; rm "$tmp/jobs.json"; run
 has "a broken update keeps the old copy" "$(cat "$S")" '"uno"'
 has "a good one goes in" "$(cat "$S")" '"dopo"'
+for o in 'replace:\"mio\";' 'LUA:x.lua;'; do is "a personal rule with ${o%%:*} is refused" "$(code "${J[@]}" -d "{\"sigs\":[{\"rule\":\"alert tcp any any -> any any (msg:\\\"x\\\"; content:\\\"tuo\\\"; $o sid:4030100;)\"}]}" $U/api/propose)" 400; done
+has "and says why" "$(cat "$tmp/out")" "non cambia i pacchetti"
 is "to IDS mode" "$(code "${J[@]}" -d "$(conf ids)" $U/api/apply)" 200; confirm; rm "$tmp/jobs.json"; run
 hasnt "in IDS mode nothing drops, not even a personal rule" "$(grep -v '^alert ' "$S")" "sid"
 before=$(stat -c %Y.%i "$S"); rm "$tmp/jobs.json"; run

@@ -44,7 +44,7 @@ pub fn admin(cx: &Ctx) -> Html {
                 @if let Some(phase) = s.phase { ". Adesso " (phase) ": con tante raccolte ci vuole qualche minuto" } "." }
             @if let Some(why) = &s.error { p.warn role="alert" {
                 b { "Non riuscito. " } bdi { (why) } "."
-                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall, su Omarchy si prende dall'AUR: " code { "yay -S suricata-nfqueue" } "." }
+                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall. Su Omarchy si prende dall'AUR: i passi sono in " code { "/usr/share/doc/slopwall/omarchy.md" } "." }
             } }
             @if s.running { (table(&["Da quando gira", "Quanto"], &[
                 ("Versione", html! { bdi { (s.version) } }),
@@ -86,9 +86,9 @@ pub fn admin_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
         "update" => update(cx),
         "restart" if !cx.e.view().running.suricata.on => Err("Suricata è spento".into()),
         "restart" => {
-            // It reads all the rules before it is ready.
-            sys::run(&["systemctl", "restart", "--no-block", "slopwall-suricata.service"])?;
+            suricata::forget();
             audit::log(&cx.who, "Riavviato Suricata");
+            cx.e.refresh_suricata()?;
             Ok(Reply::Go(cx.path.clone()))
         }
         _ => Err("Questo pulsante non esiste".into()),
@@ -135,7 +135,7 @@ pub fn rulesets(cx: &Ctx) -> Html {
             h2 { "Raccolte in abbonamento" }
             p { "Per queste servono un contratto o un account presso chi le scrive, quindi qui non ci sono:" }
             ul { @for name in PAID { li { (name) } } }
-            p.hint { "Se hai un abbonamento con un indirizzo di download tutto tuo, aggiungilo come raccolta. Attenzione: l'indirizzo contiene il codice e finisce nella configurazione, nei backup e nello storico." }
+            p.hint { "Se hai un abbonamento con un indirizzo di download tutto tuo, aggiungilo come raccolta. Attenzione: l'indirizzo contiene il codice e finisce nella configurazione, nei backup e nello storico, e la configurazione la legge anche l'agente AI." }
         }
     }
 }
@@ -159,9 +159,9 @@ pub fn rulesets_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 /// Shown to be copied. Checked with `suricata -T` by tests/suripages.sh, which reads them here.
 const EXAMPLES: [(&str, &str); 2] = [
     ("Avvisa quando un dispositivo della rete chiede un dominio, o un suo sottodominio:",
-        r#"alert dns $HOME_NET any -> any any (msg:"Dominio sospetto"; dns.query; dotprefix; content:".cattivo.example"; nocase; endswith; classtype:bad-unknown; sid:4030001; rev:1;)"#),
+        r#"alert dns $HOME_NET any -> any any (msg:"Dominio sospetto"; dns.query; dotprefix; content:".cattivo.example"; nocase; endswith; classtype:bad-unknown; sid:4030100; rev:1;)"#),
     ("Scarta le connessioni cifrate verso un sito, riconosciuto dal nome (scarta solo in modalità IPS):",
-        r#"drop tls $HOME_NET any -> $EXTERNAL_NET any (msg:"Sito vietato"; tls.sni; dotprefix; content:".vietato.example"; nocase; endswith; classtype:policy-violation; sid:4030002; rev:1;)"#),
+        r#"drop tls $HOME_NET any -> $EXTERNAL_NET any (msg:"Sito vietato"; tls.sni; dotprefix; content:".vietato.example"; nocase; endswith; classtype:policy-violation; sid:4030101; rev:1;)"#),
 ];
 
 pub fn sigs(_cx: &Ctx) -> Html {
@@ -172,7 +172,7 @@ pub fn sigs(_cx: &Ctx) -> Html {
             ul {
                 li { "Una regola sta su una riga: azione, protocollo, sorgente, direzione, destinazione, poi le opzioni tra parentesi." }
                 li { b { "alert" } " avvisa, " b { "drop" } " scarta, " b { "reject" } " scarta e lo dice a chi chiama, " b { "pass" } " smette di guardare. Nessuna può far passare quello che il firewall blocca." }
-                li { b { "sid" } " è il numero della regola e deve essere unico. Da 4030000 a 4039999 sono liberi per le tue. Quando cambi una regola, aumenta " b { "rev" } "." }
+                li { b { "sid" } " è il numero della regola e deve essere unico. Da 4030100 a 4039999 sono liberi per le tue: i cento prima sono delle firme di slopwall. Quando cambi una regola, aumenta " b { "rev" } "." }
                 li { code { "$HOME_NET" } " sono le reti interne, " code { "$EXTERNAL_NET" } " tutto il resto." }
             }
         }
@@ -204,7 +204,7 @@ pub fn alerts(cx: &Ctx) -> Html {
 }
 
 fn sid(rule: &str) -> Option<u64> {
-    rule.rsplit_once("sid:")?.1.split(';').next()?.trim().parse().ok()
+    rulesets::sid(rule).map(u64::from)
 }
 
 /// Text of these rules and address of the collection they came from: the line that starts with # above them.
@@ -292,7 +292,9 @@ mod tests {
 
     #[test]
     fn number_of_a_rule() {
-        assert_eq!(sid(EXAMPLES[0].1), Some(4030001));
+        assert_eq!(sid(EXAMPLES[0].1), Some(4030100));
+        // Whoever copies an example must not switch off one of our own rules: a personal one takes the place of the one with its number.
+        for (_, rule) in EXAMPLES { assert!(!include_str!("../../rules/slopwall.rules").contains(&format!("sid:{};", sid(rule).unwrap()))); }
         assert_eq!(sid(r#"alert tcp any any -> any any (msg:"x"; content:"sid:9;"; sid: 12 ; rev:1;)"#), Some(12));
         assert_eq!([sid("# niente"), sid("alert (sid:x;)")], [None, None]);
     }

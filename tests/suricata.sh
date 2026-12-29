@@ -14,7 +14,15 @@ case $1 in
     if [ "$1" = restart ]; then suricata -c "$tmp/suricata/suricata.yaml" -q 40 -q 41 -q 42 -q 43 >>"$tmp/suricata.log" 2>&1 </dev/null & echo $! > "$tmp/suricata.pid"; fi ;;
 esac
 SH
-chmod +x "$tmp/bin/systemctl"
+# All the rules take minutes on an old CPU, and sometimes Suricata does not start: files called slow and broken play that here.
+real=$(command -v suricata); export real
+cat > "$tmp/bin/suricata" <<'SH'
+#!/bin/bash
+[ ! -e "$tmp/slow" ] || [[ $* != *slopwall.rules* ]] || sleep 8
+[ ! -e "$tmp/broken" ] || [[ $* != *'-q 40'* ]] || exit 1
+exec "$real" "$@"
+SH
+chmod +x "$tmp/bin/systemctl" "$tmp/bin/suricata"
 # A kernel without nft_queue: the security table of iptables runs after the filter too, and queues in its place.
 if ! ip netns exec "$f" nft 'table inet probe { chain c { queue flags bypass to 40; }; }; delete table inet probe' 2>/dev/null; then
   echo "     $part: no nft_queue in this kernel, iptables queues instead"
@@ -36,7 +44,7 @@ restarts() { grep -c restart "$tmp/systemctl"; }
 sock() { python3 -c 'import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1]); f = s.makefile("rw")
 for m in ({"version": "0.2"}, {"command": sys.argv[2]}): f.write(json.dumps(m) + "\n"); f.flush(); r = f.readline()
-print(json.dumps(json.loads(r)["message"]))' "$tmp/suricata/command.sock" "$1"; }
+print(json.dumps(json.loads(r)["message"]))' "$tmp/suricata/run/command.sock" "$1"; }
 ready() { for _ in $(seq 150); do sock uptime >/dev/null 2>&1 && return; sleep 0.1; done; cat "$tmp/suricata.log"; bad "Suricata does not answer"; }
 # Sends a line to port 80 of the other side, prints what comes back.
 say() { ip netns exec "$1" timeout 15 python3 -c 'import socket, sys
@@ -48,11 +56,11 @@ class H(socketserver.StreamRequestHandler):
         for l in self.rfile: self.wfile.write(l)
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 socketserver.ThreadingTCPServer(("", '"$2"'), H).serve_forever()' & }
-eve() { sleep 0.5; cat "$tmp/suricata/eve.json" 2>/dev/null || true; }
+eve() { sleep 0.5; cat "$tmp/suricata/run/eve.json" 2>/dev/null || true; }
 echoer "$w" 7000; echoer "$l" 7001
 
 sig() { printf '{"on":true,"name":"%s","rule":"%s tcp any any -> any any (msg:\\"%s\\"; content:\\"%s\\"; sid:%s; rev:1;)"}' "$1" "$2" "$1" "$3" "$4"; }
-S="\"sigs\":[$(sig parola alert cattivissimo 4030001),$(sig muro drop vietatissimo 4030002)],\"rulesets\":[]"
+S="\"sigs\":[$(sig parola alert cattivissimo 4030101),$(sig muro drop vietatissimo 4030102)],\"rulesets\":[]"
 C="{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ids\",\"zones\":\"wan\"}}"
 
 gui
@@ -65,14 +73,24 @@ has "IDS: and records" "$(eve)" '"signature":"parola"'
 is "IDS: a drop rule lets pass too" "$(say "$l" 10.91.0.2 7000 vietatissimo)" vietatissimo
 has "IDS: and records" "$(eve)" '"signature":"muro"'
 
-n=$(restarts); apply "${C/\"ids\"/\"ips\"}"; confirm; sleep 1.5
-is "IPS: rules are reloaded without a restart" "$(restarts)" "$n"
+loaded() { for _ in $(seq 200); do [ -e "$tmp/suricata/loaded" ] && return; sleep 0.1; done; bad "not loaded: $(tail -n 5 "$tmp/suricata.log")"; }
+loaded; n=$(restarts); apply "${C/\"ids\"/\"ips\"}"; loaded
+is "IPS: rules are reloaded without a restart, and in force once it says so" "$(say "$l" 10.91.0.2 7000 vietatissimo) $(restarts)" "silence $n"
+touch "$tmp/slow"; api rollback "${J[@]}" -d '{}' >/dev/null; sleep 1
+is "not confirmed: nothing is dropped any more, also while the old rules load" "$(say "$l" 10.91.0.2 7000 vietatissimo)" vietatissimo
+rm "$tmp/slow"; loaded; apply "${C/\"ids\"/\"ips\"}"; confirm; loaded
 is "IPS: a drop rule drops" "$(say "$l" 10.91.0.2 7000 vietatissimo)" silence
 has "IPS: and records the drop" "$(eve)" '"action":"blocked"'
 is "IPS: an alert rule lets pass" "$(say "$l" 10.91.0.2 7000 cattivissimo)" cattivissimo
 is "IPS: the rest goes on" "$(say "$l" 10.91.0.2 7000 buongiorno)" buongiorno
 has "what the page reads: rules" "$(sock ruleset-stats)" '"rules_failed": 0'
-sleep 5; is "what the page reads: counters" "$(sock dump-counters | python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["ips"]["blocked"] > 0, c["decoder"]["pkts"] > 9)')" "True True"
+# Its threads hand in their numbers every 5 seconds, when a packet comes by.
+counters() { sock dump-counters | python3 -c 'import json, sys; c = json.load(sys.stdin); print(c["ips"]["blocked"] > 0, c["decoder"]["pkts"] > 9)'; }
+for _ in $(seq 15); do [ "$(counters)" = "True True" ] && break; say "$l" 10.91.0.2 7000 buongiorno >/dev/null; sleep 1; done
+is "what the page reads: counters" "$(counters)" "True True"
+mv "$tmp/suricata/run/eve.json" "$tmp/suricata/run/eve.old.json"
+sleep 16; say "$l" 10.91.0.2 7000 cattivissimo >/dev/null
+has "a log that was moved away without a word: Suricata is told later" "$(eve)" '"signature":"parola"'
 allow "MGMT SSH" "$m" 10.93.0.1 22
 apply "{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"all\"}}"; confirm; sleep 0.5
 queued() { ip netns exec "$f" awk '{ n += $8 } END { print n }' /proc/net/netfilter/nfnetlink_queue; }
@@ -90,6 +108,12 @@ hasnt "off: no queue" "$(queues)" queue
 
 is "a mistake in a personal rule refuses the apply" "$(code "${J[@]}" -d "${C/content:/nonesiste:}" $U/api/apply)" 400
 has "and says which" "$(cat "$tmp/out")" "Regole personali"
+
+touch "$tmp/broken"; n=$(restarts); apply "$C"; confirm; sleep 33
+is "one that does not start is not tried again every 15 seconds" "$(restarts)" "$((n + 1))"
+code $U/ >/dev/null; has "and every page says so" "$(cat "$tmp/out")" "Suricata: non parte"
+is "a rule that has nothing to do with it can still be applied" "$(code "${J[@]}" -d "${C/\"chaos\":0/\"chaos\":0,\"rules\":[$R]}" $U/api/apply)" 200; confirm
+rm "$tmp/broken"; is "the button starts it again" "$(post /services/suricata do=restart)" 303; ready
 
 # The rest of the firewall works as before, with Suricata on.
 B="{\"chaos\":0,\"ids\":\"ips\",\"forwards\":[{\"on\":true,\"name\":\"eco\",\"proto\":\"tcp\",\"port\":8080,\"to\":\"10.92.0.2\",\"to_port\":7001}],$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"wan\"}}"

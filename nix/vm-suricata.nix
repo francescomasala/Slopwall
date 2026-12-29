@@ -41,15 +41,18 @@ base.extend {
           fw.wait_until_succeeds(f"grep -F vieta {state}/slopwall.rules", timeout=300)
           for _ in range(60):
               world.succeed(bad)
-              if fw.execute(f"grep -F 'parola vietata' {state}/eve.json")[0] == 0:
+              if fw.execute(f"grep -F 'parola vietata' {state}/run/eve.json")[0] == 0:
                   break
               fw.sleep(5)
-          fw.succeed(f"grep -F 'parola vietata' {state}/eve.json | grep -F '\"action\":\"allowed\"'")
+          fw.succeed(f"grep -F 'parola vietata' {state}/run/eve.json | grep -F '\"action\":\"allowed\"'")
 
       with subtest("the sandbox: not root, sees only its folder, first to die"):
           p = pid()
           assert int(fw.succeed(f"stat -c %u /proc/{p}")) > 60000
           assert fw.succeed(f"nsenter -t {p} -m /bin/sh -c 'cd /var/lib/slopwall; echo *'").strip() == "suricata"
+          fw.fail(f"nsenter -t {p} -m /bin/sh -c 'touch /var/lib/slopwall/suricata/suricata.yaml'")
+          fw.succeed(f"nsenter -t {p} -m /bin/sh -c 'touch /var/lib/slopwall/suricata/run/x'")
+          fw.succeed("journalctl -b -o cat _PID=1 | grep -F 'suricata -T'")  # rules from the web are checked in a unit of their own, not in the daemon
           fw.succeed(f"nsenter -t {p} -m /bin/sh -c '[ ! -e /run/slopwall ] && [ ! -e /run/dbus ] && [ ! -e /run/systemd/private ]'")
           assert fw.succeed(f"cat /proc/{p}/oom_score_adj").strip() == "1000"
           assert int(fw.succeed("cat /sys/fs/cgroup/system.slice/slopwall-suricata.service/memory.max")) < 2500000000  # of 3 GB
@@ -57,7 +60,7 @@ base.extend {
       with subtest("IPS: drops, the rest goes on"):
           suricata(mode="ips")
           world.wait_until_fails(bad, timeout=300)
-          fw.succeed(f"grep -F 'parola vietata' {state}/eve.json | grep -F '\"action\":\"blocked\"'")
+          fw.succeed(f"grep -F 'parola vietata' {state}/run/eve.json | grep -F '\"action\":\"blocked\"'")
           world.succeed(f"{lan} curl -sf -m 10 {web}/vm.rules")
 
       with subtest("frozen or dead: SSH from MGMT does not notice, and dead means open"):

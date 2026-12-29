@@ -9,7 +9,7 @@ let
   });
   dnsConf = "/var/lib/slopwall/dnsmasq.conf"; # written by the daemon
   dnsDir = "/var/lib/slopwall-dns";
-  suricataDir = "/var/lib/slopwall/suricata"; # written by the daemon and by Suricata
+  suricataDir = "/var/lib/slopwall/suricata"; # written by the daemon, only run/ in it by Suricata
   run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
   # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
   closed = pkgs.writeText "closed.nft" ''
@@ -206,7 +206,8 @@ in
         Group = "wheel";
         UMask = "0007";
         TemporaryFileSystem = [ "/run:ro" "/var/lib/slopwall:ro" ];
-        BindPaths = [ suricataDir ];
+        BindReadOnlyPaths = [ suricataDir ];
+        BindPaths = [ "${suricataDir}/run" ]; # alerts and command socket
         AmbientCapabilities = "CAP_NET_ADMIN"; # NFQUEUE
         CapabilityBoundingSet = "CAP_NET_ADMIN";
         RestrictAddressFamilies = "AF_NETLINK AF_UNIX";

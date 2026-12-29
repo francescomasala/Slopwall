@@ -204,13 +204,14 @@ impl Engine {
         let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
         let wrong = parts(&cfg, &self.settings);
-        if !wrong.is_empty() {
+        // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
+        if wrong.iter().any(|w| !st.problems.contains(w)) {
             self.back_to(st.running());
             return Err(wrong.join(". "));
         }
         st.applies += 1;
         let id = st.applies;
-        (st.schedules, st.problems) = (schedules, vec![]);
+        (st.schedules, st.problems) = (schedules, wrong);
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });

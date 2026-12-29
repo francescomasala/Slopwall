@@ -1,10 +1,10 @@
 //! Rule collections for Suricata: which ones exist, how they are downloaded and turned into one file.
 //! The downloads sit next to the other lists, as they came. `compile` reads them again every time something changed.
-use crate::{config::{Config, Ids, OnMatch}, engine::state_dir, lists, sys};
+use crate::{config::{Config, Ids, OnMatch}, engine::state_dir, lists, suricata, sys};
 use flate2::read::MultiGzDecoder;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fs, io::Read, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, io::Read, path::PathBuf, sync::Mutex};
 
 const MAX_BYTES: u64 = 60_000_000;
 /// All the files of an archive together: the largest one that exists holds 70 MB.
@@ -99,7 +99,7 @@ fn options(rest: &str) -> Vec<(&str, &str)> {
     let (body, mut at, mut escaped, mut out) = (&rest[from + 1..to], 0, false, vec![]);
     for (n, c) in body.char_indices() {
         if c == ';' && !escaped {
-            let (key, value) = body[at..n].split_once(':').unwrap_or((&body[at..n], ""));
+            let (key, value) = body[at..n].split_once(':').unwrap_or((&body[at..n], &body[n..n]));
             out.push((key.trim(), value.trim()));
             at = n + 1;
         }
@@ -108,16 +108,34 @@ fn options(rest: &str) -> Vec<(&str, &str)> {
     out
 }
 
+/// The number of a rule.
+pub fn sid(rule: &str) -> Option<u32> {
+    options(rule).into_iter().rfind(|o| o.0.eq_ignore_ascii_case("sid"))?.1.parse().ok()
+}
+
+/// The option of a rule that may not be used here. A rule warns, drops or, a personal one, lets pass: it runs no programs,
+/// writes no files, changes no packets and does not make Suricata look away. To Suricata BYPASS and bypass are the same.
+pub fn forbidden(rule: &str) -> Option<&str> {
+    options(rule).into_iter().find(|(key, value)| match &*key.to_ascii_lowercase() {
+        "replace" | "bypass" | "nfq_set_mark" | "config" => true,
+        "dataset" => value.split(',').any(|part| ["save ", "state "].iter().any(|w| part.trim_start().starts_with(w))),
+        k => k.starts_with("lua"),
+    }).map(|o| o.0)
+}
+
+/// As long as a personal rule may be. The longest that exists has 4500 characters.
+pub const MAX_RULE: usize = 8000;
+
 /// Why rules were left out, and how many.
 #[derive(Default)]
-struct Out { double: usize, pass: usize, files: usize, refused: usize }
+struct Out { double: usize, pass: usize, barred: usize, refused: usize }
 
-/// What changes the result: only then is there work to do.
+/// What changes the result, a new version of this file included: only then is there work to do.
 fn key(cfg: &Config) -> String {
     let refused = fs::read(dir().join("refused")).unwrap_or_default();
     let of = |r: &crate::config::Ruleset| format!("{} {} {:?}\n", &*r.url, r.action, fs::metadata(lists::file(&r.url)).and_then(|m| m.modified()).ok());
     let sigs: String = cfg.sigs.iter().map(|r| format!("{} {}\n", r.on, &*r.rule)).collect();
-    hex([hex(OWN), cfg.suricata.mode.to_string(), cfg.rulesets.iter().filter(|r| r.on).map(of).collect(), sigs, hex(refused)].join("\n"))
+    hex([hex(OWN), hex(include_str!("rulesets.rs")), cfg.suricata.mode.to_string(), cfg.rulesets.iter().filter(|r| r.on).map(of).collect(), sigs, hex(refused)].join("\n"))
 }
 
 impl Config {
@@ -126,14 +144,18 @@ impl Config {
     }
 }
 
-/// All the rules in one text, without those that Suricata refused before, and the lists that they load.
-fn merge(cfg: &Config) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
-    let refused: HashSet<String> = fs::read_to_string(dir().join("refused")).unwrap_or_default().lines().map(Into::into).collect();
+/// The rules that Suricata did not take the last time.
+fn refused() -> HashSet<String> {
+    fs::read_to_string(dir().join("refused")).unwrap_or_default().lines().map(Into::into).collect()
+}
+
+/// All the rules in one text, without the `refused` ones, and the lists that they load.
+fn merge(cfg: &Config, refused: &HashSet<String>) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
     let (ips, mut seen, mut text, mut files, mut out, mut count) = (cfg.suricata.mode == Ids::Ips, HashSet::new(), String::new(), BTreeMap::new(), Out::default(), 0);
     // Personal rules first: they win over a download with the same sid.
     let personal = cfg.suricata_sigs().collect::<Vec<_>>().join("\n");
     // A personal row that is off takes the downloaded rule with its sid away: that is how a person silences one for good.
-    let off: HashSet<u32> = cfg.sigs.iter().filter(|r| !r.on).filter_map(|r| options(&r.rule).iter().find(|o| o.0 == "sid")?.1.parse().ok()).collect();
+    let off: HashSet<u32> = cfg.sigs.iter().filter(|r| !r.on).filter_map(|r| sid(&r.rule)).collect();
     let mut all = vec![("", None, vec![(".rules".to_string(), personal.into_bytes())]), ("slopwall", Some(false), vec![(".rules".to_string(), OWN.as_bytes().to_vec())])];
     all.extend(cfg.rulesets.iter().filter(|r| r.on).filter_map(|r| {
         let raw = fs::read(lists::file(&r.url)).ok()?;
@@ -145,37 +167,34 @@ fn merge(cfg: &Config) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
         let id = hex(from)[..8].to_string();
         let lists: HashMap<&str, &Vec<u8>> = content.iter().map(|(n, d)| (n.as_str(), d)).collect();
         for (action, mut rest) in content.iter().filter(|(n, _)| n.ends_with(".rules")).flat_map(|(_, d)| rules(&String::from_utf8_lossy(d))) {
-            let (mut sid, mut quiet, mut wants, mut unusable) = (None, false, vec![], false);
+            let (mut sid, mut quiet, mut wants, mut unusable) = (None, false, vec![], rest.len() > MAX_RULE || forbidden(&rest).is_some());
+            // Where the name of a list is in the rule.
+            let mut want = |f: &str| wants.push((f.as_ptr() as usize - rest.as_ptr() as usize, f.to_string()));
             for (key, value) in options(&rest) {
-                match key {
+                match &*key.to_ascii_lowercase() {
                     "sid" => sid = value.parse::<u32>().ok(),
                     "noalert" => quiet = true,
                     "flowbits" => quiet |= value == "noalert",
-                    "filemd5" | "filesha1" | "filesha256" => wants.push(value.trim_start_matches('!').to_string()),
-                    "dataset" | "datarep" => for part in value.split(',').map(str::trim) {
-                        if let Some(f) = part.strip_prefix("load ") { wants.push(f.trim().into()) }
-                        // It would write a file that a stranger chose.
-                        unusable |= part.starts_with("save ") || part.starts_with("state ");
-                    },
-                    // Programs from the web do not run here.
-                    k if k.starts_with("lua") => unusable = true,
+                    "filemd5" | "filesha1" | "filesha256" => want(value.trim_start_matches('!')),
+                    "dataset" | "datarep" => value.split(',').filter_map(|part| part.trim().strip_prefix("load ")).for_each(|f| want(f.trim())),
                     _ => {}
                 }
             }
             // A stranger may not switch off the rules of the others.
             if action == "pass" && block.is_some() { out.pass += 1; continue }
-            for f in wants {
+            // From the last one: the places of the others stay right.
+            for (at, f) in wants.into_iter().rev() {
                 let name = f.rsplit('/').next().unwrap();
                 match lists.get(name) {
                     Some(data) if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) => {
                         let local = format!("{id}-{name}");
-                        rest = rest.replace(&f, &dir().join("lists").join(&local).display().to_string());
+                        rest.replace_range(at..at + f.len(), &dir().join("lists").join(&local).display().to_string());
                         files.entry(local).or_insert_with(|| (*data).clone());
                     }
                     _ => unusable = true,
                 }
             }
-            let Some(sid) = sid.filter(|_| !unusable) else { out.files += 1; continue };
+            let Some(sid) = sid.filter(|_| !unusable) else { out.barred += 1; continue };
             if !seen.insert(sid) || block.is_some() && off.contains(&sid) { out.double += 1; continue }
             // A rule that only takes note for another one must not drop in silence. In IDS mode nothing drops.
             let action = match block { None if ips || action == "pass" => action.as_str(), Some(true) if !quiet => "drop", _ => "alert" };
@@ -212,7 +231,7 @@ pub fn compile(cfg: &Config) -> Result<bool, String> {
     if fs::read_to_string(dir().join("compiled")).is_ok_and(|k| k == key) && dir().join("slopwall.rules").exists() {
         return Ok(false);
     }
-    let (text, files, ..) = merge(cfg);
+    let (text, files, ..) = merge(cfg, &refused());
     put_lists(&files)?;
     put("slopwall.rules", text.as_bytes())?;
     put("compiled", key.as_bytes())?;
@@ -225,23 +244,21 @@ pub fn compile(cfg: &Config) -> Result<bool, String> {
 
 /// Asks Suricata which rules it refuses, and remembers them for the next `compile`. It takes a while: never call it with the engine locked.
 fn check(cfg: &Config) -> Result<String, String> {
-    let (yaml, trial, key) = (dir().join("suricata.yaml"), dir().join("trial.rules"), key(cfg));
-    if !yaml.exists() || fs::read_to_string(dir().join("checked")).is_ok_and(|k| k == key) {
+    let key = key(cfg);
+    if !dir().join("suricata.yaml").exists() || fs::read_to_string(dir().join("checked")).is_ok_and(|k| k == key) {
         return Ok(String::new());
     }
     let one = WORK.lock().unwrap();
-    let (text, files, ..) = merge(cfg);
+    // Those refused before get another try: Suricata may be newer now, and the list does not grow for ever.
+    let (text, files, ..) = merge(cfg, &HashSet::new());
     put_lists(&files)?;
     put("trial.rules", text.as_bytes())?;
     // An apply must not wait for Suricata.
     drop(one);
     let compiled = || fs::read(dir().join("compiled")).ok();
     let before = compiled();
-    let (yaml, rules, logs) = (yaml.display().to_string(), trial.display().to_string(), dir().join("trial").display().to_string());
-    let _ = fs::create_dir_all(&logs);
-    // The cheap settings only change how fast it would run: checking 53.000 rules takes 8 seconds instead of 32, and less memory.
-    let run = sys::output(&["nice", "-n", "19", "suricata", "-T", "-c", &yaml, "-S", &rules, "-l", &logs, "--set", "detect.profile=low", "--set", "detect.sgh-mpm-context=single", "--set", "mpm-algo=ac-ks"], "", Duration::from_secs(900));
-    let _ = (fs::remove_file(&trial), fs::remove_dir_all(&logs));
+    let run = suricata::trial("trial.rules", true);
+    let _ = fs::remove_file(dir().join("trial.rules"));
     let run = run?;
     if compiled() != before {
         // An apply took away lists that this run needed: what it says means nothing. The next round tries again.
@@ -254,14 +271,12 @@ fn check(cfg: &Config) -> Result<String, String> {
     if bad.is_empty() && !run.status.success() {
         return Err(format!("Suricata non ha potuto provare le regole: {}", said.lines().filter(|l| l.contains("rror") || l.starts_with("E:")).next_back().unwrap_or("non dice perché").chars().take(300).collect::<String>()));
     }
-    let mut known = fs::read_to_string(dir().join("refused")).unwrap_or_default();
-    bad.iter().for_each(|l| known += &(hex(l) + "\n"));
-    put("refused", known.as_bytes())?;
+    put("refused", bad.iter().map(|l| hex(l) + "\n").collect::<String>().as_bytes())?;
     put("checked", self::key(cfg).as_bytes())?;
-    let (_, _, out, count) = merge(cfg);
+    let (_, _, out, count) = merge(cfg, &refused());
     let mine: Vec<&str> = cfg.suricata_sigs().filter(|s| bad.iter().any(|b| b.split_once(' ').map(|x| x.1) == s.split_once(' ').map(|x| x.1.trim_start()))).collect();
     let mine = if mine.is_empty() { String::new() } else { format!(". Regole personali rifiutate da Suricata: {}", mine.join(" ")) };
-    Ok(format!("Regole in uso: {count}. Lasciate fuori: {} doppie o spente a mano, {} che spegnono le altre, {} senza il loro file o con un programma, {} rifiutate da Suricata{mine}", out.double, out.pass, out.files, out.refused))
+    Ok(format!("Regole in uso: {count}. Lasciate fuori: {} doppie o spente a mano, {} che spegnono le altre, {} che qui non si possono usare, {} rifiutate da Suricata{mine}", out.double, out.pass, out.barred, out.refused))
 }
 
 fn stale(url: &str, hours: u32) -> bool {

@@ -17,7 +17,9 @@ DynamicUser=yes
 Group=wheel
 UMask=0007
 TemporaryFileSystem=/run:ro /var/lib/slopwall:ro
-BindPaths=/var/lib/slopwall/suricata
+BindReadOnlyPaths=/var/lib/slopwall/suricata
+# Alerts and command socket.
+BindPaths=/var/lib/slopwall/suricata/run
 # NFQUEUE.
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN

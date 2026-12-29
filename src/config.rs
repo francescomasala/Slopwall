@@ -133,7 +133,7 @@ checked_text! {
 
 checked_text! {
     /// One Suricata rule. It only ever goes into a rules file, and Suricata checks the rest.
-    Sig: |s| s.len() <= 8000 && s.bytes().all(|b| (32..127).contains(&b)) && ["alert ", "drop ", "reject ", "pass "].iter().any(|a| s.starts_with(a)) && s.ends_with(')') && s.contains("sid:");
+    Sig: |s| s.len() <= rulesets::MAX_RULE && s.bytes().all(|b| (32..127).contains(&b)) && ["alert ", "drop ", "reject ", "pass "].iter().any(|a| s.starts_with(a)) && s.ends_with(')') && s.contains("sid:");
 }
 
 /// Source or destination of a rule.
@@ -408,7 +408,7 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("action", "Effetto", Kind::Pick(&[("alert", "Avvisa"), ("drop", "Blocca in IPS")]), "alert", "Blocca vale solo in modalità IPS. Provala prima con Avvisa: le regole sbagliano"),
         f("url", "Indirizzo", Kind::Url, "", "Un file .rules o un archivio .tar.gz"),
     ] },
-    Section { key: "sigs", title: "Servizi: Suricata: Regole personali", one: "firma", cols: &["rule"], fields: &[ON, NAME, f("rule", "Regola", Kind::Sig, "", "Una riga nella lingua di Suricata, con un sid tutto suo tra 4030000 e 4039999")] },
+    Section { key: "sigs", title: "Servizi: Suricata: Regole personali", one: "firma", cols: &["rule"], fields: &[ON, NAME, f("rule", "Regola", Kind::Sig, "", "Una riga nella lingua di Suricata, con un sid tutto suo tra 4030100 e 4039999")] },
     Section { key: "syslog", title: "Sistema: Impostazioni: Log remoto", one: "destinazione", cols: &["host", "port", "proto", "what"], fields: &[
         ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
@@ -486,7 +486,10 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://")?,
-        Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030001; rev:1;)")?,
+        Kind::Sig => match rulesets::forbidden(s) {
+            Some(what) => return Err(format!("«{what}» qui non si può usare: una regola avvisa, scarta o lascia stare, non cambia i pacchetti e non lancia programmi")),
+            None => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
+        },
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
             let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
