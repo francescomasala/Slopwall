@@ -3,7 +3,7 @@ H=/system/config/history B=/system/config/backup I=/system/compliance
 fake() { printf '#!/bin/sh\n%s\n' "$2" > "$tmp/bin/$1"; chmod +x "$tmp/bin/$1"; }
 mkdir "$tmp/bin"; export PATH=$tmp/bin:$PATH
 fake sshd 'echo "PasswordAuthentication yes"; echo "permitrootlogin no"; echo "kbdinteractiveauthentication no"; echo "permitemptypasswords no"'
-fake systemctl 'exit 0'
+fake systemctl '[ "$1" != show ]' # no dnsmasq unit here
 fake chronyc 'echo "C0000201,192.0.2.1,3,1798000000.1,0.0,0.0,0.0,0.0,0.0,0.0,0.1,0.1,64.0,Normal"'
 gui
 page() { code "$U$1" >/dev/null; cat "$tmp/out"; }
@@ -32,7 +32,7 @@ is "bring block 0 back" "$(post $H "do=restore:$sha")" 303
 deny "only in the draft" "$l" 10.91.0.2 443
 code $U/ >/dev/null; post / do=apply "seen=$(field seen)" why=ritorno >/dev/null
 allow "applied: the block of rule 443 is gone" "$l" 10.91.0.2 443
-sleep 2.2
+sleep 0.2
 is "a path is not a block" "$(post $H "do=restore:../config")" 400
 
 cp "$tmp/chain.jsonl" "$tmp/chain.good"

@@ -1,4 +1,5 @@
 # Bandwidth limits, measured by whoever receives. Needs python3.
+export SLOPWALL_CONFIRM_SECONDS=5
 cat > "$tmp/speed.py" <<'PY'
 import socket, struct, sys, threading, time
 SECS = 1.5
@@ -46,7 +47,7 @@ free=$(speed d 5001)
 
 apply "$(conf 5 5 10.92.0.0/24)"
 has "a pipe makes a queue" "$(queues)" "htb 40c3: dev fw root"
-sleep 2.3
+sleep 5.3
 hasnt "not confirmed: the queue goes away" "$(queues)" 40c3
 
 apply "$(conf 5 5 10.92.0.0/24)"; confirm

@@ -1,4 +1,5 @@
 # Networks, virtual IPs, neighbours, routes and kernel parameters, with real packets.
+export SLOPWALL_CONFIRM_SECONDS=5
 fw() { ip -n "$f" "$@"; }
 answers() { ip netns exec "$1" ping -c1 -W1 "$2" >/dev/null 2>&1; }
 reach() { if answers "$2" "$3"; then ok "$1"; else bad "$1"; fi; }
@@ -61,7 +62,7 @@ has "the default route of the system is still there" "$(fw route)" "default via 
 
 apply "$NONE"
 silent "removed: virtual IP" "$w" 10.91.0.50
-sleep 2.3
+sleep 5.3
 reach "not confirmed: the virtual IP is back" "$w" 10.91.0.50
 is "not confirmed: the kernel parameter is back" "$(cookies)" 2
 
