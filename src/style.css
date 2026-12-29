@@ -64,7 +64,7 @@ main { display: flex; flex-direction: column; padding: 0 20px; min-width: 0; }
 .head { display: flex; align-items: center; gap: 4px 20px; min-height: 66px; margin: 0 -20px 16px; padding: 8px 20px; color: #fff; background: linear-gradient(100deg, #34116e, #6d28d9 55%, #a0126b); border-bottom: 5px ridge var(--edge); }
 .head h1 { margin: 0; font-size: 36px; text-shadow: 2px 2px 0 #120424; }
 .manual { flex: none; padding: 3px 10px; border: 2px outset #c9a6ff; background: #ece0ff; color: var(--deep); font-weight: 600; text-decoration: none; } .manual:hover { background: #fff; }
-.tagline { flex-shrink: 4; margin: 0; font-style: italic; }
+.tagline { flex: 1 1 0; min-width: 250px; margin: 0; font-style: italic; }
 .badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; margin: 0; padding: 0; list-style: none; }
 .badges li { padding: 2px 11px; border: 2px solid #120424; border-radius: 99px; font: 18px/1.15 var(--pixel); white-space: nowrap; background: var(--mint); color: #031202; rotate: -2deg; }
 .badges li:nth-child(3n+2) { background: var(--yellow); rotate: 1.5deg; } .badges li:nth-child(3n) { background: #ffd0e6; rotate: -1deg; }
@@ -160,6 +160,7 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
   body:has(#nav:checked) { .who, .quick { display: block; } .who { order: 1; } .quick { order: 2; flex: 1; } .quick input { width: 100%; } }
   nav[aria-label="Menu"] { display: none; position: static; height: auto; border: 0; } #nav:checked ~ nav { display: block; }
   nav summary, nav[aria-label="Menu"] a, nav details details summary { min-height: 42px; padding-block: 9px; }
+  .tagline { flex-basis: 100%; min-width: 0; }
   main { padding: 0 10px; } .head, main > footer { margin-inline: -10px; padding-inline: 10px; } .head { flex-wrap: wrap; min-height: 56px; margin-bottom: 12px; } .head h1 { font-size: 30px; }
   .box { padding: 12px 10px; } .box h2 { margin-inline: -10px; padding-inline: 10px; } .box > h2:first-child { margin-top: -12px; } .box > h2:first-child::after { right: -8px; }
   .banner button { flex: 1 1 auto; } .banner label { width: 100%; } .banner label input { flex: 1; min-width: 0; }
