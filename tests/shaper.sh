@@ -50,15 +50,18 @@ sleep 2.3
 hasnt "not confirmed: the queue goes away" "$(queues)" 40c3
 
 apply "$(conf 5 5 10.92.0.0/24)"; confirm
-between "download in a 5 Mbit pipe" "$(speed d 5001)" 4 5.5
-between "upload in a 5 Mbit pipe" "$(speed u 5001)" 4 5.5
-between "download outside the pipe" "$(speed d 5002)" 100 1e6
-between "upload outside the pipe" "$(speed u 5002)" 100 1e6
+for way in d u; do # at the same time: a full pipe must not hold up the rest
+  speed $way 5001 > "$tmp/slow" & job=$!; fast=$(speed $way 5002); wait $job
+  between "$way: in a 5 Mbit pipe" "$(cat "$tmp/slow")" 4 5.5
+  between "$way: outside, while the pipe is full" "$fast" 100 1e6
+done
 
 down=$(sent fl) up=$(sent fw)
 [ "$down" -gt 900000 ] && [ "$up" -gt 900000 ] && ok "both directions are counted" || bad "counters: $down $up"
 apply "$(conf 5 5 10.92.0.0/24 ",\"rules\":[$R]")"; confirm
 [ "$(sent fl)" -ge "$down" ] && [ "$(sent fw)" -ge "$up" ] && ok "another change leaves the counters alone" || bad "counters went back"
+restart
+[ "$(sent fl)" -ge "$down" ] && [ "$(sent fw)" -ge "$up" ] && ok "a restart leaves the counters alone" || bad "counters went back"
 is "status page" "$(code $U/firewall/shaper/status)" 200
 page=$(cat "$tmp/out")
 for x in "<b>lento</b>" "40c3:2" "5 Mbit/s" "Upload" "Download" "nessuna regola attiva usa: <b>fermo</b>"; do has "status page shows $x" "$page" "$x"; done
