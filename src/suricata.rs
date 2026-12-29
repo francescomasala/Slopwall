@@ -236,7 +236,8 @@ fn ask(command: &str) -> Option<Value> {
     sock.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut lines = BufReader::new(sock.try_clone().ok()?).lines();
     let mut say = |v: Value| {
-        writeln!(sock, "{v}").ok()?;
+        // In one piece: Suricata takes a newline that comes alone for an empty command and hangs up.
+        sock.write_all(format!("{v}\n").as_bytes()).ok()?;
         serde_json::from_str::<Value>(&lines.next()?.ok()?).ok().filter(|r| r["return"] == "OK")
     };
     say(json!({"version": "0.2"}))?;
