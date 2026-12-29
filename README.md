@@ -12,7 +12,7 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 |---|---|
 | **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati |
 | **Interfacce** | LAN, WAN, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
-| **Servizi** | DNS e DHCP con blocklist, IDS/IPS su nftables (porte trappola e scansioni, ban di un'ora), Wake on LAN, WireGuard con generatore di peer e codice QR |
+| **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
 | **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, pianificazioni, pagina di conformità ISO 27001 |
 | **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta), agente AI, server MCP, Lame Software, meme del Congress |
 
@@ -63,7 +63,8 @@ claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
 
 - **Con il caos sopra 0 un blocco non è una garanzia.** Di fabbrica è all'1 %. Se un blocco ti serve, mettilo a 0.
 - Un nuovo blocco non chiude le connessioni già aperte: si tagliano in *Firewall: Diagnostica: Stati*.
-- L'IPS conta i tocchi sulle porte: non guarda dentro i pacchetti.
+- Suricata è spento di fabbrica: vuole circa 2 GB di RAM e su una CPU vecchia la connessione rallenta. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
+- Il «Rilevamento intrusioni» è un'altra cosa: conta i tocchi sulle porte dal lato Internet e non guarda dentro i pacchetti.
 - L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.
 - Un prodotto non può essere certificato ISO 27001: slopwall aiuta con i controlli e raccoglie prove, il resto è lavoro dell'organizzazione. Vedi [docs/iso27001.md](docs/iso27001.md).
 - Non attaccare la LAN di slopwall alla rete del Congress: lì è vietato fare da server DHCP.

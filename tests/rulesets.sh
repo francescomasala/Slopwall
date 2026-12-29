@@ -46,6 +46,11 @@ W=http://10.91.0.2:8088
 row() { echo "{\"name\":\"$1\",\"url\":\"$W/$1\",\"action\":\"$2\"}"; }
 MINE='drop tcp any any -> any 7777 (msg:\"mia\"; sid:4031000; rev:1;)' BAD='alert tcp any any -> any 7778 (msg:\"mia rotta\"; nonesiste; sid:4031001; rev:1;)'
 conf() { echo "{\"lan_default\":\"accept\",\"chaos\":0,\"suricata\":{\"on\":true,\"mode\":\"$1\"},\"rulesets\":[$(row a.tar.gz drop),$(row b.rules alert),$(row cut.tar.gz alert),$(row none.rules alert),$(row bomb.tar.gz alert),$(row missing.rules alert)],\"sigs\":[{\"rule\":\"$MINE\"},{\"rule\":\"$BAD\"}]}"; }
+# A kernel without nft_queue refuses the chains of Suricata, and this part does not need them.
+if ! ip netns exec "$f" nft 'table inet probe { chain c { queue flags bypass to 40; }; }; delete table inet probe' 2>/dev/null; then
+  nft=$(command -v nft); mkdir -p "$tmp/bin"; export PATH=$tmp/bin:$PATH
+  printf '#!/bin/bash\n[ "$*" = "-f -" ] || exec %s "$@"\ngrep -v "queue flags" | %s -f -\n' "$nft" "$nft" > "$tmp/bin/nft"; chmod +x "$tmp/bin/nft"
+fi
 conf ips > "$tmp/config.json"
 [ -s "$tmp/suricata/suricata.yaml" ] || cp "$tmp/t.yaml" "$tmp/suricata/suricata.yaml"
 gui
@@ -59,7 +64,7 @@ has "missing file" "$said" "missing.rules: Il server ha risposto con l'errore 40
 has "half an archive" "$said" "cut.tar.gz: Archivio rotto"
 has "a bomb" "$said" "bomb.tar.gz: L'archivio aperto supera i 250 MB"
 has "a file without rules" "$said" "nemmeno una regola"
-has "counts what stays out" "$said" "1 doppie, 1 che spegnono le altre, 3 senza il loro file o con un programma, 2 rifiutate da Suricata"
+has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spegnono le altre, 3 senza il loro file o con un programma, 2 rifiutate da Suricata"
 has "names the personal rule that Suricata refuses" "$said" "mia rotta"
 
 x=$(cat "$S")
@@ -83,6 +88,10 @@ is "to IDS mode" "$(code "${J[@]}" -d "$(conf ids)" $U/api/apply)" 200; confirm;
 hasnt "in IDS mode nothing drops, not even a personal rule" "$(grep -v '^alert ' "$S")" "sid"
 before=$(stat -c %Y.%i "$S"); rm "$tmp/jobs.json"; run
 is "nothing new: the file stays as it is" "$(stat -c %Y.%i "$S")" "$before"
+has "the rule is there" "$(cat "$S")" "sid:300;"
+apply "$(conf ids | sed 's/"sigs":\[/&{"on":false,"rule":"alert tcp any any -> any any (msg:\\"dopo\\"; sid:300; rev:1;)"},/')"; confirm; rm "$tmp/jobs.json"; run
+hasnt "a personal row that is off silences the downloaded rule" "$(cat "$S")" "sid:300;"
+has "the file says where the rules come from" "$(cat "$S")" "# $W/b.rules"
 
 # The own rules, with real packets through the firewall.
 ip netns exec "$f" suricata -c "$tmp/t.yaml" --af-packet=fl -k none > "$tmp/suri.log" 2>&1 &

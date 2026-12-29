@@ -1,5 +1,5 @@
 //! Evidence for some controls of ISO/IEC 27001:2022, Annex A. It checks this machine now, not the organisation, and it certifies nothing.
-use crate::{audit, chain, config::{Action, Ids, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, sys};
+use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, suricata, sys};
 use maud::{Html, html};
 use std::{fs, net::TcpStream, path::Path, sync::mpsc, thread, time::Duration};
 
@@ -138,7 +138,25 @@ fn checks(cx: &Ctx) -> Vec<Check> {
     });
     check("8.16", "Rilevamento sul lato Internet", match c.ids {
         Ids::Off => bad("Rilevamento spento: le scansioni da Internet non vengono registrate."),
-        i => good(format!("Rilevamento acceso in modalità {}. Non guarda dentro i pacchetti.", i.to_string().to_uppercase())),
+        i => good(format!("Porte esca e scansioni sorvegliate in modalità {}.", i.to_string().to_uppercase())),
+    });
+    let look = suricata::stats();
+    let (looks, rules) = (c.suricata.on && look.running, look.loaded);
+    check("8.16", "Ispezione del traffico", match c.suricata.on {
+        false => warn("Suricata è spento: nessuno guarda dentro il traffico."),
+        _ if !looks => bad("Suricata è acceso nella configurazione ma non gira: il traffico passa senza ispezione."),
+        _ if rules == 0 => bad("Suricata gira ma non risulta nessuna regola caricata: non riconosce niente."),
+        _ => good(format!("Suricata gira in modalità {}. Regole caricate: {rules}. Il traffico cifrato non lo legge.", c.suricata.mode.to_string().to_uppercase())),
+    });
+    // Never "ok": this is no antivirus, whatever is on.
+    check("8.7", "Malware nel traffico", {
+        let drops = c.rulesets.iter().filter(|r| r.on && r.action == OnMatch::Drop).count();
+        let does = match (looks && rules > 0, c.suricata.mode, drops) {
+            (false, ..) => "Niente cerca malware nel traffico".to_string(),
+            (_, Ids::Ips, 1..) => format!("Suricata scarta il traffico riconosciuto dalle raccolte su «Blocca» ({drops})"),
+            _ => "Suricata avvisa quando riconosce traffico di malware, ma non lo ferma".into(),
+        };
+        warn(format!("{does}. Non c'è un antivirus: la protezione sui dispositivi tocca a voi."))
     });
     check("8.15", "Registro di audit integro", match &intact {
         Err(at) => bad(format!("Il registro è stato alterato: {at}.")),
@@ -294,7 +312,7 @@ const YOURS: &[&str] = &[
     "Rivedere a scadenze fisse amministratori, regole e porte aperte. Un motivo scritto non è un'approvazione.",
     "Un server di log separato, i tempi di conservazione, e qualcuno che legga.",
     "Tenere le copie altrove e provare davvero un ripristino.",
-    "Malware, fuga di dati, ridondanza: slopwall non li copre.",
+    "Malware sui dispositivi, fuga di dati, ridondanza: slopwall non li copre. Suricata riconosce solo traffico già noto e non cifrato.",
     "Se usate l'agente AI: configurazione e nomi dei dispositivi vanno a un fornitore esterno, valutatelo.",
     "L'hardware: una macchina fuori dal supporto del produttore è un rischio da scrivere nella vostra analisi.",
 ];

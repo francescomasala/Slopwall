@@ -99,7 +99,7 @@ pub fn docs(cx: &Ctx) -> Html {
             h2 { "Da sapere prima di fidarsi" }
             ul {
                 li { b { "Caos. " } "Sopra lo 0 un blocco non è una garanzia: ogni tanto una connessione vietata passa. Se il blocco conta, metti " a href="/firewall/chaos" { "il caos a 0" } "." }
-                li { b { "Intrusioni. " } "Il rilevamento guarda indirizzi, porte e frequenza sulla WAN. Dentro i pacchetti non guarda." }
+                li { b { "Intrusioni. " } "Il rilevamento guarda indirizzi, porte e frequenza sulla WAN. Dentro i pacchetti guarda solo " a href="/services/suricata" { "Suricata" } ", se lo accendi: vuole circa 2 GB di RAM e non legge il traffico cifrato." }
                 li { b { "Agente e MCP. " } "Possono solo scrivere nella bozza. Applicare e confermare tocca a una persona: tu." }
                 li { b { "LAN. " } "slopwall distribuisce indirizzi con DHCP. Non collegare la sua porta LAN a una rete che ha già un server DHCP, quella del Congress compresa: lì è vietato e lasceresti a piedi i vicini." }
             }
@@ -148,8 +148,8 @@ const MISSING: &[(&str, &str, &str)] = &[
     ("Alta affidabilità (CARP)", "Non c'è un secondo firewall che subentra: se questo si ferma, si ferma la rete.", "E finalmente si pranza."),
     ("Più WAN", "Ce n'è una sola: niente riserva e niente bilanciamento tra due provider.", "Il piano B è il telefono sul davanzale."),
     ("IPv6", "Non viene instradato: le reti interne escono solo in IPv4.", "Gli IPv4 stanno finendo dal 2011, uno in più lo troviamo."),
-    ("Suricata", "Non c'è, e niente ispeziona i pacchetti. Il rilevamento intrusioni guarda indirizzi, porte e frequenza sulla WAN.", "Si legge la busta, non la lettera."),
-    ("Proxy web e antivirus", "Non ci sono: nessuno controlla il contenuto di pagine e file. Si possono bloccare i domini dal DNS.", "Se l'allegato si chiama fattura.pdf.exe, tocca ancora a te."),
+    ("Ispezione del traffico cifrato", "Non c'è. Suricata c'è, ma non decifra niente: di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro.", "Si legge la busta, non la lettera."),
+    ("Proxy web e antivirus", "Non ci sono: nessuno controlla file e allegati. Si possono bloccare i domini dal DNS, e Suricata riconosce il traffico già noto, se non è cifrato.", "Se l'allegato si chiama fattura.pdf.exe, tocca ancora a te."),
     ("Certificati", "Nessuna autorità di certificazione. La GUI non usa HTTPS: viaggia dentro SSH.", "In compenso niente scade di domenica mattina."),
     ("NetFlow", "Non c'è. Restano contatori, connessioni aperte e registro del firewall.", "Un report settimanale in meno da non aprire."),
     ("Ruoli, LDAP, secondo fattore", "Non ci sono: chi entra nella GUI può tutto. Chi entra lo decide SSH.", "Come chi ha le chiavi del furgone."),
