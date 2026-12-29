@@ -98,7 +98,7 @@ for name, firmware in {"legacy BIOS": [], "UEFI": ["-bios", uefi]}.items():
     m.login()
     note(f"{name}: started from the disk, admin is in from the console")
     m.run("systemctl is-active slopwall-load slopwall-gui sshd")
-    m.run(f"ip -br addr show {lan} | grep -F 10.40.3.1/24")
+    m.run(f"until ip -br addr show {lan} | grep -F 10.40.3.1/24; do sleep 2; done")  # without KVM the login comes before the cards
     m.run("systemctl is-system-running --wait >/dev/null; ! systemctl --failed --no-legend --plain | grep .")
     ssh = subprocess.Popen(f"ssh -N -i {tmp}/key -p {port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=60 -o ExitOnForwardFailure=yes -L {port + 1}:/run/slopwall/gui.sock admin@127.0.0.1".split())
     for attempt in range(60):

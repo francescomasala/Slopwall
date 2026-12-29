@@ -2,7 +2,7 @@
 
 Una ISO avviabile con NixOS, slopwall e tutto quello che serve per installarli. **Non usa Internet**: durante l'installazione non scarica niente e non accende la rete.
 
-Provata in QEMU, con avvio BIOS e solo la porta seriale; il disco installato parte sia in BIOS sia in UEFI. **Mai provata su un ASA o su un'altra macchina vera.**
+**Non ancora provata dall'inizio alla fine**, e mai su un ASA o su un'altra macchina vera. In QEMU, in BIOS e solo dalla seriale, abbiamo visto partire la ISO, le domande e la preparazione del disco. A parte, un disco installato con la stessa configurazione parte in BIOS e la GUI risponde via SSH. L'avvio in UEFI non è provato. La prova completa è `nix build -L .#checks.x86_64-linux.iso`.
 
 Servono: una macchina x86 a 64 bit con tre porte di rete, un disco da almeno 16 GB, una chiavetta da almeno 2 GB, la tua chiave SSH pubblica. Per la RAM conta 4 GB, meglio 8: di fabbrica Suricata è acceso in modalità avvisi (vedi sotto).
 
@@ -52,4 +52,4 @@ Poi apri <http://localhost:8080>. Se SSH non risponde: [asa-5525x.md](asa-5525x.
 - slopwall è in `/etc/nixos/slopwall`, la copia che era sulla ISO: non si aggiorna da sola. Per aggiornarlo sostituisci la cartella con una versione nuova. Il tuo `configuration.nix` non cambia.
 - Anche NixOS resta alla versione della ISO finché non aggiungi un canale: `sudo nix-channel --add https://channels.nixos.org/nixos-26.11 nixos`, poi `sudo nixos-rebuild switch --upgrade`. Fallo presto: gli aggiornamenti di sicurezza arrivano da lì.
 - Con meno di 4 GB di RAM spegni Suricata dalla GUI, in *Servizi: Suricata*.
-- Il disco parte in BIOS e in UEFI. Oltre i 2 TB lo spazio resta inutilizzato, per via della tabella MBR che i BIOS vecchi vogliono.
+- Il disco è preparato per partire in BIOS e in UEFI. Oltre i 2 TB lo spazio resta inutilizzato, per via della tabella MBR che i BIOS vecchi vogliono.
