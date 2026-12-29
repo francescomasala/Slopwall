@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, suricata, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -126,6 +126,7 @@ impl Engine {
             thread::sleep(Duration::from_secs(15));
             me.tend();
             jobs::tick(&me);
+            notify::tick(&me);
         });
         Ok(e)
     }
@@ -229,6 +230,8 @@ impl Engine {
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
+        // Without the note: free text stays here.
+        notify::event("apply", format!("Regole applicate in prova da {who}"));
         let me = self.clone();
         thread::spawn(move || {
             thread::sleep(me.confirm);
@@ -287,6 +290,8 @@ impl Engine {
             self.back_to(&st.active);
             st.pending = None;
             audit::log(who, "Tornate le regole di prima");
+            // By hand it is no news to anybody.
+            if who == "sistema" { notify::event("rollback", "Nessuno ha confermato: tornate le regole di prima".into()) }
         }
     }
 

@@ -15,6 +15,7 @@ mod net;
 mod nflog;
 mod nft;
 mod offsite;
+mod notify;
 mod pages;
 mod panel;
 mod rulesets;

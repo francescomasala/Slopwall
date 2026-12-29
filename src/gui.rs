@@ -263,7 +263,7 @@ fn words(f: &Field, v: &Value) -> String {
     match &f.kind {
         Kind::Bool => if v == true { "sì".into() } else { "no".into() },
         Kind::Pick(of) | Kind::Ref(_, of) => label(of, s).unwrap_or(s.into()),
-        Kind::Many(of) => s.split(',').filter_map(|p| label(of, p)).collect::<Vec<_>>().join(" "),
+        Kind::Many(of) => s.split(',').filter_map(|p| label(of, p)).collect::<Vec<_>>().join(", "),
         Kind::Lines => s.lines().collect::<Vec<_>>().join(", "),
         _ if s.is_empty() && matches!(f.kind, Kind::Addr | Kind::Ports) => "tutti".into(),
         _ if s.is_empty() => "vuoto".into(),
@@ -308,7 +308,7 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
             new["on"] == false || new["mode"] == "ids" || new["zones"] == "wan" || hours(new) > hours(old)
         }
         "domains" => on(old) || on(new) && new["to"] != "",
-        "syslog" => on(old) || on(new),
+        "syslog" | "notify" => on(old) || on(new),
         // Where the config goes, and who can open it. Each field comes here on its own.
         "offsite" => new["at"].is_null(),
         "cron" => on(new) && new["what"] == "reboot",
