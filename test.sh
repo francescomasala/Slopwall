@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [ -z "${bin:-}" ]; then
   cargo build --quiet
-  export bin=$PWD/target/debug/slopwall
+  export bin=$PWD/target/debug/slopwall run=$$ # other runs on this machine have other names
   [ $# -gt 0 ] || set -- engine gui $(ls tests | sed -n 's/\.sh$//p')
   pids=(); failed=
   for part in "$@"; do "./$(basename "$0")" "$part" & pids+=($!); done
@@ -17,7 +17,7 @@ fi
 
 part=$1
 tmp=$(mktemp -d)
-f=sw-$part-f w=sw-$part-w l=sw-$part-l m=sw-$part-m # firewall, WAN, LAN, management
+f=sw$run-$part-f w=sw$run-$part-w l=sw$run-$part-l m=sw$run-$part-m # firewall, WAN, LAN, management
 cleanup() { for n in "$f" "$w" "$l" "$m"; do ip netns pids "$n" 2>/dev/null | xargs -r kill 2>/dev/null || true; ip netns del "$n" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
 for n in "$f" "$w" "$l" "$m"; do ip netns add "$n"; ip -n "$n" link set lo up; done

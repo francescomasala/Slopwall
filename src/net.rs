@@ -104,7 +104,7 @@ fn sysctl(cfg: &Config, wrong: &mut Vec<String>) {
     let mut old: BTreeMap<String, String> = before["old"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().into())).collect();
     let was = old.clone();
     let path = |key: &str| format!("/proc/sys/{}", key.replace('.', "/"));
-    let mut save = |old: &BTreeMap<String, String>| sys::save(&file, json!({"boot": boot, "old": old}).to_string().as_bytes()).map_err(|e| e.to_string());
+    let save = |old: &BTreeMap<String, String>| sys::save(&file, json!({"boot": boot, "old": old}).to_string().as_bytes()).map_err(|e| e.to_string());
 
     // Two rows with the same key: the last one wins, or they would take turns.
     let want: BTreeMap<&str, String> = cfg.sysctl.iter().filter(|r| r.on).map(|r| (&*r.key, r.value.to_string())).collect();
