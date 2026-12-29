@@ -177,13 +177,8 @@ fn units() -> Result<Vec<Unit>, String> {
 }
 
 pub fn services_live(_cx: &Ctx) -> Html {
-    units_table(&[])
-}
-
-/// State, age and memory of these services (none: all of them).
-pub fn units_table(only: &[&str]) -> Html {
     let list = match units() {
-        Ok(l) => l.into_iter().filter(|u| only.is_empty() || only.contains(&u.0.0)).collect::<Vec<_>>(),
+        Ok(l) => l,
         Err(e) => return html! { (output(&Err(e))) },
     };
     let up = uptime();

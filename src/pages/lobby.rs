@@ -1,5 +1,5 @@
 //! The dashboard. Everything that moves is a frame of its own.
-use crate::{config::{Ids, OnMatch}, engine::state_dir, gui::{Ctx, ago, bytes, frame}, health::{self, Span, history, read}, memes, nft, pages::suricata, panel::{Port, panel}, sys};
+use crate::{config::{Ids, OnMatch}, engine::state_dir, gui::{Ctx, ago, bytes, frame}, health::{self, Span, history, read}, memes, nft, panel::{Port, panel}, suricata, sys};
 use maud::{Html, html};
 use std::{env, fs, path::Path};
 
@@ -61,7 +61,7 @@ fn blades(cx: &Ctx) -> Html {
     let wg = c.wg.iter().filter(|w| w.on).count();
     let key = env::var_os("CREDENTIALS_DIRECTORY").is_some_and(|d| Path::new(&d).join("api-key").exists());
     let blocks = read(&state_dir().join("chain.jsonl").to_string_lossy()).lines().count();
-    let looks = c.suricata.on && suricata::runs();
+    let looks = c.suricata.on && suricata::stats().running;
     let (sets, drops) = (c.rulesets.iter().filter(|r| r.on).count(), c.rulesets.iter().filter(|r| r.on && r.action == OnMatch::Drop).count());
     let all: [(&str, &str, bool, String); 11] = [
         ("Firewall", "/firewall/rules", rules.is_ok(), match &rules { Ok(_) => format!("{}, {}", count(c.rules.iter().filter(|r| r.on).count(), "regola", "regole"), count(c.forwards.iter().filter(|f| f.on).count(), "porta aperta", "porte aperte")), Err(e) => e.clone() }),
@@ -69,7 +69,7 @@ fn blades(cx: &Ctx) -> Html {
         ("IDS/IPS", "/services/ids", c.ids != Ids::Off, match c.ids { Ids::Off => "Non guarda", Ids::Ids => "Registra e basta", Ids::Ips => "Registra e bandisce" }.into()),
         ("Suricata", "/services/suricata", looks, match (c.suricata.on, looks, c.suricata.mode) {
             (false, ..) => "Non guarda dentro".into(),
-            (_, false, _) => "Acceso, ma non gira".into(),
+            (_, false, _) => "Acceso, ma non guarda ancora".into(),
             (.., Ids::Ips) => format!("{}, {drops} su blocca", count(sets, "raccolta", "raccolte")),
             _ => format!("{}, avvisa e basta", count(sets, "raccolta", "raccolte")),
         }),

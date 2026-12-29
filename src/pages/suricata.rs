@@ -1,34 +1,12 @@
 //! Suricata: does it run, what does it read, what did it find. Its log holds text written by whoever sent the packets: cut and escaped here.
-use crate::{audit, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, num, table}, jobs, pages::{fwlog::enc, system}, rulesets, suricata, sys};
+use crate::{audit, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, bytes, get, num, table}, jobs, pages::fwlog::enc, rulesets, suricata, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, io::{Read, Seek, SeekFrom}, ops::Range, time::Duration};
+use std::{collections::HashMap, fs, net::{IpAddr, SocketAddr}, ops::Range, time::Duration};
 
-const UNIT: &str = "slopwall-suricata";
 /// The filters look at this many alerts, a page shows this many.
 const READ: usize = 2000;
 const SHOWN: usize = 200;
-
-/// Is the service up? Not the same as being on in the config.
-pub fn runs() -> bool {
-    sys::run(&["systemctl", "is-active", "slopwall-suricata.service"]).is_ok()
-}
-
-/// The last counters Suricata wrote. They start from 0 with it.
-pub fn stats() -> Option<Value> {
-    const TAIL: u64 = 4_000_000;
-    let mut f = fs::File::open(state_dir().join("suricata/eve.json")).ok()?;
-    let (size, mut tail) = (f.metadata().ok()?.len(), vec![]);
-    f.seek(SeekFrom::Start(size.saturating_sub(TAIL))).ok()?;
-    f.take(TAIL).read_to_end(&mut tail).ok()?;
-    String::from_utf8_lossy(&tail).lines().rev().filter(|l| l.contains("\"stats\"")).find_map(|l| serde_json::from_str::<Value>(l).ok().filter(|e| e["event_type"] == "stats"))
-}
-
-/// Rules that Suricata loaded, and those it refused.
-pub fn loaded(stats: &Value) -> Option<(u64, u64)> {
-    let e = &stats["stats"]["detect"]["engines"][0];
-    Some((e["rules_loaded"].as_u64()?, e["rules_failed"].as_u64()?))
-}
 
 /// 2026-12-29T14:10:04.123456+0100 is already local time.
 fn when(e: &Value) -> String {
@@ -56,38 +34,32 @@ fn working(cx: &Ctx) -> Html {
 }
 
 pub fn admin(cx: &Ctx) -> Html {
-    let c = cx.e.view().running.suricata;
-    let version = sys::run(&["timeout", "5", "suricata", "-V"]);
-    let stats = stats();
-    let count = |path: &str| stats.as_ref().and_then(|s| s["stats"].pointer(path)?.as_u64()).map_or("?".into(), num);
+    let (c, s) = (cx.e.view().running.suricata, suricata::stats());
     html! {
         section.box {
             h2 { "Stato" }
-            @if let Err(why) = &version { p.warn role="alert" {
-                @if why.starts_with(sys::MISSING) { b { "Suricata non è installato. " } "Su NixOS lo porta il modulo di slopwall, su Omarchy si prende dall'AUR: " code { "yay -S suricata" } "." } @else { b { "Suricata non risponde. " } (why) }
+            p { "Suricata: " @if s.running { span.pass { "▶ in funzione" } ", da " (ago(sys::now().saturating_sub(s.since))) }
+                @else if !c.on { span.none { "spento, come da configurazione" } }
+                @else { span.block { "✖ non guarda il traffico" } }
+                @if let Some(phase) = s.phase { ". Adesso " (phase) ": con tante raccolte ci vuole qualche minuto" } "." }
+            @if let Some(why) = &s.error { p.warn role="alert" {
+                b { "Non riuscito. " } bdi { (why) } "."
+                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall, su Omarchy si prende dall'AUR: " code { "yay -S suricata" } "." }
             } }
-            (system::units_table(&[UNIT]))
-            @if !c.on { p { "Suricata è spento, come da configurazione: nessuno guarda dentro il traffico." } }
-            dl.facts {
-                dt { "Versione" } dd { (version.as_deref().map_or("sconosciuta", |v| v.trim().trim_start_matches("This is Suricata version ").trim_end_matches(" RELEASE"))) }
-                @match &stats {
-                    Some(s) => {
-                        @let (good, failed) = loaded(s).unwrap_or_default();
-                        dt { "Regole caricate" } dd { b { (num(good)) } @if failed > 0 { ", " span.block { "rifiutate da Suricata: " (num(failed)) } } }
-                        dt { "Pacchetti visti" } dd { (count("/decoder/pkts")) }
-                        dt { "Pacchetti scartati" } dd { (count("/ips/blocked")) }
-                        dt { "Avvisi" } dd { (count("/detect/alert")) ", " a href="/services/suricata/alerts" { "guardali" } }
-                        dt { "Contati fino a" } dd { (when(s)) }
-                    }
-                    None => { dt { "Contatori" } dd { "Suricata non ne ha ancora scritti" } }
-                }
-            }
+            @if s.running { (table(&["Da quando gira", "Quanto"], &[
+                ("Versione", html! { bdi { (s.version) } }),
+                ("Regole caricate", html! { (num(s.loaded)) }),
+                ("Regole che non ha capito", html! { @if s.failed > 0 { span.block { (num(s.failed)) } } @else { "0" } }),
+                ("Pacchetti visti", html! { (num(s.packets)) }),
+                ("Pacchetti scartati", html! { (num(s.drops)) }),
+                ("Memoria", html! { (bytes(s.memory as f64)) }),
+            ].map(|(what, n)| vec![html! { (what) }, n]))) }
             (working(cx))
             form method="post" action=(cx.path) { p.buttons {
                 button name="do" value="update" { "Aggiorna le regole adesso" } " "
                 button name="do" value="restart" disabled[!c.on] { "Riavvia Suricata" }
             } }
-            p.hint { "I contatori ripartono da zero a ogni riavvio. Mentre Suricata riparte la rete continua a funzionare, ma per un minuto o due nessuno guarda dentro il traffico." }
+            p.hint { "Mentre Suricata riparte la rete continua a funzionare, ma per un minuto o due nessuno guarda dentro il traffico, e i contatori tornano a zero." }
         }
         section.box {
             h2 { "Prima di accenderlo" }
@@ -184,8 +156,8 @@ pub fn rulesets_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     }
 }
 
-/// Shown to be copied. Checked with `suricata -T` by tests/suripages.sh.
-pub const EXAMPLES: [(&str, &str); 2] = [
+/// Shown to be copied. Checked with `suricata -T` by tests/suripages.sh, which reads them here.
+const EXAMPLES: [(&str, &str); 2] = [
     ("Avvisa quando un dispositivo della rete chiede un dominio, o un suo sottodominio:",
         r#"alert dns $HOME_NET any -> any any (msg:"Dominio sospetto"; dns.query; dotprefix; content:".cattivo.example"; nocase; endswith; classtype:bad-unknown; sid:4030001; rev:1;)"#),
     ("Scarta le connessioni cifrate verso un sito, riconosciuto dal nome (scarta solo in modalità IPS):",
@@ -211,9 +183,13 @@ pub fn sigs(_cx: &Ctx) -> Html {
     }
 }
 
+/// An address with the filters of this page.
+fn with_filters(cx: &Ctx, path: &str) -> String {
+    format!("{path}?{}", ["priority", "addr", "text"].map(|k| format!("{k}={}", enc(get(&cx.query, k)))).join("&"))
+}
+
 pub fn alerts(cx: &Ctx) -> Html {
     let q = |key| get(&cx.query, key);
-    let query = ["priority", "addr", "text"].map(|k| format!("{k}={}", enc(q(k)))).join("&");
     html! { section.box {
         form.toolbar method="get" action=(cx.path) {
             label { "Priorità " select name="priority" { @for (value, text) in [("", "Tutte"), ("1", "Alta"), ("2", "Media"), ("3", "Bassa")] { option value=(value) selected[value == q("priority")] { (text) } } } }
@@ -221,7 +197,7 @@ pub fn alerts(cx: &Ctx) -> Html {
             label { "Testo " input name="text" value=(q("text")) size="16" autocomplete="off"; }
             span { button.main { "Filtra" } " " a.button href=(cx.path) { "Togli i filtri" } }
         }
-        iframe.live.h-l src={ "/live/suricata?" (query) } title="Avvisi di Suricata, dal vivo" tabindex="-1" {}
+        iframe.live.h-l src=(with_filters(cx, "/live/suricata")) title="Avvisi di Suricata, dal vivo" tabindex="-1" {}
         p.hint { "«Avvisato» vuol dire che il traffico è passato, «Scartato» che è stato fermato. Si cerca negli ultimi " (num(READ as u64)) " avvisi e se ne vedono al massimo " (SHOWN) "." }
         p.hint { "Un avviso non è una condanna: le regole sbagliano, e parte del testo la scrive chi manda i pacchetti. «Spegni» mette nella bozza una riga spenta in " a href="/services/suricata/sigs" { "Regole personali" } ": quella regola smette di avvisare e di bloccare quando applichi." }
     } }
@@ -231,13 +207,13 @@ fn sid(rule: &str) -> Option<u64> {
     rule.rsplit_once("sid:")?.1.split(';').next()?.trim().parse().ok()
 }
 
-/// Collection and text of these rules, out of the file that Suricata reads.
+/// Text of these rules and address of the collection they came from: the line that starts with # above them.
 fn rules(sids: &[u64]) -> HashMap<u64, (String, String)> {
     let text = fs::read(state_dir().join("suricata/slopwall.rules")).unwrap_or_default();
     let (mut from, mut found) = (String::new(), HashMap::new());
     for line in String::from_utf8_lossy(&text).lines() {
         match line.strip_prefix("# ") {
-            Some(name) => from = name.chars().take(60).collect(),
+            Some(url) => from = url.trim().to_string(),
             None => if let Some(sid) = sid(line).filter(|s| sids.contains(s)) { found.insert(sid, (from.clone(), line.to_string())); },
         }
     }
@@ -257,7 +233,11 @@ pub fn alerts_live(cx: &Ctx) -> Html {
     let list: Vec<_> = suricata::alerts(READ).into_iter().filter(|e| passes(cx, e)).take(SHOWN).collect();
     let known = rules(&list.iter().filter_map(|e| e["alert"]["signature_id"].as_u64()).collect::<Vec<_>>());
     let off: Vec<_> = v.draft.sigs.iter().filter(|s| !s.on).filter_map(|s| sid(&s.rule)).collect();
-    let end = |ip: &Value, port: &Value| html! { bdi { (cut(ip, 45)) } @if let Some(p) = port.as_u64() { " : " (p) } };
+    let name = |url: &str| v.running.json["rulesets"].as_array().into_iter().flatten().find(|r| r["url"] == url).and_then(|r| r["name"].as_str()).unwrap_or(url).to_string();
+    let end = |ip: &Value, port: &Value| match (ip.as_str().unwrap_or_default().parse::<IpAddr>(), port.as_u64()) {
+        (Ok(ip), Some(p)) => html! { (SocketAddr::new(ip, p as u16)) },
+        _ => html! { bdi { (cut(ip, 45)) } },
+    };
     let rows: Vec<_> = list.iter().map(|e| {
         let (a, id) = (&e["alert"], e["alert"]["signature_id"].as_u64().unwrap_or(0));
         vec![
@@ -269,14 +249,14 @@ pub fn alerts_live(cx: &Ctx) -> Html {
             end(&e["dest_ip"], &e["dest_port"]),
             html! { (cut(&e["proto"], 12)) @if let Some(app) = e["app_proto"].as_str().filter(|p| *p != "failed") { ", " (app.chars().take(12).collect::<String>()) } },
             if a["action"] == "blocked" { html! { span.block { "✖ Scartato" } } } else { html! { span.pass { "▶ Avvisato" } } },
-            html! { (id) @if let Some((from, _)) = known.get(&id) { br; bdi { (from) } } },
+            html! { (id) @if let Some((from, _)) = known.get(&id) { br; bdi { (name(from)) } } },
             html! { @if off.contains(&id) { "Spenta nella bozza" } @else if known.contains_key(&id) { button name="do" value={ "off:" (id) } aria-label={ "Spegni la regola " (id) } { "Spegni" } } @else { span.none { "–" } } },
         ]
     }).collect();
     html! {
         @if !v.running.suricata.on { p.warn { b { "Suricata è spento: " } "non arrivano avvisi nuovi." } }
         // The answer is a whole page: it must not open in here.
-        form method="post" action={ "/services/suricata/alerts?" (["priority", "addr", "text"].map(|k| format!("{k}={}", enc(get(&cx.query, k)))).join("&")) } target="_top" {
+        form method="post" action=(with_filters(cx, "/services/suricata/alerts")) target="_top" {
             (table(&["Quando", "Priorità", "Messaggio", "Categoria", "Da", "A", "Protocollo", "Esito", "Regola", "Comandi"], &rows))
         }
     }
@@ -296,7 +276,7 @@ pub fn alerts_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
         }
         Ok(())
     })?;
-    Ok(Reply::Go(cx.path.clone()))
+    Ok(Reply::Go(with_filters(cx, &cx.path)))
 }
 
 #[cfg(test)]

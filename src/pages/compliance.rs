@@ -1,5 +1,5 @@
 //! Evidence for some controls of ISO/IEC 27001:2022, Annex A. It checks this machine now, not the organisation, and it certifies nothing.
-use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::{history::{COPIED, day}, suricata}, sys};
+use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, suricata, sys};
 use maud::{Html, html};
 use std::{fs, net::TcpStream, path::Path, sync::mpsc, thread, time::Duration};
 
@@ -140,8 +140,8 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         Ids::Off => bad("Rilevamento spento: le scansioni da Internet non vengono registrate."),
         i => good(format!("Porte esca e scansioni sorvegliate in modalità {}.", i.to_string().to_uppercase())),
     });
-    let (looks, stats) = (c.suricata.on && suricata::runs(), suricata::stats());
-    let rules = stats.as_ref().and_then(suricata::loaded).map_or(0, |r| r.0);
+    let look = suricata::stats();
+    let (looks, rules) = (c.suricata.on && look.running, look.loaded);
     check("8.16", "Ispezione del traffico", match c.suricata.on {
         false => warn("Suricata è spento: nessuno guarda dentro il traffico."),
         _ if !looks => bad("Suricata è acceso nella configurazione ma non gira: il traffico passa senza ispezione."),
