@@ -1,4 +1,5 @@
 # Audit log, SlopChain, backup, factory settings, wizard, ISO 27001 page.
+export SLOPWALL_CONFIRM_SECONDS=5
 H=/system/config/history B=/system/config/backup I=/system/compliance
 fake() { printf '#!/bin/sh\n%s\n' "$2" > "$tmp/bin/$1"; chmod +x "$tmp/bin/$1"; }
 mkdir "$tmp/bin"; export PATH=$tmp/bin:$PATH
@@ -32,7 +33,7 @@ is "bring block 0 back" "$(post $H "do=restore:$sha")" 303
 deny "only in the draft" "$l" 10.91.0.2 443
 code $U/ >/dev/null; post / do=apply "seen=$(field seen)" why=ritorno >/dev/null
 allow "applied: the block of rule 443 is gone" "$l" 10.91.0.2 443
-sleep 0.2
+sleep 5.2
 is "a path is not a block" "$(post $H "do=restore:../config")" 400
 
 cp "$tmp/chain.jsonl" "$tmp/chain.good"

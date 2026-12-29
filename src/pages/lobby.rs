@@ -24,7 +24,7 @@ fn widget(title: &str, path: &str, name: &str, class: &str, wide: bool) -> Html 
 pub fn dashboard(cx: &Ctx) -> Html {
     let rows = jacks(cx).len().div_ceil(4).clamp(1, 4);
     let first = memes::pick(NEWS);
-    html! { div.ticker aria-hidden="true" { p { @for m in memes::MARQUEE { (m) " ✨ " } } } div.widgets {
+    html! { div.widgets {
         section.box.wide.bay { h2 { a href="/interfaces/overview" { "Pannello frontale" } } (frame("ports", &format!("jacks r{rows}"))) }
         (widget("Informazioni di sistema", "/reporting/health", "system", "info", false))
         section.box.span { h2 { "Lame Software" } (blades(cx)) }

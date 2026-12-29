@@ -214,7 +214,6 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
 .pn .pn-tiny { font-size: 10px; fill: #d8b4fe; text-anchor: start; }
 .pn .pn-tinyink { font-size: 11px; }
 .pn .pn-end { text-anchor: end; }
-.pn .pn-sticker { font-size: 13px; font-weight: 900; }
 .pn .pn-sign { font-size: 20px; font-weight: 900; }
 .pn .pn-mate { font-size: 15px; font-weight: 900; }
 .pn .pn-hand { font-size: 14px; font-style: italic; }
@@ -238,9 +237,6 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
 /* Dashboard and reports. A page cannot measure what is inside an iframe, so its height is set here. */
 .live.mid { height: 270px; } .live.info { height: 390px; } .live.tall { height: 330px; } .live.high { height: 640px; }
 .widgets { grid-auto-flow: dense; }
-.ticker { overflow: hidden; white-space: nowrap; margin-bottom: 14px; padding: 6px 0; background: var(--night); color: var(--yellow); font-weight: 700; } .ticker p { display: inline-block; margin: 0; padding-left: 16px; }
-@media (prefers-reduced-motion: no-preference) { .ticker p { animation: ticker 90s linear infinite; } .ticker:hover p { animation-play-state: paused; } }
-@keyframes ticker { to { transform: translateX(-100%); } }
 .box h2 a { color: inherit; text-decoration-color: var(--pink); }
 .bay { container-type: inline-size; } .bay .live { max-width: 940px; margin: auto; }
 .jacks.r1 { aspect-ratio: 940 / 354; } .jacks.r2 { aspect-ratio: 940 / 468; } .jacks.r3 { aspect-ratio: 940 / 582; } .jacks.r4 { aspect-ratio: 940 / 696; }
