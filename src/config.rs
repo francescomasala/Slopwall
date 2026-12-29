@@ -834,8 +834,9 @@ impl Config {
             return Err("Firewall: Impostazioni, Mai bannati: serve un indirizzo, non il firewall".into());
         }
         for a in &self.aliases {
-            if &*a.name == "firewall" {
-                return Err("Firewall: Alias: «firewall» è un nome riservato".into());
+            // An empty address is shown as "tutti".
+            if ["firewall", "tutti"].contains(&&*a.name) {
+                return Err(format!("Firewall: Alias: «{}» è un nome riservato", a.name));
             }
             let bad = |l: &str| match a.kind {
                 AliasKind::Net => l.parse::<Net>().is_err(),
@@ -846,6 +847,10 @@ impl Config {
             if let Some(l) = a.content.lines().find(|l| bad(l)) {
                 return Err(format!("Firewall: Alias, «{}»: «{}» non va bene per questo tipo", a.name, l.chars().take(60).collect::<String>()));
             }
+        }
+        // No schedule is shown as "Sempre".
+        if self.schedules.iter().any(|s| &*s.name == "sempre") {
+            return Err("Firewall: Orari: «sempre» è un nome riservato".into());
         }
         let addr = |at: &str, a: &Addr| match a {
             Addr::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind != AliasKind::Port) => Err(format!("{at}: non c'è un alias di indirizzi «{n}»")),
