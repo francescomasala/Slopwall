@@ -1,10 +1,12 @@
 #![allow(dead_code)] // only until every module is wired
 mod agent;
 mod audit;
+mod charts;
 mod config;
 mod dns;
 mod engine;
 mod gui;
+mod health;
 mod jobs;
 mod lists;
 mod mcp;
@@ -13,6 +15,7 @@ mod net;
 mod nflog;
 mod nft;
 mod pages;
+mod panel;
 mod shaper;
 mod sys;
 mod syslog;
