@@ -144,6 +144,8 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
 .frame:focus-visible { outline: 3px solid var(--hot); outline-offset: -3px; box-shadow: none; }
 
 @media (min-width: 801px) { #nav { display: none; } }
+/* Next to the menu the sentence in the frame needs two lines. */
+@media (max-width: 1000px) { .dirty .countdown, .hold .countdown { height: 50px; } }
 @media (max-width: 1150px) { .marquee, .head .badges { display: none; } .who { margin-left: auto; } }
 @media (max-width: 800px) {
   body { grid-template: auto auto 1fr / minmax(0, 1fr); }
@@ -156,7 +158,6 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
   nav summary, nav[aria-label="Menu"] a, nav details details summary { min-height: 42px; padding-block: 9px; }
   main { padding: 0 10px; } .head, main > footer { margin-inline: -10px; padding-inline: 10px; } .head { flex-wrap: wrap; min-height: 56px; margin-bottom: 12px; } .head h1 { font-size: 30px; }
   .box { padding: 12px 10px; } .box h2 { margin-inline: -10px; padding-inline: 10px; } .box > h2:first-child { margin-top: -12px; } .box > h2:first-child::after { right: -8px; }
-  .dirty .countdown, .hold .countdown { height: 50px; }
   .banner button { flex: 1 1 auto; } .banner label { width: 100%; } .banner label input { flex: 1; min-width: 0; }
   .toolbar > * { flex: 1 1 150px; } .toolbar .button { text-align: center; } .toolbar input { width: 100%; }
   .field { grid-template-columns: minmax(0, 1fr); gap: 2px; margin-inline: -10px; padding-inline: 10px; } .edit .buttons { padding-left: 0; }
