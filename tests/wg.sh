@@ -93,6 +93,10 @@ allow "rollback: the tunnel is back" "$w" 10.92.0.2 80
 apply "{\"chaos\":0,\"wg\":[${W/\{/\{\"on\":false,}],\"peers\":[$peer]}"
 hasnt "instance off: interface removed" "$(on "$f" ls /sys/class/net)" wg-casa; has "interfaces of others stay" "$(on "$f" ls /sys/class/net)" wg-altrui
 is "the status page opens with nothing on" "$(code $U$S)" 200
+port=$(on "$w" wg show "wgc$$" listen-port)
+apply "$(conf "${peer/\{/\{\"host\":\"10.91.0.2\",\"port\":\"$port\",}")"
+called() { on "$f" wg show wg-casa endpoints | grep -q "10.91.0.2:$port"; }
+wait_for called; wait_for on "$f" ping -c1 -W1 10.40.3.2; ok "a peer with an endpoint is called by the firewall"
 sleep 5.5
 wait_for on "$w" ping -c1 -W1 10.40.3.1; ok "not confirmed: the tunnel comes back with the same key"
 printf nope > "$tmp/wg/casa.key"
