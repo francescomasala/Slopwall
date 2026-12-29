@@ -65,6 +65,7 @@ async fn guard(req: Request, next: Next) -> Response {
     };
     let h = res.headers_mut();
     h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
+    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     // Not no-referrer: Chrome would then send "Origin: null" with our own forms.
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
