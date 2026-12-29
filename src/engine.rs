@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, jobs, net, nft, shaper, sys, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nft, shaper, sys, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -105,6 +105,7 @@ impl Engine {
         let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules }) });
         audit::log("sistema", "Servizio avviato, regole salvate caricate");
+        health::start();
         let me = e.clone();
         thread::spawn(move || loop {
             thread::sleep(Duration::from_secs(15));

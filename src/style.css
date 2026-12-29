@@ -63,3 +63,78 @@ footer { color: #ecd9ff; font-size: 13px; text-align: center; }
   body { grid-template-columns: minmax(0, 1fr); } .burger { display: inline-block; margin-left: auto; padding: 6px; } .who, .led, .quick { display: none; }
   nav[aria-label="Menu"] { display: none; position: static; height: auto; } #nav:checked ~ nav { display: block; } main { padding: 12px 10px; } .field { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* Series colours: checked for contrast and colour blindness on #fcfaff, and under .dark on #2e1065 and #14052b */
+.chart { --s1: #7e22ce; --s2: #e8590c; --s3: #0b8f6a; --s4: #1d6fe0; margin: 0; min-width: 0; }
+.dark .chart { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
+.chart .s1 { color: var(--s1); }
+.chart .s2 { color: var(--s2); }
+.chart .s3 { color: var(--s3); }
+.chart .s4 { color: var(--s4); }
+.chart figcaption { font: inherit; font-weight: 700; }
+/* The labels of the axes sit in these margins */
+.chart > svg { display: block; width: calc(100% - 56px); margin: 14px 0 30px 56px; overflow: visible; }
+.chart text { fill: currentColor; font-size: 13px; font-variant-numeric: tabular-nums; }
+.chart .grid { stroke: currentColor; opacity: .22; shape-rendering: crispEdges; }
+.chart .line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chart .dot { stroke-width: 7; }
+.chart .area { fill: currentColor; opacity: .16; }
+.chart .legend { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.chart .legend li { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.chart .legend svg { flex: none; }
+.chart .legend bdi { font-weight: 700; }
+/* High contrast mode paints everything in one colour, and the series need theirs */
+.chart .line, .chart .area { forced-color-adjust: none; }
+
+/* The box on the dashboard: whole when there is room, cropped to its ports (390 of the 940 units) on a phone */
+.pn-box { overflow: hidden; }
+.pn { display: block; position: relative; left: 50%; translate: -50%; width: 100%; max-width: 940px; height: auto; }
+@media (max-width: 640px) { .pn { width: 241%; } }
+.pn text { font: 700 12px system-ui, "Segoe UI", Roboto, sans-serif; fill: #1e0b3b; text-anchor: middle; }
+.pn .pn-label { font-size: 15px; font-weight: 900; text-anchor: start; }
+.pn .pn-state { font-size: 11px; }
+.pn .pn-role { font-size: 13px; font-weight: 900; }
+.pn .pn-name { font: 600 11px ui-monospace, "DejaVu Sans Mono", "Courier New", monospace; }
+.pn .pn-lcd { font: 700 15px ui-monospace, "DejaVu Sans Mono", "Courier New", monospace; fill: #86efac; text-anchor: start; }
+.pn .pn-score { font-size: 18px; fill: #ffe14d; }
+.pn .pn-tiny { font-size: 10px; fill: #d8b4fe; text-anchor: start; }
+.pn .pn-tinyink { font-size: 11px; }
+.pn .pn-end { text-anchor: end; }
+.pn .pn-sticker { font-size: 13px; font-weight: 900; }
+.pn .pn-sign { font-size: 20px; font-weight: 900; }
+.pn .pn-mate { font-size: 15px; font-weight: 900; }
+.pn .pn-hand { font-size: 14px; font-style: italic; }
+/* The page reloads every 2 seconds: every loop ends on that beat, so the reload does not show */
+@media (prefers-reduced-motion: no-preference) {
+  .pn-busy { animation: pn-blink .5s steps(2, jump-none) infinite; }
+  .pn-bulb { animation: pn-dim 2s ease-in-out infinite; }
+  .pn-odd { animation-delay: -1s; }
+  .pn-star { animation: pn-twinkle 2s ease-in-out infinite; }
+  .pn-fan { animation: pn-spin 2s linear infinite; }
+  .pn-duck { transform-origin: 36px 76px; animation: pn-bob 2s ease-in-out infinite; }
+  .pn-spider { animation: pn-hang 2s ease-in-out infinite; }
+}
+@keyframes pn-blink { to { opacity: .15; } }
+@keyframes pn-dim { 50% { opacity: .35; } }
+@keyframes pn-twinkle { 50% { transform: scale(.45) rotate(45deg); } }
+@keyframes pn-spin { to { transform: rotate(360deg); } }
+@keyframes pn-bob { 25% { transform: rotate(-5deg); } 75% { transform: rotate(5deg); } }
+@keyframes pn-hang { 50% { transform: translateY(5px); } }
+
+/* Dashboard and reports. A page cannot measure what is inside an iframe, so its height is set here. */
+.live.low { height: 150px; } .live.mid { height: 270px; } .live.high { height: 430px; }
+.box h2 a { color: inherit; text-decoration-color: var(--pink); }
+.bay { container-type: inline-size; } .bay .live { max-width: 940px; margin: auto; }
+.jacks.r1 { aspect-ratio: 940 / 354; } .jacks.r2 { aspect-ratio: 940 / 468; } .jacks.r3 { aspect-ratio: 940 / 582; } .jacks.r4 { aspect-ratio: 940 / 696; }
+/* On a phone the panel is cropped to its ports and drawn 2.41 times as wide as the frame */
+@container (max-width: 640px) { .jacks.r1 { aspect-ratio: 390 / 354; } .jacks.r2 { aspect-ratio: 390 / 468; } .jacks.r3 { aspect-ratio: 390 / 582; } .jacks.r4 { aspect-ratio: 390 / 696; } }
+@media (min-width: 1080px) { .widgets .span { grid-column: span 2; } }
+.blades { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 185px), 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.blade { display: flex; align-items: center; gap: 10px; height: 100%; padding: 8px 10px; color: var(--ink); text-decoration: none; background: repeating-linear-gradient(135deg, #f4eefc 0 8px, #ebe1f8 8px 16px); border: 1px solid var(--line); border-left: 6px solid #8b849b; }
+.blade.on { background: linear-gradient(100deg, #fff, #f0ffe6); border-left-color: var(--lime); } .blade:hover { border-color: var(--pink); }
+.blade svg { flex: none; } .blade b, .blade em, .blade small { display: block; } .blade em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--dim); } .blade.on em { color: var(--pass); } .blade small { color: var(--dim); }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; } .facts dt { font-weight: 600; } .facts dd { margin: 0; overflow-wrap: anywhere; }
+meter { width: 80px; height: 14px; vertical-align: middle; }
+.news { padding-left: 20px; margin: 8px 0; } .news li { margin-bottom: 8px; } .news li::marker { content: "🚀 "; }
+blockquote { margin: 0 0 12px; padding: 10px 14px; border-left: 6px solid var(--pink); background: var(--row); font-style: italic; }
+.badges span { display: inline-block; margin: 0 2px 6px 0; padding: 3px 10px; border-radius: 99px; background: var(--slop); color: #fff; font-size: 12px; font-weight: 700; }

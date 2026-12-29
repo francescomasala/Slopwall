@@ -1,15 +1,18 @@
 #![allow(dead_code)] // only until every module is wired
 mod audit;
+mod charts;
 mod config;
 mod dns;
 mod engine;
 mod gui;
+mod health;
 mod jobs;
 mod lists;
 mod memes;
 mod net;
 mod nft;
 mod pages;
+mod panel;
 mod shaper;
 mod sys;
 mod web;
