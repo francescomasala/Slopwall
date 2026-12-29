@@ -105,7 +105,7 @@ fn challenge() -> Html {
         p { "Due SlopChain, nessuna rete: scarica la tua, porta il file all'altro firewall con una chiavetta o un piccione, e incolla qui la sua. Vince la catena valida più lunga, e i suoi meme sono quelli veri." }
         p { "La tua catena non cambia mai, nemmeno se perdi. Quella incollata viene letta, confrontata e dimenticata." }
         form method="post" action="/system/config/history" { p { button name="do" value="chain" { "Scarica la tua catena" } } }
-        form method="post" action="/system/config/history" {
+        form.dare method="post" action="/system/config/history" {
             p { textarea name="chain" rows="8" cols="80" required spellcheck="false" autocomplete="off" aria-label="Catena dell'altro firewall" placeholder="{\"index\":0,\"time\":... }" {} }
             button.main name="do" value="duel" { "Che vinca la più lunga" }
         }

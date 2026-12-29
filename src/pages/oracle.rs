@@ -33,8 +33,8 @@ fn packet(cx: &Ctx) -> Option<Entry> {
 
 /// Blocked packets with a link each.
 pub fn latest(max: usize) -> Html {
-    table(&["Quando", "Da", "A", "Protocollo", "Regola", "Oracolo"], &nflog::recent(max, |e| e.verdict() != "accept").iter()
-        .map(|e| vec![html! { (sys::date(e.time / 1000)) }, html! { (at(e.src, e.sport)) }, html! { (at(e.dst, e.dport)) }, html! { (e.protocol()) }, html! { bdi { (e.rule) } }, link(e)]).collect::<Vec<_>>())
+    table(&["Quando", "Oracolo", "Da", "A", "Protocollo", "Regola"], &nflog::recent(max, |e| e.verdict() != "accept").iter()
+        .map(|e| vec![html! { (sys::date(e.time / 1000)) }, link(e), html! { (at(e.src, e.sport)) }, html! { (at(e.dst, e.dport)) }, html! { (e.protocol()) }, html! { bdi { (e.rule) } }]).collect::<Vec<_>>())
 }
 
 pub fn page(cx: &Ctx) -> Html {
@@ -97,7 +97,7 @@ fn reason(cfg: &Config, e: &Entry) -> Html {
             }
             p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." }
         } @else if let Some((n, row)) = n.and_then(|n| Some((n, cfg.json["rules"].get(n)?))).filter(|(n, _)| !e.rule.is_empty() && cfg.rules[*n].action != Action::Accept) {
-            p { b { "Lo ha fermato una regola scritta da voi: " bdi { (e.rule) } ". " } "Adesso dice: " (describe(section("rules"), row)) "." }
+            p { b { "Lo ha fermato una delle tue regole: " bdi { (e.rule) } ". " } "Adesso dice: " (describe(section("rules"), row)) "." }
             p { b { "Cosa fare: " } "se doveva passare, in " a href="/firewall/rules" { "Firewall: Regole" } " spegni la regola " (n + 1) ", oppure mettine sopra una più precisa che lo lascia passare: vale la prima che corrisponde." }
         } @else if n.is_some() {
             p { b { "Lo ha fermato una regola che non è più quella di allora. " } "Dopo quel pacchetto le regole sono state cambiate o riordinate: il testo di prima è nello " a href="/system/config/history" { "storico" } "." }
@@ -206,8 +206,8 @@ fn service(port: u16, proto: u8) -> &'static str {
 }
 
 fn horoscope(e: &Entry) -> Html {
-    let seed = u64::from_str_radix(&tag(&json!(nflog::text(&Entry { rule: String::new(), ..e.clone() }))), 16).unwrap_or(0) ^ e.time;
-    let of = |n: u32| seed.rotate_left(n * 11);
+    // One hash for each answer: rotations of a single one would come out in step.
+    let of = |n: u32| u64::from_str_radix(&tag(&json!([n, e.time, nflog::text(&Entry { rule: String::new(), ..e.clone() })])), 16).unwrap_or(0);
     let ((sign, nature), (rising, _)) = (memes::fixed(memes::SIGNS, of(0)), memes::fixed(memes::SIGNS, of(1)));
     html! { section.box.oracle {
         h2 { "L'oroscopo, inventato di sana pianta" }
@@ -228,6 +228,13 @@ fn horoscope(e: &Entry) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_packet_has_its_own_fate() {
+        let fates: std::collections::HashSet<_> = (0..50).map(|n| horoscope(&Entry { time: 1_798_584_000_000 + n * 977, prefix: "drop wan_drop".into(), iif: "wan0".into(), oif: String::new(), src: [192, 0, 2, 7].into(), dst: [192, 0, 2, 1].into(),
+            proto: 6, sport: Some(40_000 + n as u16), dport: Some(23), len: 60, flags: "S".into(), rule: String::new() }).into_string().split("<dt>Lavoro").next().unwrap().to_string()).collect();
+        assert!(fates.len() > 40, "{}", fates.len());
+    }
 
     #[test]
     fn ports_are_known_by_protocol_and_listed_once() {

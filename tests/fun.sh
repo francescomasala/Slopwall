@@ -24,7 +24,7 @@ apply "{\"lan_default\":\"accept\",\"chaos\":0,\"ids\":\"ips\",\"rules\":[${R/\"
 deny "the rule blocks" "$l" 10.91.0.2 443
 soon "the rule has a link" "/live/log?port=443" "regola=r0"
 link=$(ask port=443); out=$(page "$link")
-has "rule: its name, escaped" "$out" 'una regola scritta da voi: <bdi>Regola 1: x&quot; accept</bdi>'
+has "rule: its name, escaped" "$out" 'una delle tue regole: <bdi>Regola 1: x&quot; accept</bdi>'
 has "rule: what it says" "$out" "Azione <bdi><b>Blocca</b></bdi>"
 has "rule: the port" "$out" "HTTPS: siti web cifrati"
 has "rule: from the LAN" "$out" "la rete lan (fl)"
