@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, jobs, net, nft, shaper, sys, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -20,7 +20,8 @@ fn saved(s: &Settings) -> Result<Config, String> {
     cfg.fits(s).map(|()| cfg)
 }
 
-fn initial(s: &Settings) -> Result<Config, String> {
+/// What runs until someone confirms something.
+pub fn initial(s: &Settings) -> Result<Config, String> {
     let cfg = Config::new(&s.initial.clone().into())?;
     cfg.fits(s).map(|()| cfg)
 }
@@ -45,7 +46,8 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("Interfacce", net::activate), ("WireGuard", wireguard::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate)];
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+    ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
@@ -110,6 +112,7 @@ impl Engine {
         let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules }) });
         audit::log("sistema", "Servizio avviato, regole salvate caricate");
+        health::start();
         let me = e.clone();
         thread::spawn(move || loop {
             thread::sleep(Duration::from_secs(15));
@@ -139,6 +142,11 @@ impl Engine {
     /// Loads the running rules again, for lists that were just downloaded.
     pub fn refresh(&self) -> Result<(), String> {
         nft::activate(self.lock().running(), &self.settings)
+    }
+
+    /// The same for DNS blocklists. The lock keeps it from running next to the one in `tend`.
+    pub fn refresh_dns(&self) -> Result<(), String> {
+        dns::activate(self.lock().running(), &self.settings)
     }
 
     /// Changes the draft. Whatever `f` does, the result has to be a valid config.
@@ -225,7 +233,6 @@ impl Engine {
         nft::activate(&p.cfg, &self.settings)?;
         let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
         sys::save(&state_dir().join("config.json"), text.as_bytes()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
-        audit::log(who, "Confermata e salvata la configurazione");
         audit::saved(who, &p.note, &text);
         st.active = st.pending.take().unwrap().cfg;
         st.broken = None;

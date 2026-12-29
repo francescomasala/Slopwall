@@ -25,7 +25,9 @@ pub async fn serve(engine: Arc<Engine>) -> std::io::Result<()> {
     let _ = fs::remove_file(engine::socket());
     let listener = UnixListener::bind(engine::socket())?;
     let app = Router::new()
-        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css")], include_str!("style.css")) }))
+        .route("/style.css", get(|| async { asset("text/css", include_bytes!("style.css")) }))
+        .route("/jersey-10.woff2", get(|| async { asset("font/woff2", include_bytes!("fonts/jersey-10-latin-400-normal.woff2")) }))
+        .route("/hack.woff2", get(|| async { asset("font/woff2", include_bytes!("fonts/Hack-Regular.woff2")) }))
         .route("/api/state", get(|State(e): App| async move { reply(block_in_place(|| e.status())) }))
         .route("/api/propose", post(|State(e): App, ConnectInfo(w): By, b: Bytes| async move { act(|| e.propose(&format!("{} (MCP)", w.0), &read(&b)?)) }))
         .route("/api/apply", post(|State(e): App, ConnectInfo(w): By, b: Bytes| async move { act(|| {
@@ -62,11 +64,16 @@ async fn guard(req: Request, next: Next) -> Response {
         None => next.run(req).await,
     };
     let h = res.headers_mut();
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     // Not no-referrer: Chrome would then send "Origin: null" with our own forms.
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     res
+}
+
+/// Part of the binary: the browser may keep it.
+fn asset(kind: &'static str, body: &'static [u8]) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=31536000, immutable")], body)
 }
 
 fn html(status: StatusCode, framed_by: &str, page: Html) -> Response {

@@ -2,14 +2,83 @@
 
 _Agentic Firewall with random chaos agent / Done at 40C3_
 
-Un firewall tipo OPNsense su NixOS, sloppato al Congress. Con una piccola percentuale di caos, un agente e una blockchain di cui nessuno aveva bisogno.
+Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppato al 40C3 nell'assembly di End Summer Camp. Con una piccola percentuale di caos, un agente e una blockchain di cui nessuno aveva bisogno. Le battute stanno nei testi e nelle funzioni inutili; il filtro dei pacchetti è vero.
 
-**Stato:** la versione Rust non esiste ancora. In `prototype/` c'è la v0 in Python, funzionante, provata solo su reti virtuali. Non è mai stata avviata su un NixOS vero.
+![Il cruscotto](docs/img/dashboard.png)
 
-- Cosa costruire e come: `CLAUDE.md`
-- Provare il prototipo: `sudo prototype/test.sh` (servono python3, nftables, curl, netcat-openbsd)
-- Installarlo su NixOS: commenti in `prototype/host.nix`
+## Cosa fa
 
-Non metterlo davanti a niente che ti serva.
+| | |
+|---|---|
+| **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati |
+| **Interfacce** | LAN, WAN, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
+| **Servizi** | DNS e DHCP con blocklist, IDS/IPS su nftables (porte trappola e scansioni, ban di un'ora), Wake on LAN, WireGuard con generatore di peer e codice QR |
+| **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, pianificazioni, pagina di conformità ISO 27001 |
+| **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta), agente AI, server MCP, Lame Software, meme del Congress |
 
-![La GUI del prototipo](prototype/gui.png)
+Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, OpenVPN, captive portal, alta disponibilità, più WAN, IPv6 e altro.
+
+## Le tre reti
+
+Servono tre porte: **WAN** (Internet, in DHCP), **LAN** (la tua rete) e **Management**. Si amministra solo da Management, via SSH. La GUI non ha password e non ascolta su nessuna porta TCP: sta su un socket Unix che apre solo chi è nel gruppo `wheel`.
+
+## Installare su NixOS
+
+Con i flake:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.slopwall.url = "github:francescomasala/slopwall";
+
+  outputs = { nixpkgs, slopwall, ... }: {
+    nixosConfigurations.firewall = nixpkgs.lib.nixosSystem {
+      modules = [ ./hardware-configuration.nix slopwall.nixosModules.default ./firewall.nix ];
+    };
+  };
+}
+```
+
+`firewall.nix` parte da [host.nix](host.nix): cambia tutto quello che è segnato `CHANGE`. Senza flake: copia questa cartella in `/etc/nixos/slopwall` e importa `./slopwall/host.nix`.
+
+Su un Cisco ASA 5525-X: [docs/asa-5525x.md](docs/asa-5525x.md). Su Omarchy: [docs/omarchy.md](docs/omarchy.md).
+
+## Usarlo
+
+Dalla rete Management:
+
+```bash
+ssh -L 8080:/run/slopwall/gui.sock admin@192.168.99.1
+```
+
+Poi apri <http://localhost:8080>. Ogni modifica finisce in una bozza. **Applica** la mette in prova, **Conferma** la salva: se non confermi entro 60 secondi, o se il servizio cade, tornano le regole di prima.
+
+Da Claude Code, che può leggere lo stato e proporre una bozza ma non applicarla:
+
+```bash
+claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
+```
+
+## Da sapere prima di fidarsi
+
+- **Con il caos sopra 0 un blocco non è una garanzia.** Di fabbrica è all'1 %. Se un blocco ti serve, mettilo a 0.
+- Un nuovo blocco non chiude le connessioni già aperte: si tagliano in *Firewall: Diagnostica: Stati*.
+- L'IPS conta i tocchi sulle porte: non guarda dentro i pacchetti.
+- L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.
+- Un prodotto non può essere certificato ISO 27001: slopwall aiuta con i controlli e raccoglie prove, il resto è lavoro dell'organizzazione. Vedi [docs/iso27001.md](docs/iso27001.md).
+- Non attaccare la LAN di slopwall alla rete del Congress: lì è vietato fare da server DHCP.
+- Non è mai stato provato su un ASA vero.
+
+## Provarlo
+
+Servono root, cargo, nftables, iproute2, dnsmasq, conntrack, netcat-openbsd e Python 3. I test creano reti finte e mandano pacchetti veri:
+
+```bash
+sudo ./test.sh
+```
+
+Il test in macchina virtuale, con un NixOS completo:
+
+```bash
+nix build .#checks.x86_64-linux.vm
+```

@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [ -z "${bin:-}" ]; then
   cargo build --quiet
-  export bin=$PWD/target/debug/slopwall
+  export bin=$PWD/target/debug/slopwall run=$$ # other runs on this machine have other names
   [ $# -gt 0 ] || set -- engine gui $(ls tests | sed -n 's/\.sh$//p')
   pids=(); failed=
   for part in "$@"; do "./$(basename "$0")" "$part" & pids+=($!); done
@@ -17,7 +17,7 @@ fi
 
 part=$1
 tmp=$(mktemp -d)
-f=sw-$part-f w=sw-$part-w l=sw-$part-l m=sw-$part-m # firewall, WAN, LAN, management
+f=sw$run-$part-f w=sw$run-$part-w l=sw$run-$part-l m=sw$run-$part-m # firewall, WAN, LAN, management
 cleanup() { for n in "$f" "$w" "$l" "$m"; do ip netns pids "$n" 2>/dev/null | xargs -r kill 2>/dev/null || true; ip netns del "$n" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
 for n in "$f" "$w" "$l" "$m"; do ip netns add "$n"; ip -n "$n" link set lo up; done
@@ -31,7 +31,7 @@ done
 echo "1 aa:bb:cc:dd:ee:ff 10.92.0.2 <b>nas</b> *" > "$tmp/leases"
 echo "{\"wan\":\"fw\",\"lan\":\"fl\",\"mgmt\":\"fm\",\"leases\":\"$tmp/leases\"}" > "$tmp/s.json"
 echo '{"lan_default":"accept","chaos":0,"rules":[],"forwards":[]}' > "$tmp/config.json" # chaos would make the checks flaky
-export STATE_DIRECTORY=$tmp RUNTIME_DIRECTORY=$tmp SLOPWALL_CONFIRM_SECONDS=2
+export STATE_DIRECTORY=$tmp RUNTIME_DIRECTORY=$tmp SLOPWALL_CONFIRM_SECONDS=60; [ "$part" != engine ] || SLOPWALL_CONFIRM_SECONDS=2
 gui() { ip netns exec "$f" "$bin" gui "$tmp/s.json" 2>>"$tmp/log" & pid=$!; for _ in $(seq 50); do api state >/dev/null 2>&1 && return; sleep 0.1; done; cat "$tmp/log"; exit 1; }
 restart() { kill -9 "$pid"; wait "$pid" 2>/dev/null || true; gui; }
 U=http://localhost
