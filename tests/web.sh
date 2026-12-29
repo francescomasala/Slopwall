@@ -37,3 +37,8 @@ sleep 1; restart
 apply "{\"chaos\":0,\"forwards\":[$F]}"
 is "a page from before a restart cannot confirm other rules" "$(post / do=confirm "id=$id")" 400
 hasnt "nothing was saved" "$(cat "$tmp/config.json")" 8080
+
+# <img src="http://localhost:8080/..."> on any web page can send these.
+for path in $(grep 'show: Grid' src/pages/mod.rs | grep -o 'path: "[^"]*' | cut -d'"' -f2); do
+  is "an address nobody typed: $path" "$(code "$U$path?edit=new&iface=x")" 200
+done
