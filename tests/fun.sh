@@ -33,6 +33,16 @@ apply "{\"chaos\":0,\"rules\":[{\"name\":\"zufolo\",\"action\":\"drop\",\"port\"
 out=$(page "$link")
 has "another rule has that number now: said" "$out" "non è più quella di allora"
 hasnt "and not blamed" "$out" "Regola 1: zufolo"
+apply '{"chaos":0,"rules":[{"action":"drop","log":true,"iface":"lan","port":443,"proto":"tcp"}]}'
+deny "a rule without a name blocks" "$l" 10.91.0.2 443
+soon "and has a link" "/live/log?port=443" "Regola 1</bdi>"
+bare=$(ask port=443)
+has "a rule without a name" "$(page "$bare")" "Lo ha fermato una delle tue regole"
+has "off is not always enough" "$(cat "$tmp/out")" "spegnerla non basta"
+apply '{"chaos":0,"rules":[{"action":"drop","log":true,"iface":"lan","port":25,"proto":"tcp"}]}'
+has "another one without a name is not blamed" "$(page "$bare")" "non è più quella di allora"
+for to in $(page "$(sed 's/regola=[^&]*/regola=zufolo/' <<<"$link")" | grep -o 'href="/[^"?]*' | cut -d'"' -f2 | sort -u); do is "Oracle links to $to" "$(code "$U$to")" 200; done
+has "Oracle: only what is logged" "$(page $O)" "«Registra»"
 hasnt "Oracle takes a changed port" "$(page "$(sed 's/dport=443/dport=80/' <<<"$link")")" "non capisce"
 for bad in "da=%3Cb%3Eciao" "regola=%3Cscript%3E" "esito=accept" "flag=pippo" "dport=99999" "in=a%20b%3Cb%3E" "ora=-1"; do
   out=$(page "$O?${bad}&$(cut -d'?' -f2 <<<"$link" | sed "s/\(^\|&\)${bad%%=*}=[^&]*//")")

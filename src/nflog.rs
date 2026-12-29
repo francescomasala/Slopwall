@@ -1,7 +1,7 @@
 //! Reads the packets logged by nftables rules (`log group 403 prefix "..."`) from the kernel.
 //! Needs CAP_NET_ADMIN in the network namespace of the calling thread, nothing else.
 
-use crate::{config::{Config, Settings}, syslog};
+use crate::{config::{Config, Settings}, engine::tag, syslog};
 use libc::c_int;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::CStr;
@@ -32,6 +32,8 @@ pub struct Entry {
     pub flags: String,
     /// Name of the rule when the packet came: later the same number can be another rule.
     pub rule: String,
+    /// Tag of the whole rule at that time, "" if it is not a row of the config.
+    pub row: String,
 }
 
 impl Entry {
@@ -63,7 +65,8 @@ struct Log {
     entries: VecDeque<Entry>,
     /// Minute and blocked packets, for the last hour. Kept apart: a flood pushes old entries out.
     minutes: VecDeque<(u64, u64)>,
-    names: BTreeMap<String, String>,
+    /// Name and tag of each rule, by its number.
+    names: BTreeMap<String, (String, String)>,
     trouble: Option<String>,
 }
 
@@ -87,10 +90,10 @@ pub fn activate(cfg: &Config, _s: &Settings) -> Result<(), String> {
         });
     });
     let label = |kind: &str, n: usize, name: &str| format!("{kind} {}{}{name}", n + 1, if name.is_empty() { "" } else { ": " });
-    let mut names = BTreeMap::from([("wan_drop".to_string(), "Da Internet, non richiesto".to_string())]);
+    let mut names = BTreeMap::from([("wan_drop".to_string(), ("Da Internet, non richiesto".to_string(), String::new()))]);
     for (key, id, kind) in [("rules", "r", "Regola"), ("forwards", "f", "Port forward")] {
         let rows = cfg.json[key].as_array().into_iter().flatten().enumerate();
-        names.extend(rows.map(|(n, r)| (format!("{id}{n}"), label(kind, n, r["name"].as_str().unwrap_or_default()))));
+        names.extend(rows.map(|(n, r)| (format!("{id}{n}"), (label(kind, n, r["name"].as_str().unwrap_or_default()), tag(r)))));
     }
     with(|l| l.names = names);
     Ok(())
@@ -99,7 +102,7 @@ pub fn activate(cfg: &Config, _s: &Settings) -> Result<(), String> {
 impl Log {
     fn add(&mut self, e: &mut Entry) {
         let id = e.prefix.split_once(' ').map_or("", |p| p.1);
-        e.rule = self.names.get(id).cloned().unwrap_or_else(|| id.to_string());
+        (e.rule, e.row) = self.names.get(id).cloned().unwrap_or_else(|| (id.to_string(), String::new()));
         if e.verdict() != "accept" {
             let minute = e.time / 60_000;
             match self.minutes.back_mut() {
@@ -140,9 +143,9 @@ pub fn minutes() -> Vec<(u64, u64)> {
     with(|l| l.minutes.iter().copied().collect())
 }
 
-/// What the rule with this number is called now.
-pub fn name(id: &str) -> Option<String> {
-    with(|l| l.names.get(id).cloned())
+/// Name of the rule with this number, if it is still the same rule: numbers move, and many rules have no name.
+pub fn name(id: &str, row: &str) -> Option<String> {
+    with(|l| l.names.get(id).filter(|n| n.1 == row).map(|n| n.0.clone()))
 }
 
 /// Why nothing is being read.
@@ -298,6 +301,7 @@ fn entry(body: &[u8]) -> Option<Entry> {
         len,
         flags: "FSRPAUEW".chars().enumerate().filter(|(bit, _)| bits >> bit & 1 == 1).map(|(_, letter)| letter).collect(),
         rule: String::new(),
+        row: String::new(),
     })
 }
 
@@ -401,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_flood_does_not_grow_the_log() {
-        let mut l = Log { entries: VecDeque::new(), minutes: VecDeque::new(), names: BTreeMap::from([("r1".into(), "Regola 2: x".into())]), trouble: None };
+        let mut l = Log { entries: VecDeque::new(), minutes: VecDeque::new(), names: BTreeMap::from([("r1".into(), ("Regola 2: x".into(), String::new()))]), trouble: None };
         for n in 0..100_000 {
             let mut e = Entry { time: n * 1000, prefix: if n % 2 == 0 { "drop r1" } else { "accept f0" }.into(), ..read(&v4(6, 0, &tcp(2))).unwrap() };
             l.add(&mut e);

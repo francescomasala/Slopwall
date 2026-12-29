@@ -11,7 +11,9 @@ fn day(time: u64) -> Option<usize> {
 
 /// Days until the next day 0.
 fn wait(time: u64) -> u64 {
-    (0..=366).find(|d| day(time + d * 86400) == Some(0)).unwrap_or(0)
+    // From noon: a summer midnight would land on the evening before.
+    let noon = time + 43200 - u64::from(sys::weekday_minute(time).1) * 60;
+    (0..=366).find(|d| day(noon + d * 86400) == Some(0)).unwrap_or(0)
 }
 
 /// The day and a line for the top of the page. None: the usual look.
@@ -61,6 +63,9 @@ mod tests {
         let noon = |d: u64| 1_798_200_000 + d * 86400;
         assert_eq!((0..8).map(|d| day(noon(d))).collect::<Vec<_>>(), [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), None]);
         assert_eq!((wait(noon(0)), wait(noon(1)), wait(noon(2))), (1, 0, 364));
+        // A summer night, when the clock is not on the time of December: only another time zone than UTC shows it.
+        let midnight = 1_782_900_000 - u64::from(sys::weekday_minute(1_782_900_000).1) * 60;
+        assert_eq!(wait(midnight + 60), wait(midnight + 43200));
         let look = |mode, d| wears(mode, noon(d)).map(|w| w.0);
         assert_eq!([look(Congress::Auto, 0), look(Congress::Never, 3), look(Congress::Auto, 3).map(|d| d[..8].into())], [None, None, Some("Giorno 2".into())]);
         assert_eq!([look(Congress::Always, 0), look(Congress::Always, 7)].map(Option::unwrap), ["Manca 1 giorno al giorno 0", "Mancano 359 giorni al giorno 0"]);

@@ -1,6 +1,6 @@
 //! The Oracle: a horoscope for a blocked packet, and next to it the true reason. The packet comes in the address of the page,
 //! where every field is parsed into its type: nothing else of the address is shown.
-use crate::{config::{Action, Config, Ids, Iface, Name, section}, engine::tag, gui::{Ctx, describe, get, num, table}, memes, nflog::{self, Entry}, pages::fwlog::{at, enc}, sys};
+use crate::{config::{Action, Config, Ids, Iface, Name, section}, engine::tag, gui::{Ctx, describe, get, num, table}, memes, nflog::{self, Entry}, pages::fwlog::{at, enc, trouble}, sys};
 use maud::{Html, html};
 use serde_json::json;
 
@@ -10,7 +10,7 @@ pub const PATH: &str = "/firewall/log/oracle";
 pub fn link(e: &Entry) -> Html {
     let (verdict, id) = e.prefix.split_once(' ').unwrap_or((&e.prefix, ""));
     let port = |p: Option<u16>| p.map_or(String::new(), |p| p.to_string());
-    let url = [("esito", verdict), ("regola", id), ("nome", &tag(&json!(e.rule))), ("ora", &e.time.to_string()), ("da", &e.src.to_string()), ("a", &e.dst.to_string()), ("proto", &e.proto.to_string()), ("sport", &port(e.sport)), ("dport", &port(e.dport)),
+    let url = [("esito", verdict), ("regola", id), ("riga", &e.row), ("ora", &e.time.to_string()), ("da", &e.src.to_string()), ("a", &e.dst.to_string()), ("proto", &e.proto.to_string()), ("sport", &port(e.sport)), ("dport", &port(e.dport)),
         ("in", &e.iif), ("out", &e.oif), ("byte", &e.len.to_string()), ("flag", &e.flags)].map(|(k, v)| format!("{k}={}", enc(v))).join("&");
     // Out of the frame, if it is in one.
     html! { a href={ (PATH) "?" (url) } target="_top" title="Oroscopo del pacchetto e motivo vero del blocco" { "🔮 Perché?" } }
@@ -22,12 +22,11 @@ fn packet(cx: &Ctx) -> Option<Entry> {
     let port = |key| Some(q(key)).filter(|p| !p.is_empty()).map(str::parse::<u16>).transpose().ok();
     let dev = |key| if q(key).is_empty() { Some(String::new()) } else { q(key).parse::<Iface>().ok().map(|i| i.to_string()) };
     let id: Name = q("regola").parse().ok()?;
-    // The number of a rule can be another rule by now.
-    let rule = nflog::name(&id).filter(|n| tag(&json!(n)) == q("nome")).unwrap_or_default();
+    let rule = nflog::name(&id, q("riga")).unwrap_or_default();
     Some(Entry {
         prefix: format!("{} {id}", Some(q("esito")).filter(|v| matches!(*v, "drop" | "reject"))?),
         time: q("ora").parse().ok()?, src: q("da").parse().ok()?, dst: q("a").parse().ok()?, proto: q("proto").parse().ok()?, sport: port("sport")?, dport: port("dport")?,
-        iif: dev("in")?, oif: dev("out")?, len: q("byte").parse().ok()?, flags: Some(q("flag")).filter(|f| f.len() <= 8 && f.chars().all(|c| "FSRPAUEW".contains(c)))?.into(), rule,
+        iif: dev("in")?, oif: dev("out")?, len: q("byte").parse().ok()?, flags: Some(q("flag")).filter(|f| f.len() <= 8 && f.chars().all(|c| "FSRPAUEW".contains(c)))?.into(), rule, row: String::new(),
     })
 }
 
@@ -46,6 +45,8 @@ pub fn page(cx: &Ctx) -> Html {
         section.box {
             h2 { @if found.is_some() { "Altri in sala d'attesa" } @else { "Chi vuole un consulto?" } }
             p { "Gli ultimi pacchetti bloccati. Per ognuno: il motivo vero, in parole semplici, e un oroscopo che non vale niente." }
+            (trouble())
+            p.hint { "Qui arriva solo quello che finisce nel registro: le regole con «Registra» acceso e, se lo dicono le " a href="/firewall/settings" { "impostazioni" } ", i blocchi automatici da Internet. Il blocco di base di una rete interna, un ban e il caos non lasciano righe." }
             (latest(20))
         }
     }
@@ -93,16 +94,16 @@ fn reason(cfg: &Config, e: &Entry) -> Html {
         @if id == "wan_drop" {
             p { b { "Nessuna regola lo ha fermato: è mancata una regola che lo facesse passare. " } "È arrivato da Internet senza che da dentro qualcuno lo avesse chiesto, e non corrisponde a nessun port forward e a nessuna regola WAN che lascia passare. In quel caso slopwall chiude, sempre." }
             @if trap {
-                p { "Ha toccato una " a href="/services/ids" { "porta trappola" } ". " @if cfg.ids == Ids::Ips { "In modalità IPS l'indirizzo viene bandito per " (cfg.ban_minutes) " minuti, se non è tra i «Mai bannati»." } @else { "In modalità IDS finisce tra gli allarmi e basta." } }
+                p { "Ha toccato una " a href="/services/ids" { "porta trappola" } ". " @if cfg.ids == Ids::Ips { "In modalità IPS l'indirizzo viene bandito per " (cfg.ban_minutes) " minuti, se non è tra i «Mai bannati»." } @else { "In modalità IDS finisce tra gli allarmi e basta, se non è tra i «Mai bannati»." } }
             }
             p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." }
         } @else if let Some((n, row)) = n.and_then(|n| Some((n, cfg.json["rules"].get(n)?))).filter(|(n, _)| !e.rule.is_empty() && cfg.rules[*n].action != Action::Accept) {
             p { b { "Lo ha fermato una delle tue regole: " bdi { (e.rule) } ". " } "Adesso dice: " (describe(section("rules"), row)) "." }
-            p { b { "Cosa fare: " } "se doveva passare, in " a href="/firewall/rules" { "Firewall: Regole" } " spegni la regola " (n + 1) ", oppure mettine sopra una più precisa che lo lascia passare: vale la prima che corrisponde." }
+            p { b { "Cosa fare: " } "se doveva passare, in " a href="/firewall/rules" { "Firewall: Regole" } " spegni la regola " (n + 1) ", oppure mettine sopra una più precisa che lo lascia passare: vale la prima che corrisponde. Se non ne corrisponde nessuna decide il verdetto di base, e da Internet di solito è un blocco: lì spegnerla non basta." }
         } @else if n.is_some() {
             p { b { "Lo ha fermato una regola che non è più quella di allora. " } "Dopo quel pacchetto le regole sono state cambiate o riordinate: il testo di prima è nello " a href="/system/config/history" { "storico" } "." }
         } @else {
-            p { b { "Lo ha fermato un blocco che questa pagina non conosce: " (id) ". " } "Le regole intere sono in " a href="/firewall/diag/statistics" { "Firewall: Diagnostica: Statistiche" } "." }
+            p { b { "Lo ha fermato un blocco che questa pagina non conosce: " (id) ". " } "Le regole intere sono in " a href="/firewall/diag/stats" { "Firewall: Diagnostica: Statistiche" } "." }
         }
         @if cfg.chaos > 0 { p { "Il caos non c'entra: i pacchetti che ferma il dado non finiscono nel registro." } }
     }
@@ -232,7 +233,7 @@ mod tests {
     #[test]
     fn every_packet_has_its_own_fate() {
         let fates: std::collections::HashSet<_> = (0..50).map(|n| horoscope(&Entry { time: 1_798_584_000_000 + n * 977, prefix: "drop wan_drop".into(), iif: "wan0".into(), oif: String::new(), src: [192, 0, 2, 7].into(), dst: [192, 0, 2, 1].into(),
-            proto: 6, sport: Some(40_000 + n as u16), dport: Some(23), len: 60, flags: "S".into(), rule: String::new() }).into_string().split("<dt>Lavoro").next().unwrap().to_string()).collect();
+            proto: 6, sport: Some(40_000 + n as u16), dport: Some(23), len: 60, flags: "S".into(), rule: String::new(), row: String::new() }).into_string().split("<dt>Lavoro").next().unwrap().to_string()).collect();
         assert!(fates.len() > 40, "{}", fates.len());
     }
 

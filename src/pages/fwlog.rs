@@ -11,7 +11,7 @@ pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn trouble() -> Html {
+pub fn trouble() -> Html {
     html! { @if let Some(why) = nflog::trouble() { p.warn role="alert" { b { "Il registro non riceve niente. " } "Il kernel risponde: " (why) ". Il firewall filtra lo stesso, riprovo ogni 5 secondi." } } }
 }
 
