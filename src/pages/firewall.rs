@@ -134,7 +134,7 @@ pub fn ids(cx: &Ctx) -> Html {
             form.toolbar method="post" { label { "Indirizzo " input name="ip" placeholder="203.0.113.66" autocomplete="off"; } button name="do" value="ban" { "Banna subito" } }
             p.hint { "Un indirizzo sorgente si può falsificare: qualcuno può far bannare un tuo visitatore. Le connessioni già aperte e le risposte alle tue richieste continuano a passare. Un ban tolto o messo a mano vale subito e non passa da Applica." }
         }
-        section.box { h2 { "Cosa non è" } p { "Conta chi tocca le porte trappola e chi bussa a troppe porte chiuse. Non guarda dentro i pacchetti e non sostituisce un IDS con le firme." } }
+        section.box { h2 { "Cosa non è" } p { "Conta chi tocca le porte trappola e chi bussa a troppe porte chiuse, e dentro i pacchetti non guarda. Per quello c'è " a href="/services/suricata" { "Suricata" } ", che confronta il traffico con le firme delle " a href="/services/suricata/rulesets" { "raccolte" } @if cx.e.view().running.suricata.on { "." } @else { ": adesso è spento." } } }
     }
 }
 
