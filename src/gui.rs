@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, SECTIONS, Section, section}, engine::{Engine, View, tag}, memes, pages};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock};
@@ -78,10 +78,10 @@ pub fn answer(cx: &Ctx, posted: Option<Pairs>) -> Reply {
     };
     let Some(form) = posted else { return Reply::Page(show(cx, item, None, None)) };
     let done = match get(&form, "do") {
-        "apply" => cx.e.apply(&cx.who, get(&form, "why"), Some(get(&form, "seen"))).map(|()| Reply::Go(format!("{}#banner", cx.path))),
+        "apply" => cx.e.apply(&cx.who, get(&form, "why"), get(&form, "seen")).map(|()| Reply::Go(format!("{}#banner", cx.path))),
         "confirm" => cx.e.confirm(&cx.who, Some(get(&form, "id").parse().unwrap_or(0))).map(|()| Reply::Go(cx.path.clone())),
         "rollback" => { cx.e.rollback(&cx.who, get(&form, "id").parse().ok()); Ok(Reply::Go(cx.path.clone())) }
-        "discard" => { cx.e.discard(); Ok(Reply::Go(cx.path.clone())) }
+        "discard" => cx.e.discard(get(&form, "seen")).map(|()| Reply::Go(cx.path.clone())),
         what => match item.show {
             Show::Grid(key) if what.starts_with("row-") => row_action(cx, section(key), &form),
             Show::Form(key, keys) if what == "row-save" => save_form(cx, section(key), keys, &form),
@@ -441,7 +441,7 @@ fn row_action(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
 
 fn back(cx: &Ctx) -> String {
     let iface = get(&cx.query, "iface");
-    if iface.is_empty() { cx.path.clone() } else { format!("{}?iface={iface}", cx.path) }
+    if iface.parse::<Name>().is_err() { cx.path.clone() } else { format!("{}?iface={iface}", cx.path) }
 }
 
 // ---------------------------------------------------------------- forms
@@ -457,6 +457,8 @@ fn typed_row(fields: &[&Field], form: &Pairs) -> Map<String, Value> {
 
 fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
     let row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
+    // The way the draft keeps it, or a second click would not find what the first one left.
+    let row = clean_row(sec, &row, "").unwrap_or(row);
     let (n, seen) = (get(form, "row"), get(form, "seen"));
     cx.e.change(|draft| {
         let list = draft[sec.key].as_array_mut().unwrap();

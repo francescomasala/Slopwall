@@ -101,6 +101,7 @@ engine() {
 # The GUI without a browser: post PATH fields... (the button is a field too: do=...)
 post() { local a=(); for x in "${@:2}"; do a+=(--data-urlencode "$x"); done; code -H "Origin: $U" "${a[@]}" "$U$1"; }
 field() { grep -o "name=\"$1\" value=\"[^\"]*" "$tmp/out" | head -1 | sed 's/.*"//'; }
+discard() { code $U/ >/dev/null; post / do=discard "seen=$(field seen)" >/dev/null; }
 button() { grep -o "row-$1:[0-9]*:[0-9a-f]*" "$tmp/out" | head -1; }
 rule443=(row=new on=on "name=no web" action=drop iface=lan proto=tcp dst=10.91.0.2 port=443)
 

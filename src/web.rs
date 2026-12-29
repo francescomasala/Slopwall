@@ -1,5 +1,5 @@
 //! HTTP on a Unix socket. There is no login: whoever can open the socket is an admin, so it is reached over SSH only.
-use crate::{config::read, engine::{self, Engine}, gui::{self, Ctx, Reply}, sys};
+use crate::{config::{Config, read}, engine::{self, Engine, tag}, gui::{self, Ctx, Reply}, sys};
 use axum::{Form, Router, body::Bytes, extract::{ConnectInfo, Query, rejection::FormRejection, Request, State, connect_info::Connected}, http::{HeaderValue, Method, StatusCode, Uri, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}, serve::IncomingStream};
 use maud::Html;
 use serde_json::{Value, json};
@@ -31,9 +31,11 @@ pub async fn serve(engine: Arc<Engine>) -> std::io::Result<()> {
         .route("/api/state", get(|State(e): App| async move { reply(block_in_place(|| e.status())) }))
         .route("/api/propose", post(|State(e): App, ConnectInfo(w): By, b: Bytes| async move { act(|| e.propose(&format!("{} (MCP)", w.0), &read(&b)?)) }))
         .route("/api/apply", post(|State(e): App, ConnectInfo(w): By, b: Bytes| async move { act(|| {
-            let given = read::<Value>(&b)?;
+            let given = Config::new(&read(&b)?)?.json;
+            let seen = tag(&given);
             e.change(|draft| { *draft = given; Ok(()) })?;
-            e.apply(&w.0, "", None)
+            // A proposal may have come in between.
+            e.apply(&w.0, "", &seen)
         }) }))
         .route("/api/confirm", post(|State(e): App, ConnectInfo(w): By| async move { act(|| e.confirm(&w.0, None)) }))
         .route("/api/rollback", post(|State(e): App, ConnectInfo(w): By| async move { act(|| { e.rollback(&w.0, None); Ok(()) }) }))
@@ -65,6 +67,7 @@ async fn guard(req: Request, next: Next) -> Response {
     };
     let h = res.headers_mut();
     h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
+    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     // Not no-referrer: Chrome would then send "Origin: null" with our own forms.
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));

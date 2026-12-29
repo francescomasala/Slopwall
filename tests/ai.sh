@@ -44,7 +44,7 @@ msg() { echo "{\"stop_reason\":\"$1\",\"content\":[$2]}"; }
 end=$(msg end_turn '{"type":"text","text":"Ho aggiunto <b>la regola</b>."}')
 blocca='{"rules":[{"on":true,"name":"dalla AI","action":"drop","iface":"lan","proto":"tcp","src_not":false,"src":"","dst_not":false,"dst":"10.91.0.2","port":"443","log":false,"schedule":"","category":""}]}'
 
-post / do=discard >/dev/null
+discard
 ask "[$(msg tool_use "$(use t1 get_config '{}'),$(use t2 get_status '{}'),$(use t3 apply '{}'),$(use t4 confirm '{}'),$(use t5 rollback '{}')"),$(msg tool_use "$(use t6 propose_config "$blocca")"),$end]"
 says "the answer is shown as text" "Ho aggiunto &lt;b&gt;la regola"
 says "with a link to the changes" 'href="/#banner"'
@@ -62,7 +62,7 @@ hasnt "no private key leaves" "$(cat "$tmp/requests")" "$wgkey"
 sent "the API key is only in its header" "'$key' not in json.dumps(b)"
 
 # The device name got through to the model, and it obeys: it still has no tool for it.
-post / do=discard >/dev/null
+discard
 ask "[$(msg tool_use "$(use t1 get_status '{}')"),$(msg tool_use "$(use t2 apply '{}'),$(use t3 propose_config '{"lan_default":"accept","comando":"apply"}')"),$end]" "chi c'è in rete?"
 allow "a hostile device name changes no rule" "$l" 10.91.0.2 443
 is "and no draft" "$(api state | python3 -I -c 'import json, sys; s = json.load(sys.stdin); print(s["config"] == s["draft"])')" True
