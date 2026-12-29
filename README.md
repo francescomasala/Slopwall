@@ -13,7 +13,7 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 | **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati |
 | **Interfacce** | LAN, WAN, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
 | **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
-| **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, pianificazioni, pagina di conformità ISO 27001 |
+| **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, notifiche su ntfy o Matrix, pianificazioni, pagina di conformità ISO 27001 |
 | **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta), agente AI, server MCP, Lame Software, meme del Congress |
 
 Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, OpenVPN, captive portal, alta disponibilità, più WAN, IPv6 e altro.
@@ -69,6 +69,7 @@ Usa una chiave SSH dedicata che possa fare solo questo (*Servizi: MCP* spiega co
 - Suricata legge traffico ostile e ha bisogno di `CAP_NET_ADMIN`: chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi di WireGuard. Gira senza essere root e vede solo la sua cartella, ma è una porta in più.
 - Il «Rilevamento intrusioni» è un'altra cosa: conta i tocchi sulle porte dal lato Internet e non guarda dentro i pacchetti.
 - L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.
+- Le notifiche passano da un server ntfy o Matrix scelto da te, e chi lo gestisce le legge. Su un ntfy pubblico basta indovinare il nome dell'argomento. Di fabbrica non ce ne sono.
 - Un prodotto non può essere certificato ISO 27001: slopwall aiuta con i controlli e raccoglie prove, il resto è lavoro dell'organizzazione. Vedi [docs/iso27001.md](docs/iso27001.md).
 - Non attaccare la LAN di slopwall alla rete del Congress: lì è vietato fare da server DHCP.
 - Non è mai stato provato su un ASA vero.

@@ -12,6 +12,7 @@ mod help;
 mod history;
 mod interfaces;
 mod lobby;
+mod notify;
 mod reporting;
 mod shaper;
 mod slop;
@@ -37,6 +38,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/system/routes", title: "Sistema: Rotte: Configurazione", icon: "", show: Grid("routes"), more: None, post: None },
     Item { path: "/system/routes/status", title: "Sistema: Rotte: Stato", icon: "", show: Page, more: Some(interfaces::routes), post: None },
     Item { path: "/system/settings/syslog", title: "Sistema: Impostazioni: Log remoto", icon: "", show: Grid("syslog"), more: None, post: None },
+    Item { path: "/system/settings/notify", title: "Sistema: Impostazioni: Notifiche", icon: "", show: Grid("notify"), more: Some(notify::page), post: Some(notify::post) },
     Item { path: "/system/settings/cron", title: "Sistema: Impostazioni: Pianificazioni", icon: "", show: Grid("cron"), more: Some(aliases::cron), post: Some(aliases::cron_post) },
     Item { path: "/system/settings/sysctl", title: "Sistema: Impostazioni: Parametri del kernel", icon: "", show: Grid("sysctl"), more: Some(system::sysctl), post: None },
     Item { path: "/system/compliance", title: "Sistema: Conformità ISO 27001", icon: "", show: Page, more: Some(compliance::page), post: Some(compliance::post) },

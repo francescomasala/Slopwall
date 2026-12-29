@@ -27,6 +27,7 @@ words! {
     AliasKind { Net, Port, Mac, Url }
     /// What a match of a ruleset does.
     OnMatch { Alert, Drop }
+    Via { Ntfy, Matrix }
 }
 
 /// Typed value from the text in the JSON.
@@ -37,7 +38,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig);
+from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Room, Sig);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -129,6 +130,8 @@ checked_text! {
     /// A WireGuard key: 32 bytes in base64.
     Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
+    /// The id of a Matrix room: !abc:example.org, or without the server in the newer rooms.
+    Room: |s| (2..=255).contains(&s.len()) && s.starts_with('!') && s.bytes().all(|b| b.is_ascii_graphic());
 }
 
 /// Characters that a rule may not have: they break the line, or show it to a person in another order.
@@ -260,6 +263,7 @@ pub enum Kind {
     Iface,
     Key,
     Url,
+    OptRoom,
     Sig,
     Clock,
     /// A list in a text area. What it may hold is checked by `Config::new`.
@@ -418,6 +422,12 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
     ] },
+    Section { key: "notify", title: "Sistema: Impostazioni: Notifiche", one: "destinazione", cols: &["kind", "url", "what"], fields: &[
+        ON, NAME, f("kind", "Tipo", Kind::Pick(&[("ntfy", "ntfy"), ("matrix", "Matrix")]), "ntfy", ""),
+        f("url", "Indirizzo", Kind::Url, "", "ntfy: il server con l'argomento, https://ntfy.sh/nome-difficile. Matrix: il server, https://matrix.example.org. Il token non va qui, si scrive sotto l'elenco"),
+        f("room", "Stanza", Kind::OptRoom, "", "Solo per Matrix: l'ID interno, che inizia con !. L'utente del token deve essere già entrato"),
+        f("what", "Cosa mandare", Kind::Many(&[("problem", "Problemi"), ("apply", "Regole applicate"), ("rollback", "Regole non confermate"), ("ban", "Indirizzi bannati"), ("wan", "WAN persa e tornata")]), "problem,rollback,wan", ""),
+    ] },
     Section { key: "cron", title: "Sistema: Impostazioni: Pianificazioni", one: "pianificazione", cols: &["days", "at", "what"], fields: &[
         ON, NAME, f("days", "Giorni", Kind::Many(DAYS), "sun", ""), f("at", "Ora", Kind::Clock, "04:20", ""),
         f("what", "Cosa fare", Kind::Pick(&[("lists", "Aggiorna alias e blocklist"), ("dns", "Riavvia DNS e DHCP"), ("reboot", "Riavvia il firewall")]), "lists", ""),
@@ -466,7 +476,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
     }
     Ok(json!(match kind {
         Kind::Bool => unreachable!(),
-        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost if s.is_empty() => String::new(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptRoom if s.is_empty() => String::new(),
         Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
         Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
         Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
@@ -491,6 +501,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://, o con http:// se ti fidi di tutta la strada")?,
+        Kind::OptRoom => typed::<Room>(s, "serve l'ID di una stanza Matrix, che inizia con !")?,
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
@@ -768,6 +779,16 @@ pub struct Syslog {
     pub what: String,
 }
 
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Notify {
+    pub on: bool,
+    pub kind: Via,
+    pub url: Url,
+    #[serde(deserialize_with = "opt")]
+    pub room: Option<Room>,
+    pub what: String,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Cron {
     pub on: bool,
@@ -827,6 +848,7 @@ pub struct Config {
     pub rulesets: Vec<Ruleset>,
     pub sigs: Vec<SigRow>,
     pub syslog: Vec<Syslog>,
+    pub notify: Vec<Notify>,
     pub cron: Vec<Cron>,
     pub sysctl: Vec<Sysctl>,
     /// The canonical text form of all this: what is saved, shown, compared and sent.
@@ -983,6 +1005,19 @@ impl Config {
         if let Some(d) = self.dhcp.iter().find(|d| d.from > d.to) {
             return Err(format!("Servizi: DNS e DHCP: Intervalli DHCP: {} viene dopo {}", d.from, d.to));
         }
+        for (n, w) in self.notify.iter().enumerate() {
+            let at = format!("Sistema: Impostazioni: Notifiche, riga {}", n + 1);
+            // This text goes to the agent and into the history: no place for a password.
+            if w.url.contains(['@', '?', '#']) {
+                return Err(format!("{at}: nell'indirizzo non vanno password e parametri, il token si scrive sotto l'elenco"));
+            }
+            if w.kind == Via::Ntfy && w.url.splitn(4, '/').nth(3).is_none_or(|topic| topic.is_empty() || topic.ends_with('/')) {
+                return Err(format!("{at}: manca l'argomento, tipo https://ntfy.sh/nome-difficile"));
+            }
+            if w.kind == Via::Matrix && w.room.is_none() {
+                return Err(format!("{at}: per Matrix serve la stanza"));
+            }
+        }
         Ok(())
     }
 
@@ -1130,6 +1165,8 @@ mod tests {
             rule("srk", json!("1.1.1.1")), rule("src", json!("nessuno")), rule("port", json!(443)), rule("schedule", json!("mai")), rule("iface", json!("mgmt")), rule("action", json!("maybe")),
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
             json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
+            json!({"notify": [{"url": "https://ntfy.sh"}]}), json!({"notify": [{"url": "https://ntfy.sh/"}]}), json!({"notify": [{"url": "https://io:segreto@ntfy.sh/a"}]}), json!({"notify": [{"url": "https://ntfy.sh/a?auth=x"}]}),
+            json!({"notify": [{"kind": "matrix", "url": "https://m.example"}]}), json!({"notify": [{"kind": "matrix", "url": "https://m.example", "room": "#casa:m.example"}]}), json!({"notify": [{"url": "https://ntfy.sh/a", "token": "x"}]}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");

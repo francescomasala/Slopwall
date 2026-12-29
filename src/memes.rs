@@ -260,6 +260,7 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("Sistema: Rotte: Configurazione", "Sempre dritto fino alla /16, poi alla /24 chiedi di Franco"),
     ("Sistema: Rotte: Stato", "Le strade che il kernel prende davvero, non quelle che gli hai consigliato"),
     ("Sistema: Impostazioni: Log remoto", "Una copia dei log su un altro server, così siete in due a non leggerli"),
+    ("Sistema: Impostazioni: Notifiche", "Il firewall ti scrive alle tre di notte. Non è innamorato, è finito il disco"),
     ("Sistema: Impostazioni: Pianificazioni", "Cinque asterischi: o è una password, o gira ogni minuto"),
     ("Sistema: Impostazioni: Parametri del kernel", "Per ogni valore c'è un forum che lo consiglia dal 2011 e uno che da allora chiede scusa"),
     ("Sistema: Conformità ISO 27001", "Il certificato riguarda l'organizzazione. Al firewall restano le prove e la polvere"),
