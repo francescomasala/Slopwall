@@ -22,6 +22,16 @@ Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, O
 
 Servono tre porte: **WAN** (Internet, in DHCP), **LAN** (la tua rete) e **Management**. Si amministra solo da Management, via SSH. La GUI non ha password e non ascolta su nessuna porta TCP: sta su un socket Unix che apre solo chi è nel gruppo `wheel`.
 
+## Installare da una chiavetta
+
+Per una macchina da dedicare al firewall, anche senza schermo e senza Internet:
+
+```bash
+nix build github:francescomasala/slopwall#iso
+```
+
+Scrivi la ISO su una chiavetta, avvia (BIOS o UEFI, schermo o seriale a 115200) e lancia `slopwall-installa`: chiede schede di rete, indirizzi, chiave SSH e disco. I passi sono in [docs/installer.md](docs/installer.md).
+
 ## Installare su NixOS
 
 Con i flake:
@@ -89,6 +99,12 @@ nix build .#checks.x86_64-linux.vm
 
 ```bash
 nix build .#checks.x86_64-linux.suricata
+```
+
+L'installazione dalla ISO, in QEMU e solo dalla seriale:
+
+```bash
+nix build -L .#checks.x86_64-linux.iso
 ```
 
 ## Licenza
