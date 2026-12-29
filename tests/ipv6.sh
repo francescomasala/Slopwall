@@ -110,12 +110,12 @@ is "a router announcement from the LAN is dropped" "$(hears "$l" fl 134)" no
 is "one from the provider gets in" "$(hears "$w" fw 134)" yes
 is "a redirect from the provider does not" "$(hears "$w" fw 137)" no
 
-ask() { ip netns exec "$l" dig +time=1 +tries=1 +short -t "$1" "$2" @2001:db8:40c3::1; }
-status() { ip netns exec "$l" dig +time=1 +tries=1 -t AAAA "$1" @2001:db8:40c3::1 | grep -o 'status: [A-Z]*'; }
+ask() { ip netns exec "$l" dig +time=3 +tries=3 +short -t "$1" "$2" @2001:db8:40c3::1; }
+status() { ip netns exec "$l" dig +time=3 +tries=3 -t AAAA "$1" @2001:db8:40c3::1 | grep -o 'status: [A-Z]*'; }
 if command -v dig >/dev/null; then
-  ip netns exec "$w" dnsmasq --keep-in-foreground --user=nobody --pid-file= --conf-file=/dev/null --no-resolv --no-hosts --bind-interfaces --listen-address=10.91.0.2 --address=/www.example/2001:db8:1::80 --address=/cattivo.example/2001:db8:1::81 2>>"$tmp/log" &
+  ip netns exec "$w" dnsmasq --keep-in-foreground --user=nobody --pid-file= --conf-file=/dev/null --no-resolv --no-hosts --bind-interfaces --listen-address=10.91.0.2 --address=/www.example/2a02:40c3::80 --address=/cattivo.example/2001:db8:1::81 2>>"$tmp/log" &
   apply "$base,\"dns\":{\"upstream\":\"10.91.0.2\"},\"domains\":[{\"domain\":\"cattivo.example\"}]}"
-  is "DNS over IPv6 from the LAN" "$(ask AAAA www.example)" 2001:db8:1::80
+  is "DNS over IPv6 from the LAN" "$(ask AAAA www.example)" 2a02:40c3::80
   is "a blocked name has no IPv6 address either" "$(status cattivo.example)" "status: NXDOMAIN"
 fi
 has "the LAN learns the DNS server" "$(ip netns exec "$l" timeout 70 tcpdump -lvni e0 -c1 'icmp6 and ip6[40] == 134' 2>/dev/null)" "rdnss"

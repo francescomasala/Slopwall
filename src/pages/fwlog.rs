@@ -279,7 +279,7 @@ pub fn states_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
                 args.extend(["--sport", sport, "--dport", dport]);
             }
             delete(&args)?;
-            audit::log(&cx.who, &format!("Chiusa la connessione {}", args.join(" ")));
+            audit::log(&cx.who, &format!("Chiusa la connessione {}", args[2..].join(" ")));
         }
         ["from", ..] => {
             let src = ip(what.strip_prefix("from ").unwrap_or(get(form, "addr")))?;
