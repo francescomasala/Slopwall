@@ -12,23 +12,28 @@ pub fn socket() -> PathBuf {
 }
 
 fn saved(s: &Settings) -> Result<Config, String> {
-    let text = match fs::read(state_dir().join("config.json")) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
-        r => r.map_err(|e| e.to_string())?,
+    let given = match fs::read(state_dir().join("config.json")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return initial(s),
+        r => read(&r.map_err(|e| e.to_string())?)?,
     };
-    let cfg = Config::new(&read(&text)?)?;
+    let cfg = Config::new(&given)?;
+    cfg.fits(s).map(|()| cfg)
+}
+
+fn initial(s: &Settings) -> Result<Config, String> {
+    let cfg = Config::new(&s.initial.clone().into())?;
     cfg.fits(s).map(|()| cfg)
 }
 
 /// Puts the saved rules in the kernel. If they are unusable the defaults go in: never boot without a firewall.
 /// The second value says what was wrong with them. The rest of the config needs the network: the daemon brings it up.
 pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
-    let (cfg, broken) = match saved(s).and_then(|cfg| nft::activate(&cfg, s).map(|()| cfg)) {
+    let up = |cfg: Config| nft::activate(&cfg, s).map(|()| cfg);
+    let (cfg, broken) = match saved(s).and_then(up) {
         Ok(cfg) => (cfg, None),
         Err(e) => {
             eprintln!("saved config unusable, loading the defaults: {e}");
-            nft::activate(&Config::default(), s)?;
-            (Config::default(), Some(e))
+            (initial(s).and_then(up).or_else(|_| up(Config::default()))?, Some(e))
         }
     };
     if let Err(e) = dns::write(&cfg, s) {

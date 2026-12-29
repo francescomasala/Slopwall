@@ -1,0 +1,175 @@
+# NixOS module. Import it and set the three interfaces: see host.nix.
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.services.slopwall;
+  slopwall = pkgs.callPackage ./package.nix { };
+  settings = pkgs.writeText "slopwall.json" (builtins.toJSON {
+    inherit (cfg) wan lan mgmt model initial;
+    leases = "/var/lib/slopwall-dns/dnsmasq.leases";
+  });
+  dnsConf = "/var/lib/slopwall/dnsmasq.conf"; # written by the daemon
+  run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
+  # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
+  closed = pkgs.writeText "closed.nft" ''
+    table inet slopwall {
+      chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state established,related accept
+        iifname "${cfg.mgmt}" tcp dport 22 accept
+      }
+    }
+  '';
+  str = description: lib.mkOption { type = lib.types.str; inherit description; };
+  ifname = description: lib.mkOption { type = lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}"; inherit description; };
+  hardening = {
+    NoNewPrivileges = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    PrivateTmp = true;
+  };
+  common = {
+    # What the pages call by bare name.
+    path = with pkgs; [ nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump config.systemd.package ];
+    serviceConfig = hardening // {
+      StateDirectory = "slopwall";
+      # RAW: ping and packet capture. Restarting services and rebooting go through systemd, and root reads the journal as its owner.
+      CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_RAW";
+    };
+  };
+in
+{
+  options.services.slopwall = {
+    enable = lib.mkEnableOption "slopwall firewall";
+    wan = ifname "Internet interface (DHCP).";
+    lan = ifname "LAN interface.";
+    mgmt = ifname "Management interface: the only one that accepts SSH.";
+    lanAddress = str "LAN address, e.g. 192.168.10.1/24.";
+    mgmtAddress = str "Management address, e.g. 192.168.99.1/24.";
+    dhcpRange.from = str "First address of the LAN DHCP range, e.g. 192.168.10.100.";
+    dhcpRange.to = str "Last address of the LAN DHCP range, e.g. 192.168.10.200.";
+    dnsServers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "9.9.9.9" "149.112.112.112" ];
+      description = "Upstream DNS servers for the LAN.";
+    };
+    initial = lib.mkOption {
+      type = (pkgs.formats.json { }).type;
+      description = "Config used until someone confirms one in the GUI: same keys as the JSON of its backup page. Starts from dhcpRange and dnsServers.";
+      example = { chaos = 0; lan_default = "drop"; };
+    };
+    model = lib.mkOption {
+      type = lib.types.str;
+      default = "claude-sonnet-5-6";
+      description = "Claude model behind the agent field of the GUI.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = lib.allUnique [ cfg.wan cfg.lan cfg.mgmt ];
+        message = "slopwall: wan, lan and mgmt must be three different interfaces";
+      }
+      {
+        assertion = !config.networking.networkmanager.enable;
+        message = "slopwall: remove networking.networkmanager.enable from configuration.nix, slopwall uses systemd-networkd";
+      }
+      {
+        assertion = lib.all (u: !lib.any (lib.hasPrefix "CHANGE") u.openssh.authorizedKeys.keys) (lib.attrValues config.users.users);
+        message = "slopwall: put your real SSH public key in place of CHANGE, or nobody gets in";
+      }
+    ];
+
+    services.slopwall.initial = {
+      dhcp = lib.mkDefault [ { iface = "lan"; inherit (cfg.dhcpRange) from to; } ];
+      dns.upstream = lib.mkDefault cfg.dnsServers;
+    };
+
+    environment.systemPackages = [ slopwall ]; # for: ssh admin@host slopwall mcp
+
+    # The service cannot load modules itself, and some are only asked for by rtnetlink.
+    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" ];
+
+    networking.firewall.enable = false; # slopwall replaces it
+    networking.useNetworkd = true;
+    networking.useDHCP = false;
+    systemd.network.networks = {
+      "10-wan" = { matchConfig.Name = cfg.wan; networkConfig.DHCP = "ipv4"; };
+      "10-lan" = { matchConfig.Name = cfg.lan; address = [ cfg.lanAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
+      "10-mgmt" = { matchConfig.Name = cfg.mgmt; address = [ cfg.mgmtAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
+    };
+    # The routes and rules that slopwall adds are not networkd's to remove.
+    systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
+    systemd.network.wait-online.enable = false; # a firewall boots without cables too
+
+    services.timesyncd.enable = true; # certificates, schedules and the audit log need the right time
+    services.journald.storage = "persistent";
+
+    services.openssh.enable = true;
+    services.openssh.settings = {
+      PasswordAuthentication = lib.mkDefault false;
+      KbdInteractiveAuthentication = lib.mkDefault false; # the other way to log in with a password
+      PermitRootLogin = lib.mkDefault "no";
+    };
+
+    # Rules go in before any interface comes up.
+    systemd.services.slopwall-load = lib.recursiveUpdate common {
+      description = "slopwall rules";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-pre.target" ];
+      before = [ "network-pre.target" "shutdown.target" ];
+      after = [ "local-fs.target" ];
+      unitConfig.DefaultDependencies = false;
+      conflicts = [ "shutdown.target" ];
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = run "load"; };
+      # Runs before the network starts, unlike OnFailure. Rules that are already there stay.
+      postStop = "nft list table inet slopwall >/dev/null || nft -f ${closed}";
+    };
+
+    systemd.services.slopwall-gui = lib.recursiveUpdate common {
+      description = "slopwall GUI";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "slopwall-load.service" ];
+      serviceConfig = {
+        ExecStart = run "gui";
+        # Read from /etc/credstore/slopwall.api-key. A name, not an absolute path: a missing absolute path stops the service.
+        LoadCredential = "api-key:slopwall.api-key";
+        ExecStopPost = run "load"; # drops rules that nobody confirmed
+        Restart = "on-failure";
+        RestartSec = 3; # slow enough to never reach the start limit (5 in 10 s), which would keep the GUI down
+        Group = "wheel"; # wheel can open the socket, nobody else
+        UMask = "0007";
+        RuntimeDirectory = "slopwall";
+        RuntimeDirectoryMode = "0750";
+      };
+    };
+
+    users.users.dnsmasq = { isSystemUser = true; group = "dnsmasq"; description = "slopwall DNS and DHCP"; };
+    users.groups.dnsmasq = { };
+    systemd.services.slopwall-dns = {
+      description = "slopwall DNS and DHCP";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "slopwall-load.service" ];
+      unitConfig.ConditionPathExists = dnsConf;
+      serviceConfig = hardening // {
+        # Starts as root, which can read the config, then becomes the user dnsmasq.
+        ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user=dnsmasq --group=dnsmasq --pid-file= --conf-file=${dnsConf}";
+        Restart = "on-failure";
+        RestartSec = 3;
+        StateDirectory = "slopwall-dns";
+        CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID";
+        InaccessiblePaths = [ "-/run/slopwall" ];
+        PrivateDevices = true;
+        ProtectControlGroups = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_UNIX";
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallFilter = "@system-service";
+      };
+    };
+  };
+}

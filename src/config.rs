@@ -1010,6 +1010,9 @@ pub struct Settings {
     pub lan: Iface,
     pub mgmt: Iface,
     pub leases: PathBuf,
+    /// Used until someone confirms a config, and in place of a broken one.
+    #[serde(default)]
+    pub initial: Map<String, Value>,
     #[serde(default = "model")]
     pub model: String,
     #[serde(default = "api_url")]
