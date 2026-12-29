@@ -1,7 +1,7 @@
 //! DNS and DHCP: writes the config of dnsmasq and keeps its unit in the right state.
 use crate::{config::{Config, Net, Settings}, engine::{state_dir, tag}, lists, sys};
 use serde_json::json;
-use std::{collections::{BTreeMap, BTreeSet, HashSet}, fmt::Write, fs, iter, net::{Ipv4Addr, UdpSocket}, path::{Path, PathBuf}, sync::Mutex, thread, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, fmt::Write, fs, iter, net::{Ipv4Addr, UdpSocket}, path::{Path, PathBuf}, sync::Mutex, thread, time::Duration};
 
 const UNIT: &str = "slopwall-dns.service";
 const LOG_MAX: u64 = 10_000_000;
@@ -28,19 +28,14 @@ fn blocked(cfg: &Config) -> String {
     names.iter().fold(String::with_capacity(names.len() * 32), |out, n| out + "local=/" + n + "/\n")
 }
 
-static BLOCKED: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
-
-/// The lists changed: read them again at the next occasion.
-pub fn lists_changed() {
-    *BLOCKED.lock().unwrap() = None;
-}
-
 /// Writes the names to block and returns their fingerprint.
 fn write_blocked(cfg: &Config) -> Result<String, String> {
-    let (key, path) = (tag(&json!([cfg.json["blocklists"], cfg.json["dns"]["allow"], cfg.json["domains"]])), blocked_file());
-    let mut last = BLOCKED.lock().unwrap();
-    // Long lists are too much work for every 15 seconds.
-    if let Some((k, at, print)) = &*last && *k == key && at.elapsed() < Duration::from_secs(300) && path.exists() {
+    // Long lists are too much work for every 15 seconds: remember what the file was made of.
+    static LAST: Mutex<Option<(String, String)>> = Mutex::new(None);
+    let downloads: Vec<_> = cfg.blocklists.iter().map(|l| lists::info(&l.url)).map(|i| (i.tried, i.count)).collect();
+    let (key, path) = (tag(&json!([cfg.json["blocklists"], cfg.json["dns"]["allow"], cfg.json["domains"], downloads])), blocked_file());
+    let mut last = LAST.lock().unwrap();
+    if let Some((k, print)) = &*last && *k == key && path.exists() {
         return Ok(print.clone());
     }
     let text = blocked(cfg);
@@ -48,7 +43,7 @@ fn write_blocked(cfg: &Config) -> Result<String, String> {
     if fs::read_to_string(&path).ok().as_ref() != Some(&text) {
         sys::save(&path, text.as_bytes()).map_err(|e| format!("Blocklist non scritta: {e}"))?;
     }
-    *last = Some((key, Instant::now(), print.clone()));
+    *last = Some((key, print.clone()));
     Ok(print)
 }
 
@@ -162,6 +157,9 @@ pub fn restart() -> Result<(), String> {
 }
 
 pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
+    // The engine calls it, and so does the download of the lists.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
     let written = write(cfg, s);
     trim(cfg, s);
     let now = match state() {
