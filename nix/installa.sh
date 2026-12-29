@@ -194,7 +194,7 @@ T
 
 echo; echo "Installo. Ci vogliono alcuni minuti, senza Internet."
 nixos-install --root /mnt --no-root-passwd
-nixos-enter --root /mnt -c 'chpasswd' <<<"admin:$password"
+nixos-enter --root /mnt -c '/nix/var/nix/profiles/system/sw/bin/chpasswd' <<<"admin:$password"
 umount -R /mnt
 
 cat <<T
