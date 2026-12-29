@@ -108,6 +108,7 @@ fn sysctl(cfg: &Config, wrong: &mut Vec<String>) {
 
     // Two rows with the same key: the last one wins, or they would take turns.
     let want: BTreeMap<&str, String> = cfg.sysctl.iter().filter(|r| r.on).map(|r| (&*r.key, r.value.to_string()))
+        .chain(cfg.ipv6.on.then(|| ("net.ipv6.conf.all.forwarding", "1".into())))
         .chain(cfg.max_states.map(|n| ("net.netfilter.nf_conntrack_max", n.to_string()))).collect();
     for (key, value) in was.iter().filter(|(k, _)| !want.contains_key(k.as_str())) {
         match fs::write(path(key), value) {

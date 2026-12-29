@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, failover, health, jobs, net, nflog, nft, shaper, sys, suricata, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, failover, health, ipv6, jobs, net, nflog, nft, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -46,7 +46,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("IPv6", ipv6::activate), ("WAN di riserva", failover::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
     ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
@@ -154,6 +154,8 @@ impl Engine {
         st.problems = parts(st.running(), &self.settings);
         st.problems.extend(gone);
         st.problems.extend(failover::trouble());
+        let six = ipv6::trouble(st.running(), &self.settings);
+        st.problems.extend(six);
         if let Some(left) = health::disk().map(|(used, whole)| whole - used).filter(|left| *left < health::ROOM) {
             st.problems.push(format!("Disco quasi pieno: restano {} MB. Quando finiscono non si può più confermare niente", (left / 1e6) as u64));
         }
@@ -311,15 +313,15 @@ impl Engine {
     /// Who touched the traps in the last hour, newest first.
     pub fn alerts() -> Vec<Value> {
         let ages = |set: &str| nft::elements(set).into_iter().map(|(v, left)| (v, 3600u64.saturating_sub(left))).collect::<Vec<_>>();
-        let mut alerts: Vec<_> = ages("honeypot").into_iter().map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
-        alerts.extend(ages("scanner").into_iter().map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
+        let mut alerts: Vec<_> = ages("honeypot").into_iter().chain(ages("honeypot6")).map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
+        alerts.extend(ages("scanner").into_iter().chain(ages("scanner6")).map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
         alerts.sort_by_key(|a| a["ago"].as_u64());
         alerts
     }
 
     pub fn status(&self) -> Result<Value, String> {
         let v = self.view();
-        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
+        let banned: Vec<_> = nft::banned().into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
         Ok(json!({"config": v.running.json, "draft": v.draft.json, "pending": v.pending.map(|p| p.1), "ifaces": self.ifaces(&v.running)?, "hits": nft::hits()?,
             "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": Self::alerts(), "problems": v.problems}))
     }
@@ -337,7 +339,7 @@ impl Engine {
                 continue;
             }
             let role = roles.iter().find(|r| r.1 == name).map_or("", |r| &r.0);
-            let addr: Vec<_> = i["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == "inet")
+            let addr: Vec<_> = i["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == "inet" || a["scope"] == "global")
                 .map(|a| format!("{}/{}", a["local"].as_str().unwrap_or_default(), a["prefixlen"])).collect();
             // WireGuard links have no carrier and call themselves UNKNOWN.
             let up = i["operstate"] == "UP" || i["operstate"] == "UNKNOWN" && i["flags"].as_array().is_some_and(|f| f.iter().any(|f| f == "LOWER_UP"));

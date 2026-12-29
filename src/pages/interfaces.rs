@@ -1,4 +1,4 @@
-use crate::{config::Config, engine::View, failover, gui::{Ctx, bytes, frame, num, output, table}, net::MARK, sys};
+use crate::{config::{Action, Config}, engine::View, failover, gui::{Ctx, bytes, frame, num, output, table}, ipv6 as six, net::MARK, nft, sys};
 use maud::{Html, html};
 use serde_json::Value;
 use std::{collections::BTreeMap, net::{Ipv4Addr, UdpSocket}, path::Path, thread, time::{Duration, Instant}};
@@ -139,6 +139,7 @@ pub fn wan2(_cx: &Ctx) -> Html {
                 li { "Le due linee non si sommano: si usa la prima finché risponde." }
                 li { "Port forward, regole WAN e WireGuard valgono su tutte e due, anche mentre la riserva aspetta. Chi si collega da fuori deve conoscere anche il secondo indirizzo." }
                 li { "Le traduzioni con un IP virtuale valgono solo sulla prima WAN. Dalla riserva si esce con il suo indirizzo." }
+                li { "La riserva è solo IPv4: " a href="/interfaces/ipv6" { "IPv6" } " esce soltanto dalla prima WAN." }
                 li { "Da spenta, la sua porta è chiusa come quella di una scheda sconosciuta." }
                 li { "Indirizzo e gateway arrivano dal sistema. Su NixOS c'è " code { "services.slopwall.wan2" } ", su Arch la guida per Omarchy dice cosa fare con NetworkManager." }
             }
@@ -147,26 +148,80 @@ pub fn wan2(_cx: &Ctx) -> Html {
     }
 }
 
+// ---------------------------------------------------------------- IPv6
+
+pub fn ipv6(cx: &Ctx) -> Html {
+    let v = cx.e.view();
+    let plan = six::plan(&v.running, &cx.e.settings);
+    let closing: Vec<_> = v.draft.rules.iter().enumerate().filter(|(_, r)| r.on && &*r.iface != "wan" && r.action != Action::Accept && nft::blind(&v.draft, r)).map(|(n, r)| {
+        let name = v.draft.json["rules"][n]["name"].as_str().unwrap_or_default().to_string();
+        let what = if r.proto.to_string() == "any" { "tutto l'IPv6".into() } else { format!("l'IPv6 di questo tipo: {}{}", r.proto.to_string().replace("both", "TCP e UDP").to_uppercase().replace(" E ", " e "), if r.port.to_string().is_empty() { String::new() } else { format!(", porta {}", r.port) }) };
+        vec![html! { a href={ "/firewall/rules#r" (n) } { "Regola " (n + 1) } " " bdi { (name) } }, html! { (match &*r.iface { "lan" => "LAN".to_string(), "any" => "Tutte le reti".into(), n => n.into() }) }, html! { (what) @if r.schedule.is_some() { ", negli orari della regola" } }]
+    }).collect();
+    html! {
+        section.box {
+            h2 { "Adesso" }
+            @if !v.running.ipv6.on { p { "IPv6 è spento: tra le reti interne e Internet non passa." } }
+            @else {
+                p { "Prefisso: " b { @match &plan.prefix { Some(p) => { (p) }, None => "nessuno, il provider non l'ha dato" } } }
+                (table(&["Rete", "Interfaccia", "Indirizzo del firewall"], &plan.nets.iter().map(|(name, dev, a)| vec![html! { b { (if name == "lan" { "LAN" } else { name }) } }, html! { (dev) }, html! { @match a { Some(a) => (a), None => "Nessuno: resta in IPv4" } }]).collect::<Vec<_>>()))
+            }
+        }
+        section.box {
+            h2 { "Regole che fermano IPv6" }
+            p { "Un dispositivo ha indirizzi IPv6 che cambiano da soli e che non somigliano al suo IPv4. Una regola che blocca o rifiuta un IPv4 non può riconoscerlo, quindi " b { "ferma l'IPv6 di tutta la rete da cui parte" } ": meglio un blocco di troppo che un blocco aggirato." }
+            @if closing.is_empty() { p { "Nella bozza non ce n'è nessuna." } } @else { (table(&["Regola", "Rete", "Cosa ferma"], &closing)) }
+            p.hint { "Per bloccare un solo dispositivo e lasciare IPv6 agli altri usa come sorgente un " a href="/firewall/aliases" { "alias" } " di tipo «Indirizzi MAC». I telefoni ne usano uno diverso per ogni rete Wi-Fi: scrivi quello che usano qui." }
+        }
+        section.box {
+            h2 { "Cosa vale e cosa no" }
+            ul {
+                li { "Le regole senza indirizzi, la regola finale, il caos, gli orari e il registro valgono anche per IPv6. Una regola che fa passare un IPv4 vale solo per IPv4." }
+                li { b { "Da Internet in IPv6 non entra niente" } ", nemmeno con una regola WAN, un port forward o WireGuard: quelli restano in IPv4. Passano le risposte e i messaggi ICMPv6 senza cui IPv6 non funziona. Il firewall risponde al ping." }
+                li { "Le reti interne in IPv6 non si parlano mai tra loro. Management e WireGuard restano in IPv4." }
+                li { "Porte trappola, scansioni e ban ci sono anche in IPv6. Il ban vale per tutta la rete /64 di chi bussa, perché cambiare indirizzo lì dentro non costa niente." }
+                li { "Le blocklist del DNS valgono anche per gli indirizzi IPv6. Il firewall continua a fare le sue domande ai server DNS in IPv4." }
+                li { "Una regola dello shaper con un IPv4 come sorgente non rallenta IPv6. Senza sorgente, o con un alias MAC, sì." }
+                li { "La classifica di " a href="/reporting/traffic" { "Rapporti: Traffico" } " conta solo IPv4." }
+                li { "Esce solo dalla prima WAN. Quando si passa a quella di riserva IPv6 si ferma e i dispositivi tornano a IPv4." }
+            }
+            p.hint { "Con IPv6 ogni granello di sabbia può avere un indirizzo. Per ora l'ha chiesto solo la lampadina." }
+        }
+        section.box {
+            h2 { "Da dove arriva" }
+            p { "La WAN deve avere un indirizzo IPv6 suo. Su NixOS basta " code { "services.slopwall.ipv6 = true" } ", che chiede anche il prefisso al provider. Su Arch la guida per Omarchy dice cosa fare con NetworkManager: lì il prefisso va scritto a mano." }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- routes
 
-pub fn routes(_cx: &Ctx) -> Html {
-    let found = match sys::json(&["ip", "-j", "route"]) {
+pub fn routes(cx: &Ctx) -> Html {
+    let on = cx.e.view().running.ipv6.on;
+    html! {
+        (kernel_routes("-4", html! { h2 { "Rotte IPv4 nel kernel, adesso" } }))
+        @if on { (kernel_routes("-6", html! { h2 { "Rotte IPv6 nel kernel, adesso" } })) }
+        section.box { p.hint { "Vince la rete più piccola che contiene la destinazione, poi la metrica più bassa. Con la " a href="/interfaces/wan2" { "WAN di riserva" } " accesa, la rotta predefinita IPv4 la sceglie quella pagina." @if !on { " " a href="/interfaces/ipv6" { "IPv6" } " è spento e non viene inoltrato." } } }
+    }
+}
+
+fn kernel_routes(family: &str, title: Html) -> Html {
+    let found = match sys::json(&["ip", "-j", family, "route"]) {
         Ok(r) => r,
         Err(e) => return html! { section.box { (output(&Err(e))) } },
     };
     let or = |t: &str, other: &str| if t.is_empty() { other.to_string() } else { t.to_string() };
     let list: Vec<_> = rows(&found).map(|r| vec![
-        html! { b { (if text(r, "dst") == "default" { "0.0.0.0/0 (predefinita)" } else { text(r, "dst") }) } },
-        html! { (or(text(r, "gateway"), "Collegata direttamente")) },
+        html! { b { (if text(r, "dst") == "default" { if family == "-6" { "::/0 (predefinita)" } else { "0.0.0.0/0 (predefinita)" } } else { text(r, "dst") }) } },
+        html! { (or(text(r, "gateway"), if r["type"] == "unreachable" { "Nessuno: qui si ferma" } else { "Collegata direttamente" })) },
         html! { (text(r, "dev")) @if rows(&r["flags"]).any(|f| f == "linkdown" || f == "dead") { " " span.block { "▲ scollegata" } } },
         html! { (or(text(r, "prefsrc"), "-")) },
-        html! { @match text(r, "protocol") { MARK => { a href="/system/routes" { "slopwall" } }, "kernel" => { "Indirizzo dell'interfaccia" }, "dhcp" => { "DHCP" }, "static" | "boot" | "" => { "Sistema" }, p => { (p) } } },
+        html! { @match text(r, "protocol") { MARK => { a href=(if family == "-6" { "/interfaces/ipv6" } else { "/system/routes" }) { "slopwall" } }, "kernel" => { "Indirizzo dell'interfaccia" }, "dhcp" => { "DHCP" }, "ra" => { "Router del provider" }, "static" | "boot" | "" => { "Sistema" }, p => { (p) } } },
         html! { (r["metric"].as_u64().unwrap_or(0)) },
     ]).collect();
     html! { section.box {
-        h2 { "Rotte IPv4 nel kernel, adesso" }
+        (title)
         (table(&["Rete", "Gateway", "Interfaccia", "Indirizzo sorgente", "Origine", "Metrica"], &list))
-        p.hint { "Vince la rete più piccola che contiene la destinazione, poi la metrica più bassa. Con la " a href="/interfaces/wan2" { "WAN di riserva" } " accesa, la rotta predefinita la sceglie quella pagina. IPv6 qui non viene inoltrato." }
     } }
 }
 
