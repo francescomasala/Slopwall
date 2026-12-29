@@ -210,8 +210,9 @@ in
         AmbientCapabilities = "CAP_NET_ADMIN"; # NFQUEUE
         CapabilityBoundingSet = "CAP_NET_ADMIN";
         RestrictAddressFamilies = "AF_NETLINK AF_UNIX";
-        # The firewall comes first: half of the RAM at most, never swapped, first to die, last to get a core.
-        MemoryMax = "50%";
+        # The firewall comes first: never the last quarter of the RAM, never swapped, first to die, last to get a core.
+        # Not less: while it reloads it holds the old rules and the new ones.
+        MemoryMax = "75%";
         MemorySwapMax = 0;
         OOMScoreAdjust = 1000;
         Nice = 10;
