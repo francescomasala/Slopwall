@@ -309,7 +309,7 @@ const PORT: Field = f("port", "Porta", Kind::Ports, "", "443, un elenco 80,443, 
 pub const SECTIONS: &[Section] = &[
     Section { key: "", title: "Firewall: Impostazioni", one: "", cols: &[], fields: &[
         f("lan_default", "Regola finale della LAN", Kind::Pick(VERDICTS), "accept", "Per le connessioni dalla LAN verso Internet che nessuna regola nomina"),
-        f("chaos", "Caos (%)", Kind::Num(0, 100), "1", "Quante connessioni nuove ricevono il verdetto opposto"),
+        f("chaos", "Caos (%)", Kind::Num(0, 5), "1", "Quante connessioni nuove ricevono il verdetto opposto"),
         f("ids", "Rilevamento intrusioni", Kind::Pick(&[("off", "Spento"), ("ids", "IDS: registra e basta"), ("ips", "IPS: registra e banna")]), "ids", "Lavora sulla WAN con nftables. Non guarda dentro i pacchetti"),
         f("trap_ports", "Porte trappola", Kind::Ports, "23,445,3389,5900", "Chi le tocca da Internet finisce nel registro. Quelle che inoltri a un server non contano"),
         f("scan_rate", "Soglia di scansione", Kind::Num(5, 1000), "20", "Pacchetti al minuto verso porte chiuse, dallo stesso indirizzo"),
@@ -502,7 +502,8 @@ pub fn clean_row(sec: &Section, row: &Value, at: &str) -> Result<Value, String> 
     let mut out = Map::new();
     for f in sec.fields {
         let value = row.get(f.key).cloned().unwrap_or(json!(f.default));
-        out.insert(f.key.into(), clean(&f.kind, &value).map_err(|e| format!("{at}, {}: {e}", f.label))?);
+        let kind = if f.key == "chaos" { &Kind::Num(0, chaos_max()) } else { &f.kind };
+        out.insert(f.key.into(), clean(kind, &value).map_err(|e| format!("{at}, {}: {e}", f.label))?);
     }
     Ok(out.into())
 }
@@ -829,7 +830,7 @@ pub struct Config {
 }
 
 /// Only tests raise it, to prove what chaos can never open.
-fn chaos_max() -> u8 {
+fn chaos_max() -> u32 {
     env::var("SLOPWALL_CHAOS_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(5)
 }
 
@@ -874,10 +875,6 @@ impl Config {
     }
 
     fn cross_checks(&self) -> Result<(), String> {
-        let max = chaos_max();
-        if self.chaos > max {
-            return Err(format!("Firewall: Caos: scegli una percentuale da 0 a {max}"));
-        }
         if let Addr::Me = self.trusted {
             return Err("Firewall: Impostazioni, Mai bannati: serve un indirizzo, non il firewall".into());
         }
