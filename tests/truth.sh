@@ -30,3 +30,6 @@ hasnt "the counter of blocks from the Internet includes the trap ports" "$(text 
 ip netns exec "$f" nft delete table inet slopwall
 for _ in $(seq 40); do can "$w" 10.91.0.1 22 || break; sleep 0.5; done
 deny "rules that someone else removes come back" "$w" 10.91.0.1 22
+
+hasnt "ISO: no joke certificates on this page" "$(text /system/compliance)" "Certificato da"
+has "elsewhere they stay" "$(text /system/firmware)" "Certificato da mio cugino"
