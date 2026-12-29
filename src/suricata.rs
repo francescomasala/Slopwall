@@ -64,6 +64,11 @@ fn unit(property: &str) -> Result<String, String> {
 }
 
 fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
+    let (dir, io) = (dir(), |e: std::io::Error| format!("{}: {e}", dir().display()));
+    if cfg.suricata.on {
+        fs::create_dir_all(dir.join("test")).map_err(io)?;
+        rulesets::compile(cfg)?;
+    }
     let now = match unit("ActiveState") {
         Ok(now) => now,
         // No systemd at all: a container, where there is no unit to start either.
@@ -73,9 +78,6 @@ fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     if !cfg.suricata.on {
         return if ["inactive", "failed"].contains(&now.as_str()) { Ok(()) } else { sys::run(&["systemctl", "stop", UNIT]).map(drop) };
     }
-    let (dir, io) = (dir(), |e: std::io::Error| format!("{}: {e}", dir().display()));
-    fs::create_dir_all(dir.join("test")).map_err(io)?;
-    rulesets::compile(cfg)?;
     let yaml = render(&dir, home);
     let rules = fs::read(dir.join("slopwall.rules")).map_err(io)?;
     // What the running one was started with, and what it was told to load since. HOME_NET counts as rules: a reload reads it again.
@@ -87,10 +89,18 @@ fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     phase("controlla le regole");
     sys::save(&dir.join("suricata.yaml"), yaml.as_bytes()).map_err(io)?;
     // The personal ones first and alone: quick, and one mistake there is for the person who wrote it.
+    let mut wrong = None;
     let own: String = cfg.sigs.iter().filter(|r| r.on).map(|r| format!("{}\n", r.rule)).collect();
     if !own.is_empty() {
         fs::write(dir.join("test/personal.rules"), own).map_err(io)?;
-        test(&dir, "test/personal.rules", true).map_err(|e| format!("Regole personali: {e}"))?;
+        if let Err(e) = test(&dir, "test/personal.rules", true) {
+            let e = format!("Regole personali: {e}");
+            if now == "active" {
+                return Err(e);
+            }
+            // After an upgrade or a reboot one bad rule must not keep all the others out: `compile` leaves it out.
+            wrong = Some(e);
+        }
     }
     test(&dir, "slopwall.rules", false)?;
     if now == "active" && before.starts_with(&fixed) && ask("ruleset-reload-nonblocking").is_some() {
@@ -106,7 +116,8 @@ fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     for _ in 0..1200 {
         thread::sleep(Duration::from_millis(250));
         if ask("uptime").is_some() {
-            return sys::save(&dir.join("loaded"), format!("{fixed} {loaded}").as_bytes()).map_err(io);
+            sys::save(&dir.join("loaded"), format!("{fixed} {loaded}").as_bytes()).map_err(io)?;
+            return wrong.map_or(Ok(()), Err);
         }
         if ["inactive", "failed"].contains(&unit("ActiveState")?.as_str()) {
             break;
