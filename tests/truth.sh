@@ -19,3 +19,7 @@ is "an alert has the time of the last touch" "$(text /live/alerts | grep -c 'tra
 
 apply '{"chaos":0,"syslog":[{"host":"10.91.0.99","port":514,"proto":"udp"}]}'
 has "ISO: a log server nobody can check is not ok" "$(text /system/compliance)" "Copia dei log altrove attenzione"
+
+has "audit: saved rules" "$(tail -n1 "$tmp/audit.jsonl"; grep avviato "$tmp/audit.jsonl")" "regole salvate caricate"
+rm "$tmp/config.json"; restart
+has "audit: nothing saved, factory rules" "$(tail -n1 "$tmp/audit.jsonl")" "regole di fabbrica caricate"

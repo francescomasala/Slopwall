@@ -108,10 +108,11 @@ impl Engine {
     /// Also reloads the saved rules, so unconfirmed ones never survive a crash.
     pub fn start(settings: Settings) -> Result<Arc<Self>, String> {
         let (active, broken) = load(&settings)?;
+        let factory = broken.is_some() || !state_dir().join("config.json").exists();
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
         let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules }) });
-        audit::log("sistema", "Servizio avviato, regole salvate caricate");
+        audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
         health::start();
         let me = e.clone();
         thread::spawn(move || loop {
