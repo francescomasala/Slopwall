@@ -23,3 +23,6 @@ has "ISO: a log server nobody can check is not ok" "$(text /system/compliance)" 
 has "audit: saved rules" "$(tail -n1 "$tmp/audit.jsonl"; grep avviato "$tmp/audit.jsonl")" "regole salvate caricate"
 rm "$tmp/config.json"; restart
 has "audit: nothing saved, factory rules" "$(tail -n1 "$tmp/audit.jsonl")" "regole di fabbrica caricate"
+
+can "$w" 10.91.0.1 23 || true
+hasnt "the counter of blocks from the Internet includes the trap ports" "$(text /live/hits)" "Bloccati da Internet 0"

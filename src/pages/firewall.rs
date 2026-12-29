@@ -46,7 +46,7 @@ pub fn hits(cx: &Ctx) -> Html {
         @for r in rows("rules", "r", "Regola") { (r) }
         @for r in rows("forwards", "f", "Port forward") { (r) }
         li { "Finale LAN " b { (num(hits.get("default").copied().unwrap_or(0))) } }
-        li { "Bloccati da Internet " b { (num(hits.get("wan_drop").copied().unwrap_or(0))) } }
+        li { "Bloccati da Internet " b { (num(["wan_drop", "honeypot", "scan", "banned", "bogon"].iter().filter_map(|id| hits.get(*id)).sum())) } }
         li { "Decisi dal caos " b { (num(hits.get("chaos").copied().unwrap_or(0))) } }
     } }
 }
