@@ -14,6 +14,7 @@ mod interfaces;
 mod lobby;
 mod reporting;
 mod shaper;
+mod suricata;
 mod system;
 mod vpn;
 
@@ -75,6 +76,10 @@ pub const MENU: &[Item] = &[
     Item { path: "/vpn/wireguard/generator", title: "VPN: WireGuard: Generatore di peer", icon: "", show: Page, more: Some(vpn::generator), post: Some(vpn::generator_post) },
     Item { path: "/vpn/wireguard/status", title: "VPN: WireGuard: Stato", icon: "", show: Page, more: Some(vpn::status), post: None },
     Item { path: "/services/ids", title: "Servizi: Rilevamento intrusioni", icon: "⚙️", show: Form("", &["ids", "trap_ports", "scan_rate", "ban_minutes", "trusted"]), more: Some(firewall::ids), post: Some(firewall::ids_post) },
+    Item { path: "/services/suricata", title: "Servizi: Suricata: Amministrazione", icon: "", show: Form("suricata", &[]), more: Some(suricata::admin), post: Some(suricata::admin_post) },
+    Item { path: "/services/suricata/rulesets", title: "Servizi: Suricata: Raccolte", icon: "", show: Grid("rulesets"), more: Some(suricata::rulesets), post: Some(suricata::rulesets_post) },
+    Item { path: "/services/suricata/sigs", title: "Servizi: Suricata: Regole personali", icon: "", show: Grid("sigs"), more: Some(suricata::sigs), post: None },
+    Item { path: "/services/suricata/alerts", title: "Servizi: Suricata: Avvisi", icon: "", show: Page, more: Some(suricata::alerts), post: None },
     Item { path: "/services/dns/general", title: "Servizi: DNS e DHCP: Generale", icon: "", show: Form("dns", &[]), more: Some(dns::general), post: Some(dns::general_post) },
     Item { path: "/services/dns/hosts", title: "Servizi: DNS e DHCP: Host", icon: "", show: Grid("hosts"), more: None, post: None },
     Item { path: "/services/dns/domains", title: "Servizi: DNS e DHCP: Domini", icon: "", show: Grid("domains"), more: None, post: None },
@@ -93,6 +98,7 @@ pub const MENU: &[Item] = &[
 ];
 
 pub const FRAMES: &[Frame] = &[
+    Frame { name: "suricata", title: "Avvisi di Suricata", every: 5, body: suricata::alerts_live },
     Frame { name: "ports", title: "Porte", every: 2, body: lobby::ports },
     Frame { name: "system", title: "Sistema", every: 10, body: lobby::system },
     Frame { name: "traffic", title: "Traffico", every: 3, body: reporting::traffic_live },

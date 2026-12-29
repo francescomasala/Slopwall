@@ -7,7 +7,7 @@ for a in "$U/" "$U/live/ports" "$U/style.css" "$U/api/state" "$U/nowhere" "-H Ho
 done
 
 is "a line break in the address" "$(post "$R?iface=lan%0d%0aX-Evil:1" do=row-save "${rule443[@]}")" 303
-is "it still leads back to the list" "$(code -D "$tmp/head" -H "Origin: $U" -d "do=$(code $U$R >/dev/null; button off)" "$U$R?iface=lan%26edit=new"; grep -i '^location' "$tmp/head" | tr -d '\r')" "303location: $R"
+is "it still leads back to the list" "$(code -D "$tmp/head" -H "Origin: $U" -d "do=$(code $U$R >/dev/null; button off)" "$U$R?iface=lan%26edit=new"; grep -i '^location' "$tmp/head" | cut -d# -f1 | tr -d '\r')" "303location: $R"
 
 api propose "${J[@]}" -d '{"rules":[]}' >/dev/null
 for _ in 1 2; do is "a double click, with spaces and a network that gets tidied" "$(post $R do=row-save "${rule443[@]/dst=10.91.0.2/dst= 10.91.0.2/24}")" 303; done

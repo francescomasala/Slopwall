@@ -1,5 +1,6 @@
 //! The config. One table, `SECTIONS`, describes every field: the forms, the checks, the API and the MCP schema all come from it.
 //! Text is parsed into typed values, and only typed values reach nft and the other tools.
+use crate::rulesets;
 use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, env, fmt, net::Ipv4Addr, path::PathBuf, str::FromStr};
@@ -24,6 +25,8 @@ words! {
     Proto { Any, Tcp, Udp, Both, Icmp }
     Ids { Off, Ids, Ips }
     AliasKind { Net, Port, Mac, Url }
+    /// What a match of a ruleset does.
+    OnMatch { Alert, Drop }
 }
 
 /// Typed value from the text in the JSON.
@@ -34,7 +37,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url);
+from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -126,6 +129,11 @@ checked_text! {
     /// A WireGuard key: 32 bytes in base64.
     Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
+}
+
+checked_text! {
+    /// One Suricata rule. It only ever goes into a rules file, and Suricata checks the rest.
+    Sig: |s| s.len() <= 8000 && s.bytes().all(|b| (32..127).contains(&b)) && ["alert ", "drop ", "reject ", "pass "].iter().any(|a| s.starts_with(a)) && s.ends_with(')') && s.contains("sid:");
 }
 
 /// Source or destination of a rule.
@@ -247,6 +255,7 @@ pub enum Kind {
     Iface,
     Key,
     Url,
+    Sig,
     Clock,
     /// A list in a text area. What it may hold is checked by `Config::new`.
     Lines,
@@ -389,6 +398,17 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("wg", "Istanza", Kind::Ref(&["wg"], &[]), "", ""), f("key", "Chiave pubblica", Kind::Key, "", ""), f("ips", "Indirizzi permessi", Kind::Lines, "", "Una rete per riga: 10.40.3.2/32"),
         f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
     ] },
+    Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
+        f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Vuole circa 2 GB di RAM liberi"),
+        f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
+        f("zones", "Cosa guarda", Kind::Pick(&[("wan", "Il traffico con Internet"), ("all", "Anche quello tra le reti interne")]), "wan", "Management non viene mai guardata"),
+        f("hours", "Aggiorna le raccolte ogni (ore)", Kind::Num(1, 720), "24", ""),
+    ] },
+    Section { key: "rulesets", title: "Servizi: Suricata: Raccolte", one: "raccolta", cols: &["url", "action"], fields: &[
+        ON, NAME, f("url", "Indirizzo", Kind::Url, "", "Un file .rules o un archivio .tar.gz"),
+        f("action", "Se una regola corrisponde", Kind::Pick(&[("alert", "Avvisa"), ("drop", "Blocca in IPS")]), "alert", "Blocca vale solo in modalità IPS. Provala prima con Avvisa: le regole sbagliano"),
+    ] },
+    Section { key: "sigs", title: "Servizi: Suricata: Regole personali", one: "firma", cols: &["rule"], fields: &[ON, NAME, f("rule", "Regola", Kind::Sig, "", "Una riga nella lingua di Suricata, con un sid tutto suo tra 4030000 e 4039999")] },
     Section { key: "syslog", title: "Sistema: Impostazioni: Log remoto", one: "destinazione", cols: &["host", "port", "proto", "what"], fields: &[
         ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
@@ -466,6 +486,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://")?,
+        Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030001; rev:1;)")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
             let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -710,6 +731,28 @@ pub struct Peer {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Suricata {
+    pub on: bool,
+    pub mode: Ids,
+    pub zones: String,
+    #[serde(deserialize_with = "num")]
+    pub hours: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Ruleset {
+    pub on: bool,
+    pub url: Url,
+    pub action: OnMatch,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct SigRow {
+    pub on: bool,
+    pub rule: Sig,
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Syslog {
     pub on: bool,
     pub host: Host,
@@ -774,6 +817,9 @@ pub struct Config {
     pub blocklists: Vec<Blocklist>,
     pub wg: Vec<Wg>,
     pub peers: Vec<Peer>,
+    pub suricata: Suricata,
+    pub rulesets: Vec<Ruleset>,
+    pub sigs: Vec<SigRow>,
     pub syslog: Vec<Syslog>,
     pub cron: Vec<Cron>,
     pub sysctl: Vec<Sysctl>,
@@ -805,7 +851,9 @@ impl Config {
                 unknown(sec, &row, sec.title)?;
                 out.insert(sec.key.into(), clean_row(sec, &row, sec.title)?);
             } else {
-                let rows = map.get(sec.key).map_or(Ok(&[][..]), |v| v.as_array().map(Vec::as_slice).ok_or(format!("{}: serve una lista", sec.title)))?;
+                // Nobody chose any rulesets yet: all the free ones.
+                let free = if sec.key == "rulesets" { rulesets::rows() } else { vec![] };
+                let rows = map.get(sec.key).map_or(Ok(&free[..]), |v| v.as_array().map(Vec::as_slice).ok_or(format!("{}: serve una lista", sec.title)))?;
                 if rows.len() > 500 {
                     return Err(format!("{}: massimo 500 righe", sec.title));
                 }

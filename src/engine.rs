@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -47,7 +47,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
 const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
-    ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate)];
+    ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
