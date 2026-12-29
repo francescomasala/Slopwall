@@ -19,8 +19,8 @@ UMask=0007
 RuntimeDirectory=slopwall
 RuntimeDirectoryMode=0750
 StateDirectory=slopwall
-# Rotates the DNS log.
-ReadWritePaths=/var/lib/slopwall-dns
+# Rotates the DNS log. Optional: without the folder ExecCondition fails, and systemd takes that for a no.
+ReadWritePaths=-/var/lib/slopwall-dns
 # Without memory it is the test of Suricata's rules that dies, not the GUI.
 OOMPolicy=continue
 # RAW: ping and packet capture. The last two: `ss -p`, to name the program behind an open port.
