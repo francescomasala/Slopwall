@@ -9,7 +9,7 @@ pub fn license(_cx: &Ctx) -> Html {
         ("Carattere Hack", "MIT, con parti sotto Bitstream Vera License", "https://github.com/source-foundry/Hack"),
         ("Struttura dei menu", "Ispirata a OPNsense (BSD 2-Clause), senza copiarne codice, grafica o testi", "https://opnsense.org"),
         ("Librerie Rust", "Ognuna con la sua licenza: l'elenco è in Cargo.lock", "https://crates.io"),
-        ("nftables, dnsmasq, WireGuard, systemd", "Programmi separati, con le loro licenze libere", "https://wiki.nftables.org"),
+        ("nftables, dnsmasq, WireGuard, systemd, age", "Programmi separati, con le loro licenze libere", "https://wiki.nftables.org"),
     ];
     html! {
         section.box {
@@ -67,6 +67,7 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Capire perché qualcosa è bloccato", "/firewall/log/live", "Firewall: File di log: Dal vivo"),
         ("Tornare a una configurazione vecchia", "/system/config/history", "Sistema: Configurazione: Storico"),
         ("Salvare una copia prima di fare danni", "/system/config/backup", "Sistema: Configurazione: Backup"),
+        ("Mandare da sola una copia cifrata su un altro server", "/system/config/offsite", "Sistema: Configurazione: Copia esterna"),
     ];
     html! {
         section.box {

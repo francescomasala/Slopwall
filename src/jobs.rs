@@ -1,9 +1,10 @@
-//! Work that runs by itself: downloading lists, and the rows of "Pianificazioni".
-use crate::{audit, config::{AliasKind, Config, Kind, section}, engine::{Engine, state_dir}, lists, rulesets, sys};
+//! Work that runs by itself: downloading lists, uploading the encrypted copy, and the rows of "Pianificazioni".
+use crate::{audit, config::{AliasKind, Config, Kind, section}, engine::{Engine, state_dir}, lists, offsite, rulesets, sys};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::{Arc, Mutex, mpsc::{Receiver, channel}}, thread};
 
 const SCHEDULER: &str = "pianificazione";
+pub const OFFSITE: &str = "offsite";
 
 /// Held while something runs: never two at a time.
 static WORK: Mutex<()> = Mutex::new(());
@@ -17,13 +18,17 @@ pub fn tick(e: &Arc<Engine>) {
     let v = e.view();
     // Only confirmed rows: a reboot during a trial would end it.
     let rows = due_rows(&v.active);
-    if rows.is_empty() && !wanted(&v.running).iter().any(due) && !rulesets::due(&v.running) {
+    let copy = offsite::due(&v.active);
+    if rows.is_empty() && !copy && !wanted(&v.running).iter().any(due) && !rulesets::due(&v.running) {
         return;
     }
     let e = e.clone();
     thread::spawn(move || {
         for (what, time) in rows {
             job(&e, SCHEDULER, &what, time);
+        }
+        if copy && !busy() {
+            job(&e, SCHEDULER, OFFSITE, sys::now());
         }
         // Not lock(): during a slow download every tick would leave a thread waiting here.
         if let Ok(_one) = WORK.try_lock() && let Err(why) = update(&e, false) {
@@ -63,6 +68,10 @@ fn job(e: &Engine, who: &str, what: &str, time: u64) {
     if who == SCHEDULER && runs.iter().any(|r| r["what"] == what && r["time"] == time) {
         return;
     }
+    // Two rounds may both have seen that it was time.
+    if who == SCHEDULER && what == OFFSITE && !offsite::due(&e.view().active) {
+        return;
+    }
     runs.insert(0, json!({"time": time, "what": what, "who": who}));
     runs.truncate(50);
     let save = |runs: &[Value]| sys::save(&file(), json!(runs).to_string().as_bytes()).map_err(|e| format!("{}: {e}", file().display()));
@@ -70,6 +79,8 @@ fn job(e: &Engine, who: &str, what: &str, time: u64) {
     // Written down first: a reboot nobody remembers would start again right after the reboot.
     let done = save(&runs).and_then(|()| match what {
         "lists" => update(e, true),
+        // Only what somebody confirmed: during a trial that is still the old one.
+        OFFSITE => offsite::run(&e.view().active),
         "dns" => sys::run(&["systemctl", "restart", "slopwall-dns.service"]).map(|_| "Riavviati".into()),
         _ => sys::run(&["systemctl", "reboot"]).map(|_| "Riavvio in corso".into()),
     });
@@ -92,6 +103,7 @@ pub fn runs() -> Vec<Value> {
 }
 
 pub fn label(what: &str) -> &'static str {
+    if what == OFFSITE { return "Copia esterna cifrata" }
     let Some(Kind::Pick(of)) = section("cron").fields.iter().find(|f| f.key == "what").map(|f| &f.kind) else { return "" };
     of.iter().find(|c| c.0 == what).map_or("", |c| c.1)
 }

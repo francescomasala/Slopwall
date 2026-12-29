@@ -1,5 +1,5 @@
 //! Evidence for some controls of ISO/IEC 27001:2022, Annex A. It checks this machine now, not the organisation, and it certifies nothing.
-use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, rulesets, suricata, sys};
+use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, offsite, pages::history::{COPIED, day}, rulesets, suricata, sys};
 use maud::{Html, html};
 use std::{fs, net::TcpStream, path::Path, sync::mpsc, thread, time::Duration};
 
@@ -250,12 +250,19 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         (_, Some(sha), _) if confirms.last().is_some_and(|l| l.1 == sha) => warn("L'ultimo blocco non è ancora scritto: riprovate tra poco."),
         _ => bad("La configurazione salvata non è l'ultima confermata: è cambiata fuori da slopwall."),
     });
-    check("8.13", "Copia della configurazione", match (lines.iter().rfind(|l| l.what == COPIED), confirms.last()) {
+    let sent = offsite::last();
+    let went = sent.good.map_or("mai".to_string(), |t| format!("{} fa", ago(now.saturating_sub(t))));
+    check("8.13", "Copia della configurazione", if v.active.offsite.key.is_some() && v.active.offsite.url.is_some() { match (offsite::missing(&v.active), &sent.error, sent.good) {
+        (Some(why), ..) => bad(format!("La copia esterna è impostata ma non parte. {why}.")),
+        (_, Some(why), _) => bad(format!("L'ultima copia esterna non è partita: {}. Ultima riuscita: {went}.", why.trim_end_matches('.'))),
+        (_, _, Some(t)) if sent.sha == audit::sha256(v.active.text().as_bytes()) && t + 2 * DAY > now => good(format!("Copia cifrata caricata su un altro server {went}, dopo l'ultima modifica. Provate anche a ripristinarla.")),
+        _ => warn(format!("La copia esterna di questa configurazione non è ancora partita. Ultima riuscita: {went}.")),
+    } } else { match (lines.iter().rfind(|l| l.what == COPIED), confirms.last()) {
         (None, _) => bad("Nessuna copia è mai stata scaricata."),
         (Some(l), Some(last)) if last.0.time > l.time => warn("La configurazione è cambiata dopo l'ultima copia."),
         (Some(l), _) if l.time + 30 * DAY < now => warn(format!("L'ultima copia è di {} fa.", ago(now - l.time))),
         (Some(l), _) => good(format!("Ultima copia scaricata {} fa, dopo l'ultima modifica. Provate anche a ripristinarla.", ago(now.saturating_sub(l.time)))),
-    });
+    } });
     check("8.8", "Aggiornamenti", updated(nixos).and_then(|(when, reboot)| match now.saturating_sub(when) / DAY {
         days if days > 90 => bad(format!("Nessun aggiornamento da {days} giorni.")),
         _ if reboot => warn("Il nuovo kernel è installato ma non in uso: serve un riavvio."),

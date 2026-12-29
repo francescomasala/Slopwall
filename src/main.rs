@@ -14,6 +14,7 @@ mod memes;
 mod net;
 mod nflog;
 mod nft;
+mod offsite;
 mod pages;
 mod panel;
 mod rulesets;

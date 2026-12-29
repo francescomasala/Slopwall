@@ -138,7 +138,8 @@ fn show(cx: &Ctx, item: &Item, typed: Option<&Pairs>, error: Option<&str>) -> Ht
     let body = match item.show {
         Show::Grid(key) if editing => html! { (edit(cx, &v, section(key), typed)) },
         Show::Grid(key) => html! { (grid(cx, &v, section(key))) @if let Some(more) = item.more { (more(cx)) } },
-        Show::Form(key, keys) => html! { (settings(&v, section(key), keys, typed)) @if let Some(more) = item.more { (more(cx)) } },
+        // Another form of the page has none of these fields: it must not empty them.
+        Show::Form(key, keys) => html! { (settings(&v, section(key), keys, typed.filter(|_| editing))) @if let Some(more) = item.more { (more(cx)) } },
         Show::Page => item.more.map_or(html! {}, |more| more(cx)),
     };
     page(cx, item.title, Some(item), error, body)
@@ -305,6 +306,8 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
         }
         "domains" => on(old) || on(new) && new["to"] != "",
         "syslog" => on(old) || on(new),
+        // Where the config goes, and who can open it. Each field comes here on its own.
+        "offsite" => new["at"].is_null(),
         "cron" => on(new) && new["what"] == "reboot",
         "aliases" | "schedules" | "sysctl" | "outbound" | "dns" | "sigs" => true,
         "" => sec.fields.iter().any(|f| {
@@ -683,7 +686,7 @@ mod tests {
         let edited = cfg(json!({"rules": [{"name": "stampante", "src": "10.0.0.8"}, {"name": "b"}]}));
         assert!(changes(&old, &edited).into_string().contains("Cambia"));
         for (from, to, alarm) in [(json!({"chaos": 1}), json!({"chaos": 5}), true), (json!({"chaos": 5}), json!({"chaos": 0}), false), (json!({"ids": "ips"}), json!({"ids": "off"}), true),
-            (json!({}), json!({"ids": "ips"}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
+            (json!({}), json!({"ids": "ips"}), false), (json!({}), json!({"offsite": {"user": "ada"}}), true), (json!({}), json!({"offsite": {"at": "05:00"}}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
             (json!({"rulesets": [{"url": "https://a.example/a.rules", "action": "drop"}]}), json!({"rulesets": []}), true), (json!({"rules": [{"action": "drop"}]}), json!({"rules": [{"action": "drop", "on": false}]}), true)] {
             assert_eq!(changes(&cfg(from), &cfg(to)).into_string().contains("Controlla bene"), alarm);
         }

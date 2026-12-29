@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests: throwaway network namespaces, real packets.
-# Needs root, cargo, nftables, iproute2, curl, netcat-openbsd.
+# Needs root, cargo, age, nftables, iproute2, curl, netcat-openbsd.
 # Usage: ./test.sh [part...]   The parts run side by side, one per core, each in its own namespaces.
 set -euo pipefail
 cd "$(dirname "$0")"

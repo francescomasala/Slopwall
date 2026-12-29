@@ -252,6 +252,7 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("Rapporti: DNS", "Scopri con chi parla il televisore quando dici che vai a dormire"),
     ("Sistema: Accesso", "Chi entra, chi esce e chi è admin dal 2019 perché \"serviva solo un attimo\""),
     ("Sistema: Configurazione: Backup", "Un backup mai ripristinato è una preghiera in formato JSON"),
+    ("Sistema: Configurazione: Copia esterna", "La configurazione va a dormire da un'amica, con il pigiama cifrato"),
     ("Sistema: Configurazione: Storico", "Blockchain enterprise: un nodo, zero clienti, tutte le tue sviste in ordine cronologico"),
     ("Sistema: Configurazione: Valori di fabbrica", "Di nuovo come il primo giorno, quando ci credevamo ancora"),
     ("Sistema: Configurazione: Procedura guidata", "Avanti, Avanti, Avanti, Fine. Al terzo Avanti hai firmato qualcosa"),

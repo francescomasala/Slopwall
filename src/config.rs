@@ -37,7 +37,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig);
+from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig, Recipient, Https, Login);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -129,6 +129,12 @@ checked_text! {
     /// A WireGuard key: 32 bytes in base64.
     Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
+    /// A public key of age (X25519). The checksum in it is for age to check.
+    Recipient: |s| s.len() == 62 && s.starts_with("age1") && s[4..].bytes().all(|b| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&b));
+    /// A folder to upload to. A password in the address would end up in the config.
+    Https: |s| s.parse::<Url>().is_ok() && !s.contains(['?', '#']) && s.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|host| !host.is_empty() && !host.contains('@'));
+    /// User of a web server. HTTP puts a colon between it and the password.
+    Login: |s| (1..=100).contains(&s.chars().count()) && !s.contains(':') && !s.contains(odd);
 }
 
 /// Characters that a rule may not have: they break the line, or show it to a person in another order.
@@ -261,6 +267,9 @@ pub enum Kind {
     Key,
     Url,
     Sig,
+    OptRecipient,
+    OptHttps,
+    OptLogin,
     Clock,
     /// A list in a text area. What it may hold is checked by `Config::new`.
     Lines,
@@ -418,6 +427,12 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
     ] },
+    Section { key: "offsite", title: "Sistema: Configurazione: Copia esterna", one: "", cols: &[], fields: &[
+        f("key", "Chiave pubblica age", Kind::OptRecipient, "", "Inizia con age1. Vuota = non esce niente. Quella privata non va mai messa qui"),
+        f("url", "Cartella WebDAV", Kind::OptHttps, "", "Deve esistere già. Su Nextcloud: https://cloud.example.org/remote.php/dav/files/UTENTE/firewall"),
+        f("user", "Utente", Kind::OptLogin, "", "La password si scrive più in basso. Vuoto = il server non chiede l'accesso"),
+        f("at", "Ora della copia giornaliera", Kind::Clock, "03:40", "Oltre a quella che parte dopo ogni conferma"),
+    ] },
     Section { key: "cron", title: "Sistema: Impostazioni: Pianificazioni", one: "pianificazione", cols: &["days", "at", "what"], fields: &[
         ON, NAME, f("days", "Giorni", Kind::Many(DAYS), "sun", ""), f("at", "Ora", Kind::Clock, "04:20", ""),
         f("what", "Cosa fare", Kind::Pick(&[("lists", "Aggiorna alias e blocklist"), ("dns", "Riavvia DNS e DHCP"), ("reboot", "Riavvia il firewall")]), "lists", ""),
@@ -466,7 +481,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
     }
     Ok(json!(match kind {
         Kind::Bool => unreachable!(),
-        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost if s.is_empty() => String::new(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptRecipient | Kind::OptHttps | Kind::OptLogin if s.is_empty() => String::new(),
         Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
         Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
         Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
@@ -492,6 +507,10 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://, o con http:// se ti fidi di tutta la strada")?,
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
+        // The refused text is not repeated: it may be the private key.
+        Kind::OptRecipient => s.parse::<Recipient>().map_err(|()| "serve la chiave pubblica di age: 62 caratteri, i primi sono age1. Se hai incollato quella privata (AGE-SECRET-KEY), qui non deve arrivare")?.to_string(),
+        Kind::OptHttps => typed::<Https>(s, "serve l'indirizzo di una cartella che inizia con https://, senza password e senza ? o #")?,
+        Kind::OptLogin => typed::<Login>(s, "massimo 100 caratteri, senza due punti")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
             let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -769,6 +788,18 @@ pub struct Syslog {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Offsite {
+    #[serde(deserialize_with = "opt")]
+    pub key: Option<Recipient>,
+    #[serde(deserialize_with = "opt")]
+    pub url: Option<Https>,
+    #[serde(deserialize_with = "opt")]
+    pub user: Option<Login>,
+    #[serde(deserialize_with = "minutes")]
+    pub at: u16,
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Cron {
     pub on: bool,
     pub days: String,
@@ -827,6 +858,7 @@ pub struct Config {
     pub rulesets: Vec<Ruleset>,
     pub sigs: Vec<SigRow>,
     pub syslog: Vec<Syslog>,
+    pub offsite: Offsite,
     pub cron: Vec<Cron>,
     pub sysctl: Vec<Sysctl>,
     /// The canonical text form of all this: what is saved, shown, compared and sent.
@@ -986,6 +1018,11 @@ impl Config {
         Ok(())
     }
 
+    /// The bytes of the saved file and of its copies.
+    pub fn text(&self) -> String {
+        serde_json::to_string_pretty(&self.json).unwrap()
+    }
+
     /// Checks that need to know the real interfaces.
     pub fn fits(&self, s: &Settings) -> Result<(), String> {
         for n in self.networks.iter().filter(|n| n.on) {
@@ -1131,6 +1168,8 @@ mod tests {
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
             json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
+            json!({"offsite": {"url": "http://a.example/dav"}}), json!({"offsite": {"url": "https://u:p@a.example/dav"}}), json!({"offsite": {"url": "https:///dav"}}), json!({"offsite": {"user": "a:b"}}),
+            json!({"offsite": {"key": "AGE-SECRET-KEY-1QQQQ"}}), json!({"offsite": {"key": format!("age1{}", "-".repeat(58))}}),
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }
