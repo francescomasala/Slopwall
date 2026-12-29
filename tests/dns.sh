@@ -1,6 +1,7 @@
 # DNS and DHCP with the real dnsmasq and real clients. Needs dnsmasq and python3.
 for p in $(ip netns pids "$f"); do if tr '\0' ' ' < "/proc/$p/cmdline" | grep -q '^nc -lk 53 $'; then kill "$p"; fi; done # test.sh holds port 53
 
+export SLOPWALL_CONFIRM_SECONDS=5
 # There is no systemd here: this one starts what the unit starts.
 mkdir "$tmp/bin"; export PATH=$tmp/bin:$PATH tmp
 cat > "$tmp/bin/systemctl" <<'SH'
