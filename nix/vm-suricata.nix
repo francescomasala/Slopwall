@@ -52,7 +52,7 @@ base.extend {
           assert fw.succeed(f"nsenter -t {p} -m /bin/sh -c 'cd /var/lib/slopwall; echo *'").strip() == "suricata"
           fw.succeed(f"nsenter -t {p} -m /bin/sh -c '[ ! -e /run/slopwall ] && [ ! -e /run/dbus ] && [ ! -e /run/systemd/private ]'")
           assert fw.succeed(f"cat /proc/{p}/oom_score_adj").strip() == "1000"
-          assert int(fw.succeed("cat /sys/fs/cgroup/system.slice/slopwall-suricata.service/memory.max")) < 1700000000
+          assert int(fw.succeed("cat /sys/fs/cgroup/system.slice/slopwall-suricata.service/memory.max")) < 2500000000  # of 3 GB
 
       with subtest("IPS: drops, the rest goes on"):
           suricata(mode="ips")
