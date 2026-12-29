@@ -46,6 +46,11 @@ W=http://10.91.0.2:8088
 row() { echo "{\"name\":\"$1\",\"url\":\"$W/$1\",\"action\":\"$2\"}"; }
 MINE='drop tcp any any -> any 7777 (msg:\"mia\"; sid:4031000; rev:1;)' BAD='alert tcp any any -> any 7778 (msg:\"mia rotta\"; nonesiste; sid:4031001; rev:1;)'
 conf() { echo "{\"lan_default\":\"accept\",\"chaos\":0,\"suricata\":{\"on\":true,\"mode\":\"$1\"},\"rulesets\":[$(row a.tar.gz drop),$(row b.rules alert),$(row cut.tar.gz alert),$(row none.rules alert),$(row bomb.tar.gz alert),$(row missing.rules alert)],\"sigs\":[{\"rule\":\"$MINE\"},{\"rule\":\"$BAD\"}]}"; }
+# A kernel without nft_queue refuses the chains of Suricata, and this part does not need them.
+if ! ip netns exec "$f" nft 'table inet probe { chain c { queue flags bypass to 40; }; }; delete table inet probe' 2>/dev/null; then
+  nft=$(command -v nft); mkdir -p "$tmp/bin"; export PATH=$tmp/bin:$PATH
+  printf '#!/bin/bash\n[ "$*" = "-f -" ] || exec %s "$@"\ngrep -v "queue flags" | %s -f -\n' "$nft" "$nft" > "$tmp/bin/nft"; chmod +x "$tmp/bin/nft"
+fi
 conf ips > "$tmp/config.json"
 gui
 C=/system/settings/cron S=$tmp/suricata/slopwall.rules
@@ -61,3 +66,8 @@ has "a file without rules" "$said" "nemmeno una regola"
 has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spengono le altre, 3 senza il loro file o con un programma, 2 rifiutate da Suricata"
 has "names the personal rule that Suricata refuses" "$said" "mia rotta"
 # The unit's part would compile on activation: here the job does it.
+has "the rule is there" "$(cat "$S")" "sid:200;"
+off=$(conf ips | sed 's/"sigs":\[/"sigs":[{"on":false,"rule":"alert tcp any any -> any any (msg:\\"due\\"; sid:200; rev:1;)"},/')
+apply "$off"; confirm; run
+hasnt "a personal row that is off silences the downloaded rule" "$(cat "$S")" "sid:200;"
+has "the file says where the rules come from" "$(cat "$S")" "# $W/b.rules"
