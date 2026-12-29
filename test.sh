@@ -141,6 +141,13 @@ gui_part() {
   code $U$R >/dev/null
   is "switch it on" "$(post $R "do=$(button on)")" 303
 
+  for r in "solo wan:wan" "in fondo:lan"; do post $R do=row-save "name=${r%:*}" "iface=${r#*:}" "${rule443[@]}" >/dev/null; done
+  is "search finds what the grid shows" "$(for q in blocca Destinazione dst_not; do code "$U$R?q=$q" >/dev/null; grep -c 'row-del' "$tmp/out"; done | xargs)" "1 0 0"
+  code "$U$R?iface=lan&q=443" >/dev/null
+  code -D "$tmp/head" -H "Origin: $U" --data-urlencode "do=$(button down)" "$U$R?iface=lan&q=443" >/dev/null
+  has "a row button keeps tab, search and row" "$(cat "$tmp/head")" "location: $R?iface=lan&q=443#r2"
+  is "down goes past the rows of other tabs" "$(api state | grep -o '"draft":.*' | grep -o '"name":"[^"]*' | cut -d'"' -f4 | head -3 | xargs)" "solo wan in fondo no web"
+
   code $U/ >/dev/null; seen=$(field seen)
   is "apply" "$(post / do=apply "seen=$seen" "why=prova dei test")" 303
   deny "applied rules are in force" "$l" 10.91.0.2 443
@@ -150,7 +157,9 @@ gui_part() {
   hasnt "nothing was saved" "$(cat "$tmp/config.json")" 8080
   code $U/ >/dev/null
   has "the page names the port that is about to stay open" "$(cat "$tmp/out")" "Porta WAN <bdi><b>8080</b></bdi>"
+  frame=$(grep -o '/live/banner/[^"]*' "$tmp/out")
   is "confirm of the rules on the page" "$(post / do=confirm "id=$(field id)")" 303
+  code "$U$frame" >/dev/null; has "another tab sees the confirm" "$(cat "$tmp/out")" "Confermate"
   has "saved" "$(cat "$tmp/config.json")" 8080
 
   code $U/ >/dev/null
