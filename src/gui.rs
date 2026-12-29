@@ -141,7 +141,7 @@ fn show(cx: &Ctx, item: &Item, typed: Option<&Pairs>, error: Option<&str>) -> Ht
     page(cx, item.title, Some(item), error, body)
 }
 
-fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, body: Html) -> Html {
+pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, body: Html) -> Html {
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let v = cx.e.view();
     shell(&format!("{title} | slopwall ✨"), None, html! { body {
