@@ -44,7 +44,7 @@ fn passes(cx: &Ctx, e: &Entry) -> bool {
         Err(_) => e.src.to_string().contains(&addr) || e.dst.to_string().contains(&addr),
     };
     (verdict.is_empty() || e.verdict() == verdict) && (iface.is_empty() || e.iif == iface || e.oif == iface) && addr_ok
-        && (port.is_empty() || [e.sport, e.dport].iter().flatten().any(|p| p.to_string() == port)) && nflog::text(e).to_lowercase().contains(&text)
+        && (port.is_empty() || [e.sport, e.dport].iter().flatten().any(|p| p.to_string() == port)) && (text.is_empty() || nflog::text(e).to_lowercase().contains(&text))
 }
 
 fn at(ip: IpAddr, port: Option<u16>) -> String {

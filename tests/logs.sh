@@ -21,7 +21,8 @@ if sys.argv[1] == "udp":
     while True: print(s.recv(9999).decode())
 s = socket.create_server(("", 6514)); f = s.accept()[0].makefile()
 for line in f: print(line, end="")')
-"${rec[@]}" udp > "$tmp/udp" & "${rec[@]}" tcp > "$tmp/tcp" & sleep 0.5
+"${rec[@]}" udp > "$tmp/udp" & "${rec[@]}" tcp > "$tmp/tcp" &
+for _ in $(seq 50); do [ "$(ip netns exec "$w" ss -Hlntu | grep -cE ':(5514|6514) ')" = 2 ] && break; sleep 0.1; done
 LOGGED="{\"lan_default\":\"accept\",\"chaos\":0,\"rules\":[${R/\"action\"/\"log\":true,\"action\"}],\"forwards\":[${F/\"on\"/\"log\":true,\"on\"}],
   \"syslog\":[{\"host\":\"10.91.0.2\",\"port\":5514,\"proto\":\"udp\",\"what\":\"all\"},{\"host\":\"10.91.0.2\",\"port\":6514,\"proto\":\"tcp\",\"what\":\"all\"}]}"
 apply "$LOGGED"; confirm
@@ -51,9 +52,9 @@ has "overview: who" "$page" '/firewall/log/live?addr=10%2E91%2E0%2E2'
 has "overview: bars" "$page" '<svg'
 has "overview: interface" "$page" 'iface=fw">fw</a>'
 
-# talk NAME: a connection from the LAN to port 80 on the WAN that sends a line whenever it gets one.
-exec 7> >(ip netns exec "$l" timeout 40 nc 10.91.0.2 8088 2>/dev/null)
-ip netns exec "$w" timeout 40 nc -l 8088 > "$tmp/heard" & sleep 0.4
+# A connection from the LAN to the WAN that stays open: say sends a line and counts how many times it came out at the other end.
+hear() { ip netns exec "$w" timeout 40 nc -l "$1" > "$tmp/heard" & for _ in $(seq 50); do ip netns exec "$w" ss -Hltn "sport = $1" | grep -q . && return; sleep 0.1; done; }
+hear 8088; exec 7> >(ip netns exec "$l" timeout 40 nc 10.91.0.2 8088 2>/dev/null); sleep 0.4
 say() { echo "$1" >&7; sleep 0.4; grep -c "^$1$" "$tmp/heard" || true; }
 is "a connection from the LAN works" "$(say uno)" 1
 code "$U$S?q=8088+established" >/dev/null; page=$(cat "$tmp/out")
@@ -68,8 +69,7 @@ is "killing it twice says so" "$(post $S "do=$kill")" 400
 has "a kill is in the audit log" "$(cat "$tmp/audit.jsonl")" "Chiusa la connessione -p 6 -s 10.92.0.2"
 exec 7>&-
 
-exec 7> >(ip netns exec "$l" timeout 40 nc 10.91.0.2 8089 2>/dev/null)
-ip netns exec "$w" timeout 40 nc -l 8089 > "$tmp/heard" & sleep 0.4
+hear 8089; exec 7> >(ip netns exec "$l" timeout 40 nc 10.91.0.2 8089 2>/dev/null); sleep 0.4
 is "another connection works" "$(say tre)" 1
 is "reset needs the check box" "$(post $S do=reset)" 400
 is "reset" "$(post $S do=reset sure=on)" 303
@@ -79,3 +79,12 @@ is "they are cut" "$(say cinque)" 0
 is "an address that is not one" "$(post $S do=from "addr=-F")" 400
 exec 7>&-
 code $U/live/states >/dev/null; has "live counters" "$(cat "$tmp/out")" "connessioni su"
+
+# Without conntrack the page opens and says what is missing.
+mkdir "$tmp/bin"; for t in nft ip; do ln -s "$(command -v $t)" "$tmp/bin/"; done
+kill -9 "$pid"; wait "$pid" 2>/dev/null || true
+real=$bin; printf '#!/bin/sh\nexport PATH=%s\nexec %s "$@"\n' "$tmp/bin" "$real" > "$tmp/slopwall"; chmod +x "$tmp/slopwall"; bin=$tmp/slopwall; gui; bin=$real
+is "no conntrack: the page opens" "$(code "$U$S")" 200
+has "no conntrack: it says so" "$(cat "$tmp/out")" "Manca il comando conntrack (pacchetto conntrack-tools)"
+can "$w" 10.91.0.1 25 || true
+soon "after a restart the log reads again" "log port=25" "10.91.0.1:25"

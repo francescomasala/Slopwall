@@ -3,7 +3,7 @@
 
 use crate::{config::{Config, Settings}, syslog};
 use libc::c_int;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::CStr;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -63,15 +63,14 @@ struct Log {
     entries: VecDeque<Entry>,
     /// Minute and blocked packets, for the last hour. Kept apart: a flood pushes old entries out.
     minutes: VecDeque<(u64, u64)>,
-    names: HashMap<String, String>,
+    names: BTreeMap<String, String>,
     trouble: Option<String>,
 }
 
-static LOG: Mutex<Option<Log>> = Mutex::new(None);
+static LOG: Mutex<Log> = Mutex::new(Log { entries: VecDeque::new(), minutes: VecDeque::new(), names: BTreeMap::new(), trouble: None });
 
 fn with<R>(f: impl FnOnce(&mut Log) -> R) -> R {
-    let mut log = LOG.lock().unwrap();
-    f(log.get_or_insert_with(|| Log { entries: VecDeque::with_capacity(KEEP), minutes: VecDeque::new(), names: HashMap::new(), trouble: None }))
+    f(&mut LOG.lock().unwrap())
 }
 
 /// Starts the reader the first time, and learns the names of the rules. A log that cannot be read is told on its own page:
@@ -88,7 +87,7 @@ pub fn activate(cfg: &Config, _s: &Settings) -> Result<(), String> {
         });
     });
     let label = |kind: &str, n: usize, name: &str| format!("{kind} {}{}{name}", n + 1, if name.is_empty() { "" } else { ": " });
-    let mut names = HashMap::from([("wan_drop".to_string(), "Da Internet, non richiesto".to_string())]);
+    let mut names = BTreeMap::from([("wan_drop".to_string(), "Da Internet, non richiesto".to_string())]);
     for (key, id, kind) in [("rules", "r", "Regola"), ("forwards", "f", "Port forward")] {
         let rows = cfg.json[key].as_array().into_iter().flatten().enumerate();
         names.extend(rows.map(|(n, r)| (format!("{id}{n}"), label(kind, n, r["name"].as_str().unwrap_or_default()))));
@@ -97,28 +96,31 @@ pub fn activate(cfg: &Config, _s: &Settings) -> Result<(), String> {
     Ok(())
 }
 
-fn keep(mut e: Entry) {
-    let line = with(|l| {
+impl Log {
+    fn add(&mut self, e: &mut Entry) {
         let id = e.prefix.split_once(' ').map_or("", |p| p.1);
-        e.rule = l.names.get(id).cloned().unwrap_or_else(|| id.to_string());
+        e.rule = self.names.get(id).cloned().unwrap_or_else(|| id.to_string());
         if e.verdict() != "accept" {
             let minute = e.time / 60_000;
-            match l.minutes.back_mut() {
-                Some(m) if m.0 >= minute => m.1 += 1,
-                _ => l.minutes.push_back((minute, 1)),
+            match self.minutes.back_mut() {
+                Some(m) if m.0 == minute => m.1 += 1,
+                _ => self.minutes.push_back((minute, 1)),
             }
-            while l.minutes.len() > 60 {
-                l.minutes.pop_front();
+            if self.minutes.len() > 60 {
+                self.minutes.pop_front();
             }
         }
-        if l.entries.len() == KEEP {
-            l.entries.pop_front();
+        if self.entries.len() == KEEP {
+            self.entries.pop_front();
         }
-        l.entries.push_back(e.clone());
-        syslog::wants_firewall().then(|| text(&e))
-    });
-    if let Some(line) = line {
-        syslog::send("firewall", &line);
+        self.entries.push_back(e.clone());
+    }
+}
+
+fn keep(mut e: Entry) {
+    with(|l| l.add(&mut e));
+    if syslog::wants_firewall() {
+        syslog::send("firewall", &text(&e));
     }
 }
 
@@ -390,6 +392,17 @@ mod tests {
         assert_eq!(read(&v4(6, 0, &tcp(0xff))).unwrap().flags, "FSRPAUEW");
         let icmp = read(&v4(1, 0, &[8, 0, 1, 2, 3, 4, 5, 6])).unwrap();
         assert_eq!((icmp.proto, icmp.sport, icmp.dport, icmp.flags.as_str()), (1, None, None, ""));
+    }
+
+    #[test]
+    fn a_flood_does_not_grow_the_log() {
+        let mut l = Log { entries: VecDeque::new(), minutes: VecDeque::new(), names: BTreeMap::from([("r1".into(), "Regola 2: x".into())]), trouble: None };
+        for n in 0..100_000 {
+            let mut e = Entry { time: n * 1000, prefix: if n % 2 == 0 { "drop r1" } else { "accept f0" }.into(), ..read(&v4(6, 0, &tcp(2))).unwrap() };
+            l.add(&mut e);
+        }
+        assert_eq!((l.entries.len(), l.minutes.len(), l.minutes.iter().map(|m| m.1).max()), (KEEP, 60, Some(30)));
+        assert_eq!((l.entries[0].rule.as_str(), l.entries[1].rule.as_str(), l.entries[KEEP - 1].time), ("Regola 2: x", "f0", 99_999_000));
     }
 
     #[test]
