@@ -1,6 +1,6 @@
 //! HTTP on a Unix socket. There is no login: whoever can open the socket is an admin, so it is reached over SSH only.
 use crate::{config::{Config, read}, engine::{self, Engine, tag}, gui::{self, Ctx, Reply}, sys};
-use axum::{Form, Router, body::Bytes, extract::{ConnectInfo, Query, rejection::FormRejection, Request, State, connect_info::Connected}, http::{HeaderValue, Method, StatusCode, Uri, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}, serve::IncomingStream};
+use axum::{Form, Router, body::Bytes, extract::{ConnectInfo, DefaultBodyLimit, Query, rejection::FormRejection, Request, State, connect_info::Connected}, http::{HeaderValue, Method, StatusCode, Uri, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}, serve::IncomingStream};
 use maud::Html;
 use serde_json::{Value, json};
 use std::{fs, sync::Arc};
@@ -40,6 +40,8 @@ pub async fn serve(engine: Arc<Engine>) -> std::io::Result<()> {
         .route("/api/confirm", post(|State(e): App, ConnectInfo(w): By| async move { act(|| e.confirm(&w.0, None)) }))
         .route("/api/rollback", post(|State(e): App, ConnectInfo(w): By| async move { act(|| { e.rollback(&w.0, None); Ok(()) }) }))
         .fallback(page)
+        // The backup of a config full of addresses is longer than the usual 2 MB, more so inside a form.
+        .layer(DefaultBodyLimit::max(64 << 20))
         .layer(middleware::from_fn(guard))
         .with_state(engine);
     axum::serve(listener, app.into_make_service_with_connect_info::<Who>()).await
@@ -88,7 +90,11 @@ fn html(status: StatusCode, framed_by: &str, page: Html) -> Response {
 async fn page(State(e): App, ConnectInfo(who): By, method: Method, uri: Uri, form: Result<Form<Vec<(String, String)>>, FormRejection>) -> Response {
     let query = Query::try_from_uri(&uri).map(|Query(q)| q).unwrap_or_default();
     let cx = Ctx { e, who: who.0, path: uri.path().to_string(), query };
-    let posted = (method == Method::POST).then(|| form.map(|Form(f)| f).unwrap_or_default());
+    let posted = match form {
+        _ if method != Method::POST => None,
+        Ok(Form(f)) => Some(f),
+        Err(e) => return (e.status(), "Il modulo non si legge, o è troppo grande").into_response(),
+    };
     match block_in_place(|| gui::answer(&cx, posted)) {
         Reply::Page(p) => html(StatusCode::OK, "'none'", p),
         Reply::Bad(p) => html(StatusCode::BAD_REQUEST, "'none'", p),
