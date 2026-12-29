@@ -1,5 +1,5 @@
 //! Work that runs by itself: downloading lists, and the rows of "Pianificazioni".
-use crate::{audit, config::{AliasKind, Config, Kind, section}, engine::{Engine, state_dir}, lists, sys};
+use crate::{audit, config::{AliasKind, Config, Kind, section}, engine::{Engine, state_dir}, lists, rulesets, sys};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::{Arc, Mutex, mpsc::{Receiver, channel}}, thread};
 
@@ -17,7 +17,7 @@ pub fn tick(e: &Arc<Engine>) {
     let v = e.view();
     // Only confirmed rows: a reboot during a trial would end it.
     let rows = due_rows(&v.active);
-    if rows.is_empty() && !wanted(&v.running).iter().any(due) {
+    if rows.is_empty() && !wanted(&v.running).iter().any(due) && !rulesets::due(&v.running) {
         return;
     }
     let e = e.clone();
@@ -106,10 +106,7 @@ fn wanted(cfg: &Config) -> Vec<(String, u64, bool)> {
 }
 
 fn due((url, hours, _): &(String, u64, bool)) -> bool {
-    let i = lists::info(url);
-    // After a failure, for example with the WAN still down at boot, not hours but minutes.
-    let wait = if i.error.is_some() || i.age.is_none() { 300 } else { hours * 3600 };
-    !(i.tried..i.tried + wait).contains(&sys::now())
+    lists::stale(&lists::info(url), *hours)
 }
 
 /// Downloads the lists that are due, or all of them, and hands what changed to the kernel and to dnsmasq.
@@ -128,6 +125,14 @@ fn update(e: &Engine, all: bool) -> Result<String, String> {
     if changed[0] { e.refresh()? }
     if changed[1] { e.refresh_dns()? }
     let v = e.view();
-    lists::keep(&[&v.active, &v.running, &v.draft].into_iter().flat_map(wanted).map(|l| l.0).collect::<Vec<_>>());
-    if failed.is_empty() { Ok(format!("Liste scaricate: {good}")) } else { Err(format!("Liste scaricate: {good}, non riuscite: {}. {}", failed.len(), failed.join(". "))) }
+    let rules = if v.running.suricata.on && (all || rulesets::due(&v.running)) {
+        let done = rulesets::fetch(&v.running, all);
+        // Also after a failure: the other collections may have changed.
+        e.refresh_suricata()?;
+        audit::log("sistema", &format!("Suricata: {}", done.as_ref().unwrap_or_else(|e| e)));
+        done.map(|said| format!(". {said}"))
+    } else { Ok(String::new()) };
+    lists::keep(&[&v.active, &v.running, &v.draft].into_iter().flat_map(|c| wanted(c).into_iter().map(|l| l.0).chain(c.rulesets.iter().map(|r| r.url.to_string()))).collect::<Vec<_>>());
+    if !failed.is_empty() { return Err(format!("Liste scaricate: {good}, non riuscite: {}. {}", failed.len(), failed.join(". "))) }
+    rules.map(|said| format!("Liste scaricate: {good}{said}"))
 }
