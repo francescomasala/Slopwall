@@ -151,6 +151,10 @@ pub fn restart() -> Result<(), String> {
         if stats("cachesize").is_some() {
             return Ok(());
         }
+        // It died: waiting longer would only hold up the GUI.
+        if state()? != "active" {
+            break;
+        }
         thread::sleep(Duration::from_millis(100));
     }
     Err("dnsmasq è stato avviato ma non risponde: il motivo è in Sistema: File di log: Generale".into())

@@ -126,6 +126,12 @@ is "off: nobody answers" "$(ask nas.lan)" silence
 is "off: the unit has nothing to start with" "$(ls "$tmp" | grep -c 'dnsmasq.conf')" 0
 is "off: pages open" "$(code $U/services/dns/general)$(code $U/reporting/dns)" 200200
 
+# Somebody else on the port: the apply is refused with a reason, and quickly.
+ip netns exec "$f" nc -lk 127.0.0.1 53 >/dev/null & blocker=$!; sleep 0.3
+is "dnsmasq cannot start: the apply is refused" "$(code -m 4 "${J[@]}" -d "$N" $U/api/apply)" 400
+has "dnsmasq cannot start: it says so" "$(cat "$tmp/out")" "non risponde"
+kill "$blocker"
+
 # A long list.
 seq -f 'host%.0f.long.example' 200000 > "$list"; echo '{"count":200000,"tried":2,"good":2,"error":null}' > "$list.json"
 t=$(date +%s%N); apply "$N"; confirm
