@@ -1,7 +1,7 @@
 {
   description = "slopwall: agentic firewall with random chaos agent. Done at 40C3";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.xz";
 
   outputs = { self, nixpkgs }:
     let
