@@ -1,5 +1,6 @@
 #![allow(dead_code)] // only until every module is wired
 mod audit;
+mod chain;
 mod config;
 mod dns;
 mod engine;

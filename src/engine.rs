@@ -220,7 +220,6 @@ impl Engine {
         nft::activate(&p.cfg, &self.settings)?;
         let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
         sys::save(&state_dir().join("config.json"), text.as_bytes()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
-        audit::log(who, "Confermata e salvata la configurazione");
         audit::saved(who, &p.note, &text);
         st.active = st.pending.take().unwrap().cfg;
         st.broken = None;
