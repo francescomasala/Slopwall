@@ -15,3 +15,9 @@ apply '{"chaos":0,"max_states":5000}'
 is "a limit on connections" "$(cat "$tmp/max")" 5000
 sleep 2.5
 is "not confirmed: the limit of before returns" "$(cat "$tmp/max")" 262144
+
+# tc hangs once: the engine must not wait for it with unconfirmed rules in the kernel.
+fake tc '[ -e "$tmp/hung" ] || { touch "$tmp/hung"; sleep 300; }'
+is "a command that hangs" "$(code -m 60 "${J[@]}" -d "$C" $U/api/apply)" 400
+has "a command that hangs: says which one" "$(cat "$tmp/out")" "tc: nessuna risposta"
+deny "a command that hangs: its config is gone" "$w" 10.91.0.1 8080

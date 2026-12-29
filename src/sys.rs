@@ -1,6 +1,9 @@
 //! Small helpers around Linux: commands, files, the clock.
 use serde_json::Value;
-use std::{fs, io::Write, path::Path, process::{Command, Stdio}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::Write, os::unix::process::CommandExt, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+
+/// The engine holds its lock while a command runs, so one that hangs would also stop the timer that drops unconfirmed rules.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Runs a command to its end. The error is what it printed.
 pub fn run(cmd: &[&str]) -> Result<String, String> {
@@ -8,10 +11,22 @@ pub fn run(cmd: &[&str]) -> Result<String, String> {
 }
 
 pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
-    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let (group, (over, wait)) = (-(child.id() as i32), channel::<()>());
+    let late = thread::spawn(move || {
+        let late = wait.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout);
+        // SAFETY: only sends a signal. The group is that of the child, which nobody has waited for yet.
+        if late { unsafe { libc::kill(group, libc::SIGKILL); } }
+        late
+    });
     // If it dies early the write fails, and its own message says more than "broken pipe".
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-    let out = child.wait_with_output().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let out = child.wait_with_output();
+    drop(over);
+    if late.join().unwrap() {
+        return Err(format!("{}: nessuna risposta in {} secondi, interrotto", cmd[0], PATIENCE.as_secs()));
+    }
+    let out = out.map_err(|e| format!("{}: {e}", cmd[0]))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
