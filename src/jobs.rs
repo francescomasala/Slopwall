@@ -1,5 +1,5 @@
 //! Work that runs by itself: downloading lists, and the rows of "Pianificazioni".
-use crate::{audit, config::{AliasKind, Config, Kind, section}, dns, engine::{Engine, state_dir}, lists, sys};
+use crate::{audit, config::{AliasKind, Config, Kind, section}, engine::{Engine, state_dir}, lists, sys};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::{Arc, Mutex, mpsc::{Receiver, channel}}, thread};
 
@@ -16,15 +16,20 @@ pub fn busy() -> bool {
 pub fn tick(e: &Arc<Engine>) {
     let v = e.view();
     // Only confirmed rows: a reboot during a trial would end it.
-    for (what, time) in due_rows(&v.active) {
-        start(e, SCHEDULER, what, time);
+    let rows = due_rows(&v.active);
+    if rows.is_empty() && !wanted(&v.running).iter().any(due) {
+        return;
     }
-    if wanted(&v.running).iter().any(due) {
-        let e = e.clone();
-        thread::spawn(move || if let Ok(_one) = WORK.try_lock() {
-            if let Err(why) = update(&e, false) { eprintln!("lists: {why}") }
-        });
-    }
+    let e = e.clone();
+    thread::spawn(move || {
+        for (what, time) in rows {
+            job(&e, SCHEDULER, &what, time);
+        }
+        // Not lock(): during a slow download every tick would leave a thread waiting here.
+        if let Ok(_one) = WORK.try_lock() && let Err(why) = update(&e, false) {
+            eprintln!("lists: {why}");
+        }
+    });
 }
 
 /// Rows whose minute came since the last call, and that minute.
@@ -41,11 +46,11 @@ fn due_rows(cfg: &Config) -> Vec<(String, u64)> {
     }).collect()
 }
 
-/// Runs a job on its own thread, after the one that is running. The receiver ends when the job does.
-pub fn start(e: &Arc<Engine>, who: &str, what: String, time: u64) -> Receiver<()> {
+/// Runs a job on its own thread. The receiver ends when the job does.
+pub fn start(e: &Arc<Engine>, who: &str, what: &'static str) -> Receiver<()> {
     let ((over, wait), e, who) = (channel(), e.clone(), who.to_string());
     thread::spawn(move || {
-        job(&e, &who, &what, time);
+        job(&e, &who, what, sys::now());
         drop(over);
     });
     wait
@@ -120,9 +125,9 @@ fn update(e: &Engine, all: bool) -> Result<String, String> {
             Err(why) => failed.push(format!("{}: {why}", l.0)),
         }
     }
-    let v = e.view();
     if changed[0] { e.refresh()? }
-    if changed[1] { dns::activate(&v.running, &e.settings)? }
+    if changed[1] { e.refresh_dns()? }
+    let v = e.view();
     lists::keep(&[&v.active, &v.running, &v.draft].into_iter().flat_map(wanted).map(|l| l.0).collect::<Vec<_>>());
     if failed.is_empty() { Ok(format!("Liste scaricate: {good}")) } else { Err(format!("Liste scaricate: {good}, non riuscite: {}. {}", failed.len(), failed.join(". "))) }
 }

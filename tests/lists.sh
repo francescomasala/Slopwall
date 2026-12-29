@@ -12,7 +12,9 @@ class Web(http.server.BaseHTTPRequestHandler):
         if name == "moved":
             self.send_response(302); self.send_header("Location", "/good"); self.send_header("Content-Length", "0"); return self.end_headers()
         if name == "missing": return self.send_error(404)
-        body = b"9.9.9.9\n" * 2700000 if name == "huge" else open(f"{sys.argv[1]}/{name}", "rb").read()
+        if name == "many": body = "".join(f"1.{i >> 16}.{i >> 8 & 255}.{i & 255}\n" for i in range(200001)).encode()
+        elif name == "huge": body = b"9.9.9.9\n" * 2700000
+        else: body = open(f"{sys.argv[1]}/{name}", "rb").read()
         self.send_response(200); self.send_header("Content-Length", str(len(body) + (name == "cut") * 100)); self.end_headers()
         try: self.wfile.write(body)
         except OSError: pass
@@ -30,7 +32,7 @@ row() { echo "{\"what\":\"$1\",\"at\":\"$(hm "$2")\",\"days\":\"mon,tue,wed,thu,
 CRON="$(row dns $now),$(row dns $((now + 60))),$(row reboot $now),$(row reboot $((now + 60)))"
 # The reboot of this minute was already done: this is the start after it.
 echo "[{\"time\":$now,\"what\":\"reboot\",\"who\":\"x\"},{\"time\":$((now + 60)),\"what\":\"reboot\",\"who\":\"x\"}]" > "$tmp/jobs.json"
-lists_config() { echo "{\"chaos\":0,\"aliases\":[$(alias_ good good),$(alias_ moved moved),$(alias_ missing missing),$(alias_ cut cut),$(alias_ huge huge),$(alias_ html html),$(alias_ junk junk),$(alias_ empty empty),{\"name\":\"fisso\",\"content\":\"10.91.0.0/24\n1.1.1.1\"}$1],\"rules\":[{\"action\":\"drop\",\"dst\":\"good\"}],\"blocklists\":[{\"url\":\"$W/names\"}],\"cron\":[$CRON]}"; }
+lists_config() { echo "{\"chaos\":0,\"aliases\":[$(alias_ good good),$(alias_ moved moved),$(alias_ missing missing),$(alias_ cut cut),$(alias_ huge huge),$(alias_ many many),$(alias_ html html),$(alias_ junk junk),$(alias_ empty empty),{\"name\":\"fisso\",\"content\":\"10.91.0.0/24\n1.1.1.1\"}$1],\"rules\":[{\"action\":\"drop\",\"dst\":\"good\"}],\"blocklists\":[{\"url\":\"$W/names\"}],\"cron\":[$CRON]}"; }
 lists_config "" > "$tmp/config.json"
 gui
 A=/firewall/aliases D=/firewall/diag/aliases
@@ -49,10 +51,11 @@ has "redirects work" "$(set_ moved)" "8.8.8.0/24"
 has "missing file" "$(state missing)" "errore 404"
 has "half a file" "$(state cut)" "Download non riuscito"
 has "too big" "$(state huge)" "supera i 20 MB"
+has "too many addresses" "$(state many)" "il massimo è 200000"
 has "a web page is no list" "$(state html)" "pagina web"
 has "no valid line" "$(state junk)" "nemmeno un indirizzo"
 has "empty file" "$(state empty)" "nemmeno un indirizzo"
-for n in missing cut huge html junk empty; do hasnt "$n: nothing in the kernel" "$(set_ $n)" "elements"; done
+for n in missing cut huge many html junk empty; do hasnt "$n: nothing in the kernel" "$(set_ $n)" "elements"; done
 is "blocklist downloaded" "$(cat "$tmp/lists/$(printf %s "$W/names" | sha256sum | cut -d' ' -f1)")" "$(cat "$tmp/www/names")"
 
 echo 8.8.4.4 > "$tmp/www/good"; post $A do=update >/dev/null
