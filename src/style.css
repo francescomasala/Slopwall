@@ -71,7 +71,7 @@ main { display: flex; flex-direction: column; padding: 0 20px; min-width: 0; }
 .box h2 { margin: 18px -16px 12px; padding: 5px 16px 6px; font-size: 26px; color: #fff; background: var(--slop); }
 .box > h2:first-child { margin-top: -14px; }
 .box > h2:first-child::after { content: "✨" / ""; position: absolute; right: -14px; top: -17px; font-size: 26px; pointer-events: none; }
-.widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; gap: 18px; margin-bottom: 18px; } .widgets .box { margin: 0; } .wide { grid-column: 1 / -1; }
+.widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; gap: 18px; margin-bottom: 18px; } .widgets .box { margin: 0; } .wide { grid-column: 1 / -1; }
 main > footer { margin: auto -20px 0; padding: 14px 20px 16px; background: var(--crew) top / 100% 4px no-repeat, var(--night); color: #ecd9ff; font-size: 13px; text-align: center; }
 footer .badges { margin: 4px 0 12px; }
 
@@ -109,9 +109,10 @@ button:disabled { opacity: .35; cursor: default; }
 .scroll { overflow-x: auto; }
 .grid { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.35; }
 .grid th { padding: 7px 8px; text-align: left; white-space: nowrap; background: var(--head); border-bottom: 2px solid var(--violet); } .grid th + th { border-left: 1px solid var(--line); }
-.grid td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; } .grid tr:nth-child(even) td { background: var(--row); } .grid tbody tr:hover td { background: #e9dbff; }
+.grid td { padding: 4px 8px; background: var(--paper); border-bottom: 1px solid var(--line); vertical-align: middle; } .grid tr:nth-child(even) td { background: var(--row); } .grid tbody tr:hover td { background: #e9dbff; }
 .grid tr.off td { color: #665876; background: repeating-linear-gradient(135deg, #f7f3fd 0 8px, #efe7fa 0 16px); } .grid tr.changed td { background: #fff3d1; }
-.grid .commands { width: 1%; white-space: nowrap; border-left: 3px double var(--violet); }
+/* The buttons stay in sight when the grid is wider than the page. */
+.cards th:last-child, .commands { position: sticky; right: 0; width: 1%; white-space: nowrap; box-shadow: inset 3px 0 var(--violet); } .grid .commands { padding-left: 11px; }
 .commands .icon + .icon { margin-left: 2px; }
 .pass { color: var(--pass); font-weight: 700; } .block { color: var(--block); font-weight: 700; } td .pass, td .block { white-space: nowrap; }
 .none, .hint, .count { color: var(--dim); } .count, .hint { font-size: 13px; margin: 5px 0 0; }
@@ -153,7 +154,7 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
   nav summary, nav[aria-label="Menu"] a, nav details details summary { min-height: 42px; padding-block: 9px; }
   main { padding: 0 10px; } .head, main > footer { margin-inline: -10px; padding-inline: 10px; } .head { flex-wrap: wrap; min-height: 56px; margin-bottom: 12px; } .head h1 { font-size: 30px; }
   .box { padding: 12px 10px; } .box h2 { margin-inline: -10px; padding-inline: 10px; } .box > h2:first-child { margin-top: -12px; } .box > h2:first-child::after { right: -8px; }
-  .dirty .countdown, .hold .countdown { height: 50px; } .secs { font-size: 23px; line-height: 25px; }
+  .dirty .countdown, .hold .countdown { height: 50px; }
   .banner button { flex: 1 1 auto; } .banner label { width: 100%; } .banner label input { flex: 1; min-width: 0; }
   .toolbar > * { flex: 1 1 150px; } .toolbar .button { text-align: center; } .toolbar input { width: 100%; }
   .field { grid-template-columns: minmax(0, 1fr); gap: 2px; margin-inline: -10px; padding-inline: 10px; } .edit .buttons { padding-left: 0; }
@@ -161,8 +162,11 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
   .cards, .cards tbody { display: block; } .cards thead { display: none; }
   .cards tr { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 10px; border: 2px solid var(--line); }
   .cards td { border-bottom: 1px dotted var(--line); overflow-wrap: anywhere; } .cards td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--dim); }
-  .cards .commands { grid-column: 1 / -1; width: auto; border: 0; display: flex; justify-content: flex-end; gap: 6px; } .cards .commands .icon { min-width: 42px; min-height: 40px; } .cards .commands::before { margin: auto auto auto 0; }
+  .cards .commands { position: static; grid-column: 1 / -1; width: auto; box-shadow: none; display: flex; justify-content: flex-end; gap: 6px; } .cards .commands .icon { min-width: 42px; min-height: 40px; } .cards .commands::before { margin: auto auto auto 0; }
 }
+
+/* Measured inside the iframe */
+@media (max-width: 500px) { .secs { font-size: 23px; line-height: 25px; } }
 
 /* Only decorations move, and only for those who did not ask for less. */
 @media (prefers-reduced-motion: no-preference) {
