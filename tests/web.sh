@@ -37,3 +37,15 @@ sleep 1; restart
 apply "{\"chaos\":0,\"forwards\":[$F]}"
 is "a page from before a restart cannot confirm other rules" "$(post / do=confirm "id=$id")" 400
 hasnt "nothing was saved" "$(cat "$tmp/config.json")" 8080
+
+# <img src="http://localhost:8080/..."> on any web page can send these.
+for path in $(grep 'show: Grid' src/pages/mod.rs | grep -o 'path: "[^"]*' | cut -d'"' -f2); do
+  is "an address nobody typed: $path" "$(code "$U$path?edit=new&iface=x")" 200
+done
+
+for n in 1 2 3; do
+  python3 -I -c 'import json, sys; n = int(sys.argv[1]); print(json.dumps({"aliases": [{"name": f"a{i}", "content": "\n".join(f"10.{i}.{j // 250}.{j % 250 + 1}" for j in range(5000))} for i in range(n * 10)]}))' $n > "$tmp/big.json"
+  is "a config full of addresses" "$(code "${J[@]}" -d "@$tmp/big.json" $U/api/propose)" 200
+done
+discard
+is "its backup goes back in through the form" "$(code -H "Origin: $U" -d do=restore --data-urlencode "json@$tmp/big.json" $U/system/config/backup) $(api state | jq '.draft.aliases | length')" "303 30"

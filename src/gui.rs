@@ -539,7 +539,7 @@ fn edit(cx: &Ctx, v: &View, sec: &Section, typed: Option<&Pairs>) -> Html {
             None => {
                 let mut r: Map<String, Value> = fields.iter().map(|f| (f.key.into(), if let Kind::Bool = f.kind { json!(f.default == "true") } else { json!(f.default) })).collect();
                 let iface = get(&cx.query, "iface");
-                if !iface.is_empty() { r["iface"] = json!(iface) }
+                if let Some(i) = r.get_mut("iface").filter(|_| !iface.is_empty()) { *i = json!(iface) }
                 ("new".into(), r.into(), String::new())
             }
         },
