@@ -2,13 +2,14 @@
 rustPlatform.buildRustPackage {
   pname = "slopwall";
   inherit ((lib.importTOML ./Cargo.toml).package) version;
-  # Only what cargo needs: target/, prototype/ and stray key files never reach the store.
+  # Only what cargo needs: no rebuild for a changed test, no stray key file in the store.
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src (lib.fileset.maybeMissing ./tests) ];
+    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ];
   };
   cargoLock.lockFile = ./Cargo.lock;
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ aws-lc ]; # TLS library of ureq; the nixpkgs Rust hooks refuse the bundled copy
+  doCheck = false; # panic = "abort" makes cargo compile every crate again for the tests: run cargo test and test.sh instead
   meta.mainProgram = "slopwall";
 }
