@@ -149,7 +149,8 @@ fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     if !cfg.suricata.on {
         return if ["inactive", "failed"].contains(&now.as_str()) { Ok(()) } else { sys::run(&["systemctl", "stop", UNIT]).map(drop) };
     }
-    fs::create_dir_all(out()).map_err(io)?;
+    // Made here, so that the group may write in it: at boot systemd gives everything in the state folder to root, and one that Suricata made would be closed to it.
+    fs::create_dir_all(out().join("cache")).map_err(io)?;
     let yaml = render(home, cfg.suricata.mode);
     // What the running one was started with, and what it was told to load since. HOME_NET counts as rules: a reload reads it again.
     let want = format!("{} {}", hash(&render("", cfg.suricata.mode)), hash(&(yaml.clone() + &rulesets::key(cfg))));
