@@ -192,12 +192,16 @@ fn merge(cfg: &Config) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
 /// Two at a time would write the same files.
 static WORK: Mutex<()> = Mutex::new(());
 
-fn put(name: &str, data: &[u8]) -> Result<bool, String> {
+fn put_lists(files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    files.iter().try_for_each(|(name, data)| put(&format!("lists/{name}"), data))
+}
+
+fn put(name: &str, data: &[u8]) -> Result<(), String> {
     let path = dir().join(name);
     if fs::read(&path).is_ok_and(|old| old == data) {
-        return Ok(false);
+        return Ok(());
     }
-    fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path, data)).map(|()| true).map_err(|e| format!("{}: {e}", path.display()))
+    fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path, data)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Writes $STATE_DIRECTORY/suricata/slopwall.rules from the downloaded files and the personal rules. True if it changed.
@@ -209,33 +213,40 @@ pub fn compile(cfg: &Config) -> Result<bool, String> {
         return Ok(false);
     }
     let (text, files, ..) = merge(cfg);
-    let mut changed = false;
-    for (name, data) in &files {
-        changed |= put(&format!("lists/{name}"), data)?;
-    }
-    changed |= put("slopwall.rules", text.as_bytes())?;
+    put_lists(&files)?;
+    put("slopwall.rules", text.as_bytes())?;
     put("compiled", key.as_bytes())?;
     for f in fs::read_dir(dir().join("lists")).into_iter().flatten().flatten().filter(|f| !files.contains_key(&*f.file_name().to_string_lossy())) {
         let _ = fs::remove_file(f.path());
     }
-    Ok(changed)
+    // Not only when the rules differ: a list that they load may be new.
+    Ok(true)
 }
 
-/// Asks Suricata which rules it refuses, and remembers them for `compile`. It takes a while: never call it with the engine locked.
+/// Asks Suricata which rules it refuses, and remembers them for the next `compile`. It takes a while: never call it with the engine locked.
 fn check(cfg: &Config) -> Result<String, String> {
     let (yaml, trial, key) = (dir().join("suricata.yaml"), dir().join("trial.rules"), key(cfg));
     if !yaml.exists() || fs::read_to_string(dir().join("checked")).is_ok_and(|k| k == key) {
         return Ok(String::new());
     }
-    compile(cfg)?;
-    let text = fs::read_to_string(dir().join("slopwall.rules")).map_err(|e| format!("slopwall.rules: {e}"))?;
+    let one = WORK.lock().unwrap();
+    let (text, files, ..) = merge(cfg);
+    put_lists(&files)?;
     put("trial.rules", text.as_bytes())?;
+    // An apply must not wait for Suricata.
+    drop(one);
+    let compiled = || fs::read(dir().join("compiled")).ok();
+    let before = compiled();
     let (yaml, rules, logs) = (yaml.display().to_string(), trial.display().to_string(), dir().join("trial").display().to_string());
     let _ = fs::create_dir_all(&logs);
     // The cheap settings only change how fast it would run: checking 53.000 rules takes 8 seconds instead of 32, and less memory.
     let run = sys::output(&["nice", "-n", "19", "suricata", "-T", "-c", &yaml, "-S", &rules, "-l", &logs, "--set", "detect.profile=low", "--set", "detect.sgh-mpm-context=single", "--set", "mpm-algo=ac-ks"], "", Duration::from_secs(900));
     let _ = (fs::remove_file(&trial), fs::remove_dir_all(&logs));
     let run = run?;
+    if compiled() != before {
+        // An apply took away lists that this run needed: what it says means nothing. The next round tries again.
+        return Ok(String::new());
+    }
     let said = String::from_utf8_lossy(&run.stderr).into_owned() + &String::from_utf8_lossy(&run.stdout);
     let lines: Vec<&str> = text.lines().collect();
     let bad: Vec<&str> = said.lines().filter(|l| l.contains("error parsing signature"))
@@ -250,7 +261,7 @@ fn check(cfg: &Config) -> Result<String, String> {
     let (_, _, out, count) = merge(cfg);
     let mine: Vec<&str> = cfg.suricata_sigs().filter(|s| bad.iter().any(|b| b.split_once(' ').map(|x| x.1) == s.split_once(' ').map(|x| x.1.trim_start()))).collect();
     let mine = if mine.is_empty() { String::new() } else { format!(". Regole personali rifiutate da Suricata: {}", mine.join(" ")) };
-    Ok(format!("Regole in uso: {count}. Lasciate fuori: {} doppie, {} che spegnono le altre, {} senza il loro file o con un programma, {} rifiutate da Suricata{mine}", out.double, out.pass, out.files, out.refused))
+    Ok(format!("Regole in uso: {count}. Lasciate fuori: {} doppie o spente a mano, {} che spegnono le altre, {} senza il loro file o con un programma, {} rifiutate da Suricata{mine}", out.double, out.pass, out.files, out.refused))
 }
 
 fn stale(url: &str, hours: u32) -> bool {
