@@ -19,6 +19,7 @@ let
         ct state established,related accept
         iifname "${cfg.mgmt}" tcp dport 22 accept
       }
+      chain forward { type filter hook forward priority filter; policy drop; }
     }
   '';
   str = description: lib.mkOption { type = lib.types.str; inherit description; };
@@ -106,6 +107,7 @@ in
     };
     # The routes and rules that slopwall adds are not networkd's to remove.
     systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
+    boot.kernel.sysctl."net.ipv6.conf.default.accept_ra" = 0; # nobody on an inside network gives the firewall an IPv6 address
     systemd.network.wait-online.enable = false; # a firewall boots without cables too
     services.resolved.settings.Resolve = { LLMNR = false; MulticastDNS = false; }; # only a client: no open ports on the networks
 
