@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # End-to-end tests: throwaway network namespaces, real packets.
 # Needs root, cargo, nftables, iproute2, curl, netcat-openbsd.
-# Usage: ./test.sh [part...]   The parts run side by side, each in its own namespaces.
+# Usage: ./test.sh [part...]   The parts run side by side, one per core, each in its own namespaces.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -z "${bin:-}" ]; then
   cargo build --quiet
   export bin=$PWD/target/debug/slopwall run=$$ # other runs on this machine have other names
   [ $# -gt 0 ] || set -- engine gui $(ls tests | sed -n 's/\.sh$//p')
-  pids=(); failed=
-  for part in "$@"; do "./$(basename "$0")" "$part" & pids+=($!); done
-  for p in "${pids[@]}"; do wait "$p" || failed=1; done
-  [ -z "$failed" ] || { echo "FAILED"; exit 1; }
+  # Not all at once: a machine that is too busy fails checks that wait for something.
+  printf '%s\n' "$@" | xargs -P "$(nproc)" -n 1 "./$(basename "$0")" || { echo "FAILED"; exit 1; }
   echo "all passed"; exit
 fi
 

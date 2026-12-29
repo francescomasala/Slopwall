@@ -43,8 +43,9 @@ state() { page $A | sed 's/.*Liste da URL//' | grep -o "/$1</bdi>.*" | sed 's/<\
 
 allow "list never downloaded: the alias is empty" "$l" 10.91.0.2 80
 has "the page says so" "$(state good)" "Mai"
-is "update now" "$(post $A do=update)" 303
-for _ in $(seq 100); do grep -q '"result":"' "$tmp/jobs.json" 2>/dev/null && break; sleep 0.2; done # a busy machine takes longer than the page waits
+# A busy machine takes longer than the page waits.
+update() { post $A do=update; for _ in $(seq 100); do jq -e '.[0].result' "$tmp/jobs.json" >/dev/null 2>&1 && break; sleep 0.2; done; }
+is "update now" "$(update)" 303
 deny "a rule with the alias blocks" "$l" 10.91.0.2 80
 has "the network of the list is in the kernel" "$(set_ good)" "8.8.8.0/24"
 hasnt "0.0.0.0/0 is refused" "$(set_ good)" "0.0.0.0"
@@ -61,9 +62,9 @@ for n in missing cut huge many html junk empty; do hasnt "$n: nothing in the ker
 has "a blocklist with too many names" "$(cat "$tmp/lists/$(printf %s "$W/names2" | sha256sum | cut -d' ' -f1).json")" "il massimo è 500000"
 is "blocklist downloaded" "$(cat "$tmp/lists/$(printf %s "$W/names" | sha256sum | cut -d' ' -f1)")" "$(cat "$tmp/www/names")"
 
-echo 8.8.4.4 > "$tmp/www/good"; post $A do=update >/dev/null
+echo 8.8.4.4 > "$tmp/www/good"; update >/dev/null
 allow "a new version reaches the kernel" "$l" 10.91.0.2 80
-echo '<html>' > "$tmp/www/good"; post $A do=update >/dev/null
+echo '<html>' > "$tmp/www/good"; update >/dev/null
 has "a broken version leaves the old one in the kernel" "$(set_ good)" "8.8.4.4"
 has "and the page says so" "$(state good)" "Resta in uso la copia di prima"
 
