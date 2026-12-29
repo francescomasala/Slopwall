@@ -4,26 +4,13 @@ use maud::{Html, html};
 use std::{env, fs, path::Path};
 
 /// Folklore of the congress and of the camp. None of it is about this network, and the widget says so.
-const NEWS: &[&str] = &[
-    "Al Congress la rete via cavo non ha firewall: chi ha apparecchi vecchi se ne porta uno. Il nostro è più vecchio degli apparecchi",
-    "Prima regola del campo: porta quello che vorresti vedere. Abbiamo portato un firewall, volevamo vedere una crostata",
-    "Le lucine di questa scatola sono la più piccola installazione luminosa del mondo, secondo un sondaggio fra le lucine",
-    "Regola 6-2-1: sei ore di sonno, due pasti, una doccia. È in ultima posizione e nessun pacchetto ci arriva",
-    "Asta di fine evento: un cavo giallo, un solo proprietario, sempre tenuto in garage",
-    "Il mondo di fuori si chiama mondo di default. La rotta di default ci porta lì, senza chiedere se ne avevi voglia",
-    "La paperella sul pannello è reperibile 24 ore su 4 giorni. Risponde sempre la stessa cosa e di solito ha ragione",
-    "Porta 23: due più tre fa cinque, e telnet fa ancora domande. (fnord)",
-    "Il round di finanziamento si è chiuso con una prolunga, due adattatori e una stretta di mano",
-    "Rilasciata la versione 0.1 della tabella di marcia: ora c'è il tavolo, manca la marcia",
-];
-
 fn widget(title: &str, path: &str, name: &str, class: &str, wide: bool) -> Html {
     html! { section.box.wide[wide] { h2 { a href=(path) { (title) } } (frame(name, class)) } }
 }
 
 pub fn dashboard(cx: &Ctx) -> Html {
     let rows = jacks(cx).len().div_ceil(4).clamp(1, 4);
-    let first = memes::pick(NEWS);
+    let first = memes::pick(memes::ANNOUNCEMENTS);
     html! { div.widgets {
         section.box.wide.bay { h2 { a href="/interfaces/overview" { "Pannello frontale" } } (frame("ports", &format!("jacks r{rows}"))) }
         (widget("Informazioni di sistema", "/reporting/health", "system", "info", false))
@@ -37,13 +24,12 @@ pub fn dashboard(cx: &Ctx) -> Html {
         section.box {
             h2 { "Annunci" }
             p.count { "Nessuno di questi riguarda la tua rete." }
-            ul.news { @for n in NEWS.iter().cycle().skip_while(|n| **n != first).take(3) { li { (n) "." } } }
+            ul.news { @for n in memes::ANNOUNCEMENTS.iter().cycle().skip_while(|n| **n != first).take(3) { li { (n) "." } } }
         }
         section.box {
             h2 { "Dicono di noi" }
             blockquote { (memes::pick(memes::TESTIMONIALS)) }
-            p.badges { @for b in memes::BADGES { span { (b) } " " } }
-            p.count { "Recensioni e bollini inventati da noi, con cura." }
+            p.count { "Recensioni inventate da noi, con cura." }
         }
     } }
 }
@@ -90,6 +76,7 @@ fn blades(cx: &Ctx) -> Html {
     ];
     html! {
         ul.blades { @for (name, path, on, what) in all { li { a.blade.on[on] href=(path) { (lever(on)) span { b { (name) } " " em { @if on { "Accesa" } @else { "Spenta" } } " " small { (what) } } } } } }
+        p.count { i { (memes::pick(memes::BLADES)) } }
         p.count { "Le leve mostrano la configurazione in funzione. Per spostarne una, aprila: qui non si tira niente." }
     }
 }

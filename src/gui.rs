@@ -163,11 +163,12 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
             header.head {
                 h1 { (title) }
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
-                ul.badges aria-hidden="true" { @for b in memes::BADGES.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } }
+                @if !title.contains("ISO") { ul.badges aria-hidden="true" { @for b in memes::BADGES.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } } }
             }
             (banner(cx, &v, error))
             (body)
-            footer { ul.badges aria-hidden="true" { @for b in memes::BADGES { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
+            p.note { b { "🤖 Assistente inutile. " } (memes::note(title)) "." }
+            footer { @if !title.contains("ISO") { ul.badges aria-hidden="true" { @for b in memes::BADGES { li { (b) } } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
         }
     } })
 }

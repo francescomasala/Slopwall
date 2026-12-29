@@ -73,6 +73,7 @@ main { display: flex; flex-direction: column; padding: 0 20px; min-width: 0; }
 .box > h2:first-child::after { content: "✨" / ""; position: absolute; right: -14px; top: -17px; font-size: 26px; pointer-events: none; }
 .widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; gap: 18px; margin-bottom: 18px; } .widgets .box { margin: 0; } .wide { grid-column: 1 / -1; }
 main > footer { margin: auto -20px 0; padding: 14px 20px 16px; background: var(--crew) top / 100% 4px no-repeat, var(--night); color: #ecd9ff; font-size: 13px; text-align: center; }
+.note { width: fit-content; max-width: 100%; margin: 0 0 18px; padding: 8px 14px; border-radius: 14px 14px 14px 2px; background: #2a0f57; color: #f3e6ff; font-style: italic; }
 footer .badges { margin: 4px 0 12px; }
 
 /* What waits to be applied */
@@ -251,4 +252,3 @@ fieldset { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; } legend { mar
 meter { width: 80px; height: 14px; vertical-align: middle; }
 .news { padding-left: 20px; margin: 8px 0; } .news li { margin-bottom: 8px; } .news li::marker { content: "🚀 "; }
 blockquote { margin: 0 0 12px; padding: 10px 14px; border-left: 6px solid var(--pink); background: var(--row); font-style: italic; }
-.badges span { display: inline-block; margin: 0 2px 6px 0; padding: 3px 10px; border-radius: 99px; background: var(--slop); color: #fff; font-size: 12px; font-weight: 700; }

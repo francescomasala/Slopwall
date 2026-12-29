@@ -30,6 +30,19 @@ pub const BAN: &[&str] = &[
     "Reo di aver arrotolato un cavo attorno al gomito davanti a testimoni",
     "Bandito per aver chiamato \"ecosistema\" una ciabatta con sei prese",
     "Conservare questo certificato: serve per ritirare il cappotto",
+    "Giurava di essere in lista. Adesso è vero",
+    "Accompagnato all'uscita da due jumbo frame con l'auricolare",
+    "Lasciava le connessioni mezze aperte e usciva il caldo",
+    "Al citofono ha chiesto del signor Root. Il signor Root non riceve",
+    "Si difende dicendo \"stavo solo guardando\". Anche noi",
+    "Il bando è nominativo, l'indirizzo è dinamico: condoglianze al prossimo inquilino",
+    "Effetti personali restituiti: una porta effimera, mezzo handshake, un accendino",
+    "Gli è stato concesso un ultimo ping. Senza risposta",
+    "Bussava alle porte dicendo \"ho visto la luce accesa\"",
+    "Si è presentato con un mazzo di fiori e una wordlist",
+    "Consegnare all'uscita il braccialetto, la borraccia e i quattro byte dell'indirizzo",
+    "In fede firmano tre testimoni, tutti residenti in 127.0.0.0/8",
+    "Ha chiesto di parlare con il responsabile. Il responsabile è un set di nftables",
 ];
 
 pub const AGENT: &[&str] = &[
@@ -43,6 +56,18 @@ pub const AGENT: &[&str] = &[
     "Valuto tre ipotesi, due delle quali sono la stessa col cappello",
     "Allineo gli stakeholder: due ventole e una vite",
     "Metto a verbale che stavo pensando",
+    "Porto l'acqua a chi è in coda. La coda è FIFO, la sete no",
+    "Faccio la guardia a una porta che nessuno usa dal 2019. Stanotte ha cigolato",
+    "Al DECT mi chiedono \"dove sei?\". Per un processo è una domanda molto intima",
+    "Volevo chiedere agli altri angeli, ma loro stanno aiutando davvero",
+    "Cerco la scala. Chi l'aveva presa è in cima a un'altra scala",
+    "Ho etichettato tutti i cavi \"non staccare\". Ora ne devo staccare uno",
+    "Mi sto facendo il briefing da solo. Alla prima domanda non ho saputo rispondere",
+    "Bevo un mate immaginario. Penso alla stessa velocità, ma con più convinzione",
+    "Ho il badge e nessuna chiave: io propongo, la conferma è roba tua",
+    "Sposto un tavolo di tre metri. Il prossimo turno lo rimetterà dov'era",
+    "Cerco il nastro buono. Ce l'ha sempre qualcuno che è appena uscito",
+    "Faccio una cosa alla volta. La prima è capire quale",
 ];
 
 // Shown in any empty list (rules, forwards, devices, alerts), so no line may name one of them.
@@ -57,6 +82,19 @@ pub const EMPTY: &[&str] = &[
     "Niente da mostrare, solo quattro puntine e un rancore",
     "Niente da mostrare: uno sgabello e una rivista di caravan del 2003",
     "Niente da mostrare: l'assemblea si è sciolta sul verbale precedente",
+    "È così vuoto che il ping fa davvero l'eco",
+    "È passato il robot aspirapolvere ed è stato fin troppo bravo",
+    "Tutte intestazioni e nessuna riga, come certe riunioni",
+    "Abbiamo fatto SELECT * e non si è presentato nessuno",
+    "Arredamento di /dev/null, stile scandinavo",
+    "Vuoto, ma ci sono tre prese libere. Restiamo qui",
+    "Come una stazione a Ferragosto: un neon che ronza e il distributore che ha finito tutto",
+    "Vuoto come il cassetto delle pile quando servono due stilo",
+    "Non c'è niente, però è un niente con il gradiente",
+    "Il contenuto è su un portatile scarico, dentro un treno fermo fuori Hannover",
+    "Zero righe. Le abbiamo contate due volte, la seconda con le dita",
+    "Passa rotolando un jumbo frame, poi più niente",
+    "Vuoto come l'album fotografico di un Congress",
 ];
 
 pub const BLOCK: &[&str] = &[
@@ -128,8 +166,6 @@ pub const ASSISTANT: &[&str] = &[
     "Ho contato i cavi: sono più di uno, meno di tutti",
 ];
 
-// House style: no full stop at the end of a line.
-
 /// Dashboard, "Annunci".
 pub const ANNOUNCEMENTS: &[&str] = &[
     "Sul sito del Congress c'era scritto \"portate un firewall\". Abbiamo esagerato",
@@ -151,6 +187,16 @@ pub const ANNOUNCEMENTS: &[&str] = &[
     "Dopo le 3:00 la frase \"ho quasi finito\" non ha più valore legale",
     "Giorno e notte sono stati accorpati per esigenze di servizio. Tornano separati il 31",
     "Il premio \"cittadino modello\" va al cavo grigio: collegato dal giorno 0, mai una lamentela",
+    "Al Congress la rete via cavo non ha firewall: ognuno porta il suo. Il nostro ha una papera",
+    "Prima regola del campo: porta quello che vorresti vedere. Volevamo una crostata, abbiamo portato un firewall",
+    "Le lucine di questa scatola sono la più piccola installazione luminosa del mondo, dicono le lucine",
+    "Regola 6-2-1: sei ore di sonno, due pasti, una doccia. È in ultima posizione e nessun pacchetto ci arriva",
+    "Asta di fine evento: un cavo giallo, un solo proprietario, sempre tenuto in garage",
+    "Il mondo di fuori si chiama mondo di default. La rotta di default ci porta lì, senza chiedere",
+    "La paperella sul pannello è reperibile 24 ore su 4 giorni. Risponde sempre uguale e di solito ha ragione",
+    "Porta 23: due più tre fa cinque, e telnet fa ancora domande. (fnord)",
+    "Il round di finanziamento si è chiuso con una prolunga, due adattatori e una stretta di mano",
+    "Rilasciata la versione 0.1 della tabella di marcia: ora c'è il tavolo, manca la marcia",
 ];
 
 /// Next to a random score for a LAN device. The page must say that the score is a dice roll.
@@ -170,23 +216,6 @@ pub const CITIZEN: &[&str] = &[
     "Difficile da modellare: abbiamo provato con la plastilina",
 ];
 
-/// Only next to a real ban, like BAN.
-pub const HAUSVERBOT: &[&str] = &[
-    "Giurava di essere in lista. Adesso è vero",
-    "Accompagnato all'uscita da due jumbo frame con l'auricolare",
-    "Lasciava le connessioni mezze aperte e usciva il caldo",
-    "Al citofono ha chiesto del signor Root. Il signor Root non riceve",
-    "Si difende dicendo \"stavo solo guardando\". Anche noi",
-    "Il bando è nominativo, l'indirizzo è dinamico: condoglianze al prossimo inquilino",
-    "Effetti personali restituiti: una porta effimera, mezzo handshake, un accendino",
-    "Gli è stato concesso un ultimo ping. Senza risposta",
-    "Bussava alle porte dicendo \"ho visto la luce accesa\"",
-    "Si è presentato con un mazzo di fiori e una wordlist",
-    "Consegnare all'uscita il braccialetto, la borraccia e i quattro byte dell'indirizzo",
-    "In fede firmano tre testimoni, tutti residenti in 127.0.0.0/8",
-    "Ha chiesto di parlare con il responsabile. Il responsabile è un set di nftables",
-];
-
 /// Next to a traffic graph. No line gives a figure or explains a spike.
 pub const NOC: &[&str] = &[
     "Finisci la banda, che domani non è più buona",
@@ -200,22 +229,6 @@ pub const NOC: &[&str] = &[
     "Usa più banda: sotto il tavolo ci scaldiamo i piedi con questo firewall",
     "Un aggiornamento da 4 GB è il modo in cui un telefono dice \"mi annoio\"",
     "Guardare il grafico non lo fa salire. Ci abbiamo provato in sei, per un'ora",
-];
-
-/// The AI agent as an angel on its first shift, only while a request is running.
-pub const ANGEL: &[&str] = &[
-    "Porto l'acqua a chi è in coda. La coda è FIFO, la sete no",
-    "Faccio la guardia a una porta che nessuno usa dal 2019. Stanotte ha cigolato",
-    "Al DECT mi chiedono \"dove sei?\". Per un processo è una domanda molto intima",
-    "Volevo chiedere agli altri angeli, ma loro stanno aiutando davvero",
-    "Cerco la scala. Chi l'aveva presa è in cima a un'altra scala",
-    "Ho etichettato tutti i cavi \"non staccare\". Ora ne devo staccare uno",
-    "Mi sto facendo il briefing da solo. Alla prima domanda non ho saputo rispondere",
-    "Bevo un mate immaginario. Penso alla stessa velocità, ma con più convinzione",
-    "Ho il badge e nessuna chiave: io propongo, la conferma è roba tua",
-    "Sposto un tavolo di tre metri. Il prossimo turno lo rimetterà dov'era",
-    "Cerco il nastro buono. Ce l'ha sempre qualcuno che è appena uscito",
-    "Faccio una cosa alla volta. La prima è capire quale",
 ];
 
 /// Index = chaos percent: a real congress motto, and a line whose odds are the real ones.
@@ -333,18 +346,6 @@ pub const SUPPORT: &[&str] = &[
     "Questionario finale: ci dica, da 9 a 10, quanto è soddisfatto",
 ];
 
-/// The joke contract, all articles in order.
-pub const LICENSE: &[&str] = &[
-    "Art. 1: il contratto si intende accettato passando davanti al rack con aria competente",
-    "Art. 2: la licenza copre un (1) firewall, due (2) ventole e nessun (0) rimpianto",
-    "Art. 3: è vietato decompilare il software a tavola",
-    "Art. 4: se due articoli si contraddicono, vince quello scritto più in grande",
-    "Art. 5: il foro competente è quello sul pannello posteriore, in basso a destra",
-    "Art. 6: il software è fornito così com'è. Avreste dovuto vederlo ieri",
-    "Art. 7: la prova dura 60 secondi. Senza conferma tornano le regole di prima. Questo è vero",
-    "Art. 8: nessuno ha mai letto fin qui. Se c'è qualcuno, tossisca",
-];
-
 /// Setup wizard, any step.
 pub const WIZARD: &[&str] = &[
     "Procedura guidata. Da chi? Avanti",
@@ -355,32 +356,6 @@ pub const WIZARD: &[&str] = &[
     "Niente barra di avanzamento: al 99 % si fermava sempre a salutare tutti",
     "Indirizzo, maschera, gateway. Se ti chiede l'ascendente, hai sbagliato procedura",
     "L'ultimo passo si fa con la faccia di chi aveva capito tutto dall'inizio",
-];
-
-/// "Feature: the truth. The joke", split at the first ": ". Remove a line when the feature arrives.
-pub const MISSING: &[&str] = &[
-    "IPsec: non c'è. Chi ce l'ha non ricorda più cosa ha scritto nella fase 2",
-    "OpenVPN: non c'è. Per la VPN c'è WireGuard, che ha meno opzioni di un tostapane",
-    "Captive portal: non c'è. Gli ospiti entrano senza giurare di aver letto le condizioni",
-    "Alta affidabilità: non c'è. Se si ferma questa macchina si ferma la rete, e finalmente si pranza",
-    "Proxy web: non c'è. Le pagine passano intere, senza assaggiatore",
-    "Ispezione dei pacchetti: non c'è. Si legge l'indirizzo sulla busta, non la lettera",
-    "Antivirus: non c'è. Se l'allegato si chiama fattura.pdf.exe, tocca ancora a te",
-    "Routing dinamico (OSPF, BGP): non c'è. Le rotte si scrivono a mano, con la lingua di fuori",
-    "DNS dinamico: non c'è. Se di notte il provider ti cambia IP, lo scopri a colazione",
-    "Autorità di certificazione: non c'è. In compenso niente scade di domenica mattina",
-    "Ruoli nella GUI: non ci sono. Chi entra può tutto, come chi ha le chiavi del furgone",
-    "LDAP e RADIUS: non ci sono. Gli utenti sono quelli di Linux, e si fa l'appello per nome",
-    "Secondo fattore: slopwall non ne ha uno suo. Il primo è SSH, trattalo bene",
-    "GeoIP: non c'è. Al traffico non si chiede il passaporto, solo la porta",
-    "NetFlow: non c'è. Un report settimanale in meno da non aprire",
-    "IPv6: non viene instradato. Gli IPv4 stanno finendo dal 2011, uno in più lo troviamo",
-    "PPPoE: non si configura da qui. Di solito ci pensa il modem del provider, sbuffando",
-    "Wi-Fi: non c'è. Serve un access point, possibilmente non dietro il termosifone",
-    "Aggregazione di porte (LACP): non c'è. Un cavo, una porta, un destino",
-    "Relay DHCP: non c'è. Chi vuole un indirizzo deve presentarsi di persona",
-    "Bilanciatore e reverse proxy: non ci sono. Ogni porta inoltrata ha un solo server a cui dare la colpa",
-    "Plugin: non ci sono. Quello che vedi è tutto, viola compreso",
 ];
 
 /// ISO 27001 page. Every line is true as written.
@@ -459,23 +434,6 @@ pub const DIAG: &[&str] = &[
     "Origliare dietro la porta è maleducazione. In formato pcap è diagnostica",
     "Come per le foto al Congress: prima di catturare, chiedi a tutti quelli nell'inquadratura",
     "Senza \"not port 22\" catturi te stesso mentre catturi. Quella è terapia, non debug",
-];
-
-/// Any empty list, like EMPTY: no line names what is missing.
-pub const EMPTY2: &[&str] = &[
-    "È così vuoto che il ping fa davvero l'eco",
-    "È passato il robot aspirapolvere ed è stato fin troppo bravo",
-    "Tutte intestazioni e nessuna riga, come certe riunioni",
-    "Abbiamo fatto SELECT * e non si è presentato nessuno",
-    "Arredamento di /dev/null, stile scandinavo",
-    "Vuoto, ma ci sono tre prese libere. Restiamo qui",
-    "Come una stazione a Ferragosto: un neon che ronza e il distributore che ha finito tutto",
-    "Vuoto come il cassetto delle pile quando servono due stilo",
-    "Non c'è niente, però è un niente con il gradiente",
-    "Il contenuto è su un portatile scarico, dentro un treno fermo fuori Hannover",
-    "Zero righe. Le abbiamo contate due volte, la seconda con le dita",
-    "Passa rotolando un jumbo frame, poi più niente",
-    "Vuoto come l'album fotografico di un Congress",
 ];
 
 /// Leases and DHCP ranges.
@@ -568,6 +526,18 @@ pub const ESC: &[&str] = &[
     "L'estate non finisce il 22 settembre. Finisce quando al campo staccano l'ultimo access point",
 ];
 
+/// What the useless assistant has to say, by the start of the page title.
+const NOTES: &[(&str, &[&str])] = &[
+    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Wake on LAN", WOL),
+    ("Sistema: Gateway", GATEWAY), ("Sistema: Rotte", GATEWAY), ("Firewall: Shaper", SHAPER), ("Sistema: Configurazione: Storico", HISTORY),
+    ("Sistema: Configurazione: Procedura guidata", WIZARD), ("Sistema: Conformità", COMPLIANCE), ("Rapporti: Traffico", NOC), ("Aiuto: Supporto", SUPPORT),
+    ("Lobby", ESC), ("Aiuto", ESC), ("", ASSISTANT),
+];
+
+pub fn note(title: &str) -> &'static str {
+    pick(NOTES.iter().find(|n| title.starts_with(n.0)).unwrap().1)
+}
+
 pub fn pick(list: &[&'static str]) -> &'static str {
     list[RandomState::new().build_hasher().finish() as usize % list.len()]
 }
@@ -578,7 +548,7 @@ mod tests {
 
     #[test]
     fn lists_are_filled_and_lines_are_short() {
-        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, HAUSVERBOT, NOC, ANGEL, BLADES, SUPPORT, LICENSE, WIZARD, MISSING, COMPLIANCE, LOG, POWER, DIAG, EMPTY2, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC] {
+        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC] {
             assert!(!list.is_empty());
             assert!(list.contains(&pick(list)));
             for line in list {

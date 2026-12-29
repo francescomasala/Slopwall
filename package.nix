@@ -2,7 +2,7 @@
 rustPlatform.buildRustPackage {
   pname = "slopwall";
   inherit ((lib.importTOML ./Cargo.toml).package) version;
-  # Only what cargo needs: target/, prototype/ and stray key files never reach the store.
+  # Only what cargo needs: target/ and stray key files never reach the store.
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src (lib.fileset.maybeMissing ./tests) ];

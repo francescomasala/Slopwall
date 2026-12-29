@@ -144,8 +144,16 @@ pub fn state() -> Result<String, String> {
     sys::run(&["systemctl", "show", "--property=ActiveState", "--value", UNIT]).map(|s| s.trim().to_string())
 }
 
-/// Restarts dnsmasq and waits until it answers.
+/// One at a time: the engine, the download of the lists and the restart button all end up here.
+static ONE: Mutex<()> = Mutex::new(());
+
 pub fn restart() -> Result<(), String> {
+    let _one = ONE.lock().unwrap();
+    start_again()
+}
+
+/// Restarts dnsmasq and waits until it answers.
+fn start_again() -> Result<(), String> {
     sys::run(&["systemctl", "restart", UNIT])?;
     for _ in 0..50 {
         if stats("cachesize").is_some() {
@@ -161,8 +169,6 @@ pub fn restart() -> Result<(), String> {
 }
 
 pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
-    // The engine calls it, and so does the download of the lists.
-    static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap();
     let written = write(cfg, s);
     trim(cfg, s);
@@ -178,7 +184,7 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     // What dnsmasq was started with. After a crash the file on disk may be newer than what runs.
     let (wanted, started) = (fs::read(state_dir().join("dnsmasq.conf")).unwrap_or_default(), state_dir().join("dnsmasq.started"));
     if !wanted.is_empty() && (now != "active" || fs::read(&started).ok().as_ref() != Some(&wanted)) {
-        restart()?;
+        start_again()?;
         sys::save(&started, &wanted).map_err(|e| e.to_string())?;
     }
     written.map(drop)

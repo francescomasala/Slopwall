@@ -1,4 +1,3 @@
-#![allow(dead_code)] // only until every module is wired
 mod agent;
 mod audit;
 mod chain;

@@ -1,4 +1,4 @@
-use crate::{audit, dns, engine::Engine, gui::{Ctx, Pairs, Reply, ago, bytes, get, num, table}, jobs, lists, sys};
+use crate::{audit, dns, engine::Engine, gui::{Ctx, Pairs, Reply, ago, bytes, get, num, table}, jobs, lists, memes, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, time::Duration};
 
@@ -138,7 +138,7 @@ pub fn leases(cx: &Ctx) -> Html {
         let (mac, until) = (text(&l["mac"]), l["until"].as_u64().unwrap_or(0));
         let fixed = cfg.hosts.iter().find(|h| h.on && h.mac.as_ref().is_some_and(|m| m.eq_ignore_ascii_case(&mac)));
         vec![html! { bdi { (text(&l["name"])) } }, html! { (text(&l["ip"])) }, html! { (mac) }, html! { @if until == 0 { "mai" } @else { (sys::date(until)) } },
-            html! { @if let Some(h) = fixed { "Fisso, " bdi { (h.host) } } @else { a href="/services/dns/hosts?edit=new" { "Rendi fisso" } } }, html! { (citizen(&mac)) " su 100" }]
+            html! { @if let Some(h) = fixed { "Fisso, " bdi { (h.host) } } @else { a href="/services/dns/hosts?edit=new" { "Rendi fisso" } } }, html! { (citizen(&mac)) " su 100. " i { (memes::CITIZEN[citizen(&mac) as usize % memes::CITIZEN.len()]) } }]
     }).collect();
     html! { section.box {
         @if !file.exists() { p.warn { b { "Manca " (file.display()) ". " } "dnsmasq non ha ancora assegnato indirizzi." } }

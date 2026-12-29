@@ -66,7 +66,10 @@ pub fn live_rows(cx: &Ctx) -> Html {
         html! { (at(e.dst, e.dport)) },
         html! { (num(e.len.into())) },
         html! { (e.flags) },
-        html! { @if e.verdict() != "accept" { i.none { (memes::DROP[(e.time as usize + usize::from(e.sport.unwrap_or(0))) % memes::DROP.len()]) } } },
+        {
+            let of = if e.verdict() == "accept" { memes::LOG } else { memes::DROP };
+            html! { i.none { (of[(e.time as usize + usize::from(e.sport.unwrap_or(0))) % of.len()]) } }
+        },
     ]).collect();
     html! { (trouble()) (table(&["Quando", "Esito", "Regola", "Interfaccia", "Protocollo", "Da", "A", "Byte", "Flag TCP", "Motivo di fantasia"], &rows)) }
 }
