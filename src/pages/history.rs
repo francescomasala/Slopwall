@@ -1,4 +1,4 @@
-use crate::{audit, chain::{self, Block}, config::read, engine::{initial, state_dir}, gui::{Ctx, Pairs, Reply, ago, changes, get, num, table}, sys};
+use crate::{audit, chain::{self, Block}, config::{Config, read}, engine::{initial, state_dir}, gui::{Ctx, Pairs, Reply, ago, changes, get, num, table}, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
 
