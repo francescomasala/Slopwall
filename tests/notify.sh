@@ -30,7 +30,9 @@ soon() { for _ in $(seq 200); do grep -qF -- "$4" <<<"$(got "$2" "$3")" && break
 row() { post $N do=row-save row=new on=on "$@"; }
 token() { post $N do=token "url=$1" "token=$2"; }
 try() { local t; t=$(page $N | sed 's/.*Come va//' | grep -o '<bdi>'"$1"'</bdi>.*' | grep -o 'test:[0-9a-f]*' | head -1); post $N "do=$t"; }
-gui
+# An nft that takes its time when it is told to.
+mkdir "$tmp/bin"; printf '#!/bin/sh\ncase "$*" in *" banned") [ ! -e "%s" ] || { mv "%s" "%s"; sleep 3; };; esac\nexec %s "$@"\n' "$tmp/hold" "$tmp/hold" "$tmp/held" "$(command -v nft)" > "$tmp/bin/nft"; chmod +x "$tmp/bin/nft"
+PATH=$tmp/bin:$PATH gui
 ip -n "$f" link add fd type veth peer name fe
 is "a row for ntfy" "$(row name=telefono kind=ntfy "url=$S/news" what=problem what=apply what=rollback what=ban what=wan)" 303
 is "a row for Matrix" "$(row name=stanza kind=matrix "url=$S" 'room=!casa:example.org' what=apply what=wan)" 303
@@ -92,6 +94,9 @@ is "in a closed folder" "$(stat -c %a "$tmp/notify")" 700
 hasnt "no names of devices" "$(cat "$tmp/wan" "$tmp/in")" nas
 has "the test is in the audit log" "$(cat "$tmp/audit.jsonl")" "Notifica di prova verso 10.91.0.2:8090: inviata"
 hasnt "the audit log does not name the topic" "$(cat "$tmp/audit.jsonl")" "/news"
+touch "$tmp/hold"; for _ in $(seq 200); do [ -e "$tmp/held" ] && break; sleep 0.1; done
+row kind=ntfy "url=$S/tardi" what=wan >/dev/null; token "$S/tardi" tk_segreto4 >/dev/null; sleep 4
+has "a token saved while the old ones are cleaned up stays" "$(grep -rh . "$tmp/notify")" tk_segreto4
 api propose "${J[@]}" -d "{\"notify\":[{\"url\":\"$S/moved\"},{\"url\":\"$S/ladro\"},{\"url\":\"$S/slow\"}]}" >/dev/null
 is "a proposal with another address" "$(try "$S/ladro")" 303
 is "does not take the token along" "$(jq -r 'select(.path == "/ladro") | .auth' "$tmp/wan")" null

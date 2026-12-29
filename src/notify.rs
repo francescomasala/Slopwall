@@ -3,8 +3,8 @@
 use crate::{audit::{self, sha256}, config::{Notify, Via}, engine::{Engine, state_dir}, nft, pages::fwlog::enc, sys};
 use std::{collections::{BTreeSet, HashSet, VecDeque}, fs, io::ErrorKind, mem::take, os::unix::fs::{DirBuilderExt, PermissionsExt}, path::PathBuf, sync::{Arc, Mutex}, thread, time::{Duration, Instant}};
 
-/// Lines of one message, and lines that wait: ntfy makes a file out of more than 4096 bytes.
-const LINES: usize = 30;
+/// Lines of one message, and lines that wait: ntfy makes a file out of more than 4096 bytes, or refuses it.
+const LINES: usize = 25;
 const EVERY: Duration = Duration::from_secs(60);
 /// With waits that double up to half an hour this is about five hours.
 const TRIES: u32 = 14;
@@ -86,6 +86,8 @@ impl Seen {
 // shortcut: what waits is only in memory, a restart loses it; keep it in a file if someone misses news of a reboot.
 pub fn tick(e: &Arc<Engine>) {
     static SEEN: Mutex<Seen> = Mutex::new(Seen::NOTHING);
+    // Before the config is read: a token saved from here on may belong to a row that is not in it yet.
+    let tokens: Vec<_> = fs::read_dir(dir()).into_iter().flatten().flatten().map(|f| f.path()).collect();
     let (v, mut seen, mut back) = (e.view(), SEEN.lock().unwrap(), false);
     // Only confirmed rows, or a trial could send the news somewhere else.
     let live: Vec<&Notify> = v.active.notify.iter().filter(|r| r.on).collect();
@@ -118,7 +120,7 @@ pub fn tick(e: &Arc<Engine>) {
         for (kind, text) in &news {
             if wants(to, kind) { q.add(text.clone()) }
         }
-        if back { (q.next, q.tries) = (None, 0) }
+        if back { q.wan_back() }
     }
     for q in queues.iter_mut().filter(|q| !live.contains(&&q.to)) {
         (q.waiting, q.going) = (VecDeque::new(), None);
@@ -129,7 +131,7 @@ pub fn tick(e: &Arc<Engine>) {
     // With a broken config the rows are gone, but not on purpose.
     if v.broken.is_none() {
         let keep: Vec<_> = known.iter().map(|r| file(&r.url)).collect();
-        for f in fs::read_dir(dir()).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| !keep.contains(&f.with_extension(""))) {
+        for f in tokens.iter().filter(|f| !keep.contains(&f.with_extension(""))) {
             let _ = fs::remove_file(f);
         }
     }
@@ -147,6 +149,8 @@ struct Queue {
     lost: usize,
     /// Id and text of the message that is on its way. It stays the same at every attempt: Matrix knows by the id that it has it already.
     going: Option<(String, String)>,
+    /// How many news are lost with it, those it only counts included.
+    news: usize,
     tries: u32,
     next: Option<Instant>,
     /// When the last attempt was and how it went.
@@ -158,7 +162,7 @@ static QUEUES: Mutex<Vec<Queue>> = Mutex::new(vec![]);
 fn queue<'a>(all: &'a mut Vec<Queue>, to: &Notify) -> &'a mut Queue {
     let n = all.iter().position(|q| q.to == *to).unwrap_or(all.len());
     if n == all.len() {
-        all.push(Queue { to: to.clone(), waiting: VecDeque::new(), lost: 0, going: None, tries: 0, next: None, last: None });
+        all.push(Queue { to: to.clone(), waiting: VecDeque::new(), lost: 0, going: None, news: 0, tries: 0, next: None, last: None });
     }
     &mut all[n]
 }
@@ -173,6 +177,11 @@ impl Queue {
         self.waiting.push_back(text);
     }
 
+    fn wan_back(&mut self) {
+        // Only what did not get through: after a success the minute still counts.
+        if self.tries > 0 { (self.next, self.tries) = (None, 0) }
+    }
+
     fn due(&self) -> bool {
         (self.going.is_some() || !self.waiting.is_empty()) && self.next.is_none_or(|t| Instant::now() >= t)
     }
@@ -181,6 +190,7 @@ impl Queue {
         self.going.get_or_insert_with(|| {
             let mut lines: Vec<_> = self.waiting.drain(..).collect();
             let lost = take(&mut self.lost);
+            self.news = lines.len() + lost;
             if lost > 0 { lines.insert(0, format!("Altre notizie andate perse: {lost}")) }
             (id(), lines.join("\n"))
         }).clone()
@@ -195,8 +205,8 @@ impl Queue {
                 if self.tries == 1 { eprintln!("notify {}: {why}", host(&self.to)) }
                 wait *= 1 << (self.tries - 1).min(5);
                 if self.tries == TRIES {
-                    self.lost += self.going.take().map_or(0, |(_, text)| text.lines().count());
-                    self.tries = 0;
+                    self.lost += self.news;
+                    (self.going, self.tries) = (None, 0);
                 }
             }
         }
@@ -280,9 +290,10 @@ mod tests {
     #[test]
     fn messages_are_short_and_an_attempt_repeats_the_same_one() {
         let mut q = new();
-        for n in 0..LINES + 7 { q.add(format!("riga {n}")) }
+        for n in 0..LINES + 7 { q.add(format!("29/12/2026 13:05:09 Indirizzi bannati: {}255.255.255.255 e altri 65531 riga {n}", "255.255.255.255, ".repeat(4))) }
         let first = q.message();
-        assert_eq!((first.1.lines().count(), first.1.lines().next(), first.1.lines().last()), (LINES + 1, Some("Altre notizie andate perse: 7"), Some("riga 36")));
+        assert_eq!((first.1.lines().count(), first.1.lines().next()), (LINES + 1, Some("Altre notizie andate perse: 7")));
+        assert!(first.1.ends_with(&format!("riga {}", LINES + 6)) && first.1.len() <= 4096, "{}", first.1.len());
         q.done(Err("no".into()));
         q.add("dopo".into());
         assert!(!q.due() && q.message() == first);
@@ -291,15 +302,28 @@ mod tests {
     }
 
     #[test]
+    fn a_wan_that_comes_and_goes_does_not_break_the_minute() {
+        let mut q = new();
+        q.done(Ok(()));
+        q.add("a".into());
+        q.wan_back();
+        assert!(!q.due());
+        q.message();
+        q.done(Err("no".into()));
+        q.wan_back();
+        assert!(q.due());
+    }
+
+    #[test]
     fn it_gives_up_and_says_so() {
         let mut q = new();
-        q.add("a".into());
+        for _ in 0..LINES + 3 { q.add("a".into()) }
         for _ in 0..TRIES { q.message(); q.done(Err("no".into())) }
         assert!(q.going.is_none() && !q.due());
         q.next = None;
         assert!(!q.due());
         q.add("b".into());
-        assert!(q.due() && q.message().1 == "Altre notizie andate perse: 1\nb");
+        assert!(q.due() && q.message().1 == format!("Altre notizie andate perse: {}\nb", LINES + 3));
     }
 
     #[test]
