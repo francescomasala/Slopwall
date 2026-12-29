@@ -89,7 +89,7 @@ fn blades(cx: &Ctx) -> Html {
         ("MCP", "/services/mcp", true, "Via SSH, propone e basta".into()),
     ];
     html! {
-        ul.blades { @for (name, path, on, what) in all { li { a.blade.on[on] href=(path) { (lever(on)) span { b { (name) } " " em { @if on { "Accesa" } @else { "Spenta" } } " " small { (what) } } } } } }
+        ul.blades { @for (name, path, on, what) in all { li { a.blade.on[on] href=(path) { (lever(on)) span { b { (name) } " " em { @if on { "ON" } @else { "OFF" } } " " small { (what) } } } } } }
         p.count { "Le leve mostrano la configurazione in funzione. Per spostarne una, aprila: qui non si tira niente." }
     }
 }

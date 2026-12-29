@@ -189,7 +189,7 @@ pub fn states(cx: &Ctx) -> Html {
             @match &found {
                 Err(e) => p.warn role="alert" { b { "Elenco non disponibile. " } (e) },
                 Ok(all) => {
-                    p.count { (num(all.len() as u64)) " connessioni" @if all.len() > 200 { ", qui le 200 più pesanti" } ". L'elenco è una fotografia: ricarica la pagina per rifarla." }
+                    p.count { "Connessioni: " (num(all.len() as u64)) @if all.len() > 200 { ", qui le 200 più pesanti" } ". L'elenco è una fotografia: ricarica la pagina per rifarla." }
                     form method="post" action={ (cx.path) "?q=" (enc(q)) } {
                         // Enter must not press the first button of the list.
                         button hidden disabled {}
@@ -234,7 +234,7 @@ pub fn states_live(_cx: &Ctx) -> Html {
     let all = if total > 20_000 { Ok(vec![]) } else { conns() };
     let line = |rows: Vec<(String, u64)>| html! { @for (i, (name, n)) in rows.iter().enumerate() { @if i > 0 { ", " } (name) " " b { (num(*n)) } } };
     html! {
-        p { b { (num(total)) } " connessioni su " (num(max)) " possibili." }
+        p { "Connessioni: " b { (num(total)) } " su " (num(max)) " possibili." }
         @match &all {
             Err(e) => p { "Dettagli non disponibili. " (e) },
             Ok(all) if !all.is_empty() => {
