@@ -1,6 +1,9 @@
 //! Small helpers around Linux: commands, files, the clock.
 use serde_json::Value;
-use std::{fs, io::Write, path::Path, process::{Command, Stdio}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::Write, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+
+/// More than nft needs for the longest lists. The engine waits for these commands, and so does the rollback: one that hangs has to end.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 
 /// Runs a command to its end. The error is what it printed.
 pub fn run(cmd: &[&str]) -> Result<String, String> {
@@ -8,12 +11,20 @@ pub fn run(cmd: &[&str]) -> Result<String, String> {
 }
 
 pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
-    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let (group, (done, over)) = (-(child.id() as libc::pid_t), channel::<()>());
+    // The whole group: a child of the command could hold on to our pipes.
+    // SAFETY: a signal to a group that this function still waits for.
+    thread::spawn(move || if over.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) { unsafe { libc::kill(group, libc::SIGKILL) }; });
     // If it dies early the write fails, and its own message says more than "broken pipe".
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     let out = child.wait_with_output().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    drop(done);
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    if out.status.signal() == Some(libc::SIGKILL) {
+        return Err(format!("{}: fermato, non ha finito in {} secondi", cmd[0], PATIENCE.as_secs()));
     }
     let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
     Err(format!("{}: {}", cmd[0], if why.is_empty() { "non riuscito" } else { &why }))
@@ -67,4 +78,18 @@ pub fn user(uid: u32) -> String {
     fs::read_to_string("/etc/passwd").unwrap_or_default().lines()
         .find_map(|l| { let f: Vec<_> = l.split(':').collect(); (f.get(2) == Some(&id.as_str())).then(|| f[0].to_string()) })
         .unwrap_or(format!("uid {uid}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_that_hangs_is_stopped_with_its_children() {
+        let start = SystemTime::now();
+        // Neither reads its input nor lets go of the pipes.
+        let e = run_with(&["sh", "-c", "sleep 1000 & wait"], &"x".repeat(1_000_000)).unwrap_err();
+        assert!(e.contains("non ha finito") && start.elapsed().unwrap() < PATIENCE * 3, "{e}");
+        assert_eq!(run(&["echo", "ciao"]).unwrap(), "ciao\n");
+    }
 }

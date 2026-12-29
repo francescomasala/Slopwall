@@ -1,5 +1,5 @@
 //! DNS and DHCP: writes the config of dnsmasq and keeps its unit in the right state.
-use crate::{config::{Config, Net, Settings}, engine::{state_dir, tag}, lists, sys};
+use crate::{config::{Config, Host, Net, Settings}, engine::{state_dir, tag}, lists, sys};
 use serde_json::json;
 use std::{collections::{BTreeMap, BTreeSet, HashSet}, fmt::Write, fs, iter, net::{Ipv4Addr, UdpSocket}, path::{Path, PathBuf}, sync::Mutex, thread, time::Duration};
 
@@ -69,12 +69,14 @@ local=/{0}/
 rebind-domain-ok=/{0}/
 dhcp-authoritative
 dhcp-leasefile={1}
-# Whoever is called wpad becomes the proxy of every Windows PC (CERT VU#598349).
-dhcp-name-match=set:wpad,wpad
-dhcp-ignore-names=tag:wpad
+dhcp-ignore-names=tag:taken
 conf-file={2}
 ", d.domain, s.leases.display(), blocked_file().display());
     let mut add = |line: String| writeln!(out, "{line}").unwrap();
+    // No device gets the name of the firewall. Whoever is called wpad becomes the proxy of every Windows PC (CERT VU#598349), isatap its IPv6 router.
+    let host = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().split('.').next().and_then(|h| h.parse::<Host>().ok());
+    // With a domain behind it, it is the same name for dnsmasq.
+    ["wpad", "isatap", "localhost"].into_iter().chain(host.as_deref()).for_each(|n| add(format!("dhcp-name-match=set:taken,{n}\ndhcp-name-match=set:taken,{n}.*")));
     // dnsmasq adds the loopback by itself: that is where the statistics come from.
     cfg.inside(s).into_iter().for_each(|(_, dev, _)| add(format!("interface={dev}")));
     d.upstream.iter().for_each(|ip| add(format!("server={ip}")));
