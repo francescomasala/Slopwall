@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>slopwall</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: #231942; --soft: #655c85; --paper: #e9e6f5; --panel: #fbfaff; --line: #c4bde0;
+  --pass: #00705f; --block: #b81e56; --hold: #ffc53d; --brick: #d8d2ee;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #efebff; --soft: #aea4d4; --paper: #1d1538; --panel: #2a2050; --line: #4b3f7c; --pass: #4fd6bd; --block: #ff7ba6; --brick: #3a2e68; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 120px; }
+h1, h2, .port b { font-family: "DIN Alternate", "Bahnschrift", "Roboto Condensed", "Arial Narrow", sans-serif; font-weight: 700; letter-spacing: -.01em; }
+h1 { font-size: 34px; margin: 0; line-height: 1; }
+h2 { font-size: 24px; margin: 44px 0 2px; }
+p { margin: 0 0 14px; color: var(--soft); max-width: 72ch; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+
+/* LAN on the left, internet on the right: every rule below is read in the same direction */
+.ports { display: grid; grid-template-columns: 1fr 1fr 1fr; border: 2px solid var(--ink); background: var(--panel); }
+.port { padding: 14px 16px; min-width: 0; }
+.port + .port { border-left: 2px solid var(--ink); }
+.port b { font-size: 22px; display: flex; align-items: center; gap: 8px; }
+.led { width: 11px; height: 11px; border: 2px solid var(--block); }
+.up .led { background: var(--pass); border-color: var(--pass); }
+.port span { display: block; color: var(--soft); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+.wall { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.brick { display: grid; align-items: center; gap: 8px; padding: 8px 10px; background: var(--brick); border-left: 8px solid var(--block); }
+.brick.accept { border-left-color: var(--pass); }
+.brick.off { background: none; outline: 1px dashed var(--line); outline-offset: -1px; }
+.brick.off input, .brick.off select { opacity: .55; }
+.brick.off input[type=checkbox] { opacity: 1; }
+.rule { grid-template-columns: 22px minmax(90px, 1.2fr) 98px minmax(100px, 1fr) minmax(100px, 1fr) 84px 76px 74px 108px; }
+.fwd { grid-template-columns: 22px minmax(120px, 1.4fr) 84px 90px minmax(130px, 1fr) 90px 74px 36px; }
+.head { background: none; border-left-color: transparent; padding-block: 0; color: var(--soft); font-size: 14px; }
+.hits { text-align: right; font-variant-numeric: tabular-nums; color: var(--soft); }
+.tools { display: flex; gap: 2px; justify-content: flex-end; }
+
+input:not([type=checkbox]), select { width: 100%; min-width: 0; font: inherit; font-size: 15px; color: inherit; background: var(--panel); border: 1px solid var(--line); padding: 6px 7px; height: 36px; }
+input::placeholder { color: var(--soft); opacity: 1; }
+input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); }
+select.accept { color: var(--pass); font-weight: 650; }
+select.drop { color: var(--block); font-weight: 650; }
+button { font: inherit; font-weight: 600; color: var(--ink); background: var(--panel); border: 2px solid var(--ink); padding: 8px 16px; min-height: 40px; cursor: pointer; }
+button.main { background: var(--ink); color: var(--paper); }
+button.icon { border: 0; background: none; padding: 0; width: 34px; min-height: 36px; font-size: 18px; }
+button.icon:hover { background: var(--panel); }
+button:disabled { opacity: .35; cursor: default; }
+:focus-visible { outline: 3px solid var(--hold); outline-offset: 1px; }
+.add { margin-top: 10px; }
+
+.leases { border-collapse: collapse; width: 100%; max-width: 760px; }
+.leases td, .leases th { overflow-wrap: anywhere; text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.leases th { color: var(--soft); font-weight: 400; font-size: 14px; }
+
+#bar { position: fixed; inset: auto 0 0; padding: 14px 20px; background: var(--panel); border-top: 2px solid var(--ink); display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: center; }
+[hidden] { display: none !important; }
+#bar.hold { background: var(--hold); color: #231942; border-color: #231942; }
+#bar.hold button { color: #231942; border-color: #231942; background: none; }
+#bar.hold button.main { background: #231942; color: #fff; }
+#bar.error { border-top: 6px solid var(--block); }
+#msg { max-width: 68ch; }
+
+@media (max-width: 860px) {
+  .ports { grid-template-columns: 1fr; }
+  .port + .port { border-left: 0; border-top: 2px solid var(--ink); }
+  .head { display: none; }
+  .rule, .fwd { grid-template-columns: 22px 1fr 1fr; }
+  .rule > :nth-child(2), .fwd > :nth-child(2) { grid-column: 2 / -1; }
+  .rule > :nth-child(3) { grid-column: 2 / -1; }
+  .rule > :nth-child(4), .rule > :nth-child(6), .rule > :nth-child(8), .fwd > :nth-child(3), .fwd > :nth-child(5), .fwd > :nth-child(7) { grid-column: 2; }
+  .last > span:empty { display: none; }
+  .hits:not(:empty)::after { content: " pacchetti"; }
+  .leases { font-size: 14px; }
+  .hits { text-align: left; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>slopwall</h1><span id="conns"></span></header>
+  <section class="ports" id="ports" aria-label="Porte"></section>
+
+  <h2>Dalla LAN a Internet</h2>
+  <p>Si legge dall'alto: vale la prima regola che corrisponde. Un nuovo blocco non chiude le connessioni già aperte.</p>
+  <div class="brick rule head" aria-hidden="true"><span></span><span>Nome</span><span>Azione</span><span>Da</span><span>A</span><span>Protocollo</span><span>Porta</span><span class="hits">Pacchetti</span><span></span></div>
+  <ol class="wall" id="rules"></ol>
+  <div class="wall" id="last" style="margin-top:4px"></div>
+  <button class="add" id="addRule">Aggiungi regola</button>
+
+  <h2>Da Internet a un tuo server</h2>
+  <p>Tutto quello che arriva da Internet è bloccato, tranne le porte che apri qui.</p>
+  <div class="brick fwd head" id="fwdHead" aria-hidden="true"><span></span><span>Nome</span><span>Protocollo</span><span>Porta WAN</span><span>Server interno</span><span>Sua porta</span><span class="hits">Pacchetti</span><span></span></div>
+  <ol class="wall" id="forwards"></ol>
+  <button class="add" id="addFwd">Apri una porta</button>
+
+  <h2>Dispositivi in LAN</h2>
+  <div id="leases"></div>
+</main>
+<div id="bar" role="status" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let draft = null, running = '', pending = null, last = null, error = '', busy = false;
+
+// Text always goes in as text nodes: host names and rule names come from the network.
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith('aria') ? e.setAttribute(k, v) : e[k] = v;
+  e.append(...kids);
+  return e;
+}
+const dirty = () => JSON.stringify(draft) !== running;
+
+function field(row, key, label, placeholder = '') {
+  return h('input', { value: row[key], placeholder, 'aria-label': label, oninput() { row[key] = this.value.trim(); touched(); } });
+}
+function pick(row, key, label, options, redraw) {
+  const s = h('select', { 'aria-label': label, onchange() { row[key] = this.value; touched(); if (redraw) draw(); } },
+    ...options.map(([v, t]) => h('option', { value: v, textContent: t })));
+  s.value = row[key];
+  return s;
+}
+function toggle(row, what) {
+  return h('input', { type: 'checkbox', checked: row.on, 'aria-label': `${what} attiva`, onchange() { row.on = this.checked; touched(); draw(); } });
+}
+function icon(text, label, onclick, disabled = false) { return h('button', { className: 'icon', textContent: text, title: label, 'aria-label': label, onclick, disabled }); }
+function move(list, i, by) { const [x] = list.splice(i, 1); list.splice(i + by, 0, x); touched(); draw(); }
+function remove(list, i) { list.splice(i, 1); touched(); draw(); }
+const ACTIONS = [['accept', 'Passa'], ['drop', 'Blocca']];
+
+function action(row, key, label) { const s = pick(row, key, label, ACTIONS, true); s.className = row[key]; return s; }
+
+function draw() {
+  $('rules').replaceChildren(...draft.rules.map((r, i) => h('li', { className: `brick rule ${r.action} ${r.on ? '' : 'off'}` },
+    toggle(r, `Regola ${i + 1}`), field(r, 'name', 'Nome', 'Senza nome'), action(r, 'action', 'Azione'),
+    field(r, 'src', 'Da', 'Tutta la LAN'), field(r, 'dst', 'A', 'Ovunque'),
+    pick(r, 'proto', 'Protocollo', [['any', 'Tutti'], ['tcp', 'TCP'], ['udp', 'UDP'], ['icmp', 'ICMP']]),
+    field(r, 'port', 'Porta', 'Tutte'), h('span', { className: 'hits', id: `h-r${i}` }),
+    h('span', { className: 'tools' }, icon('↑', 'Sposta su', () => move(draft.rules, i, -1), !i),
+      icon('↓', 'Sposta giù', () => move(draft.rules, i, 1), i === draft.rules.length - 1), icon('×', 'Elimina regola', () => remove(draft.rules, i))))));
+  $('last').replaceChildren(h('div', { className: `brick rule last ${draft.lan_default}` }, h('span'), h('span', { textContent: 'Tutto il resto' }),
+    action(draft, 'lan_default', 'Tutto il resto'), h('span'), h('span'), h('span'), h('span'), h('span', { className: 'hits', id: 'h-default' })));
+  $('fwdHead').hidden = !draft.forwards.length;
+  $('forwards').replaceChildren(...draft.forwards.map((f, i) => h('li', { className: `brick fwd accept ${f.on ? '' : 'off'}` },
+    toggle(f, `Porta ${i + 1}`), field(f, 'name', 'Nome', 'Senza nome'), pick(f, 'proto', 'Protocollo', [['tcp', 'TCP'], ['udp', 'UDP']]),
+    field(f, 'port', 'Porta WAN', '443'), field(f, 'to', 'Server interno', '192.168.10.20'), field(f, 'to_port', 'Sua porta', '443'),
+    h('span', { className: 'hits', id: `h-f${i}` }), icon('×', 'Elimina porta', () => remove(draft.forwards, i)))));
+  hits();
+}
+
+function hits() {
+  for (const e of document.querySelectorAll('[id^="h-"]')) e.textContent = dirty() || !last ? '' : (last.hits[e.id.slice(2)] ?? 0).toLocaleString('it');
+}
+function touched() { error = ''; hits(); bar(); }
+
+function bar() {
+  const b = $('bar');
+  b.hidden = !error && pending === null && !dirty();
+  b.className = error ? 'error' : pending !== null && !dirty() ? 'hold' : '';
+  const kids = [];
+  if (error) kids.push(h('span', { id: 'msg', textContent: error }));
+  else if (pending !== null && !dirty()) kids.push(h('span', { id: 'msg', textContent: `Regole attive. Prova ad aprire una nuova sessione SSH: se non confermi, tra ${pending} s tornano quelle di prima.` }));
+  else kids.push(h('span', { id: 'msg', textContent: 'Hai modifiche non applicate.' }));
+  if (dirty()) kids.push(h('button', { textContent: 'Scarta', disabled: busy, onclick() { draft = JSON.parse(running); error = ''; draw(); bar(); } }),
+    h('button', { className: 'main', textContent: 'Applica', disabled: busy, onclick: () => post('apply', draft) }));
+  else if (pending !== null) kids.push(h('button', { textContent: 'Annulla', disabled: busy, onclick: () => post('rollback') }),
+    h('button', { className: 'main', textContent: 'Conferma', disabled: busy, onclick: () => post('confirm') }));
+  // Rebuilding the buttons every second would steal keyboard focus.
+  const focused = b.contains(document.activeElement) && document.activeElement.textContent;
+  b.replaceChildren(...kids);
+  if (focused) [...b.querySelectorAll('button')].find(x => x.textContent === focused)?.focus();
+}
+
+async function call(path, options) {
+  const r = await fetch('/api/' + path, options);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+async function post(path, body = {}) {
+  busy = true; bar();
+  try {
+    await call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    error = '';
+    await refresh(true);
+  } catch (e) { error = e instanceof TypeError ? 'Il firewall non risponde. Controlla il tunnel SSH.' : e.message; }
+  busy = false; bar();
+}
+
+const rate = b => b >= 125e6 ? (b / 125e6).toFixed(1) + ' Gbit/s' : b >= 125e3 ? (b / 125e3).toFixed(1) + ' Mbit/s' : Math.round(b / 125) + ' kbit/s';
+const ROLES = { lan: 'LAN', mgmt: 'Management', wan: 'Internet' };
+
+function live(s) {
+  const secs = last ? (s.at - last.at) / 1000 : 0;
+  $('ports').replaceChildren(...['lan', 'mgmt', 'wan'].map(role => {
+    const i = s.ifaces.find(x => x.role === role);
+    if (!i) return h('div', { className: 'port' }, h('b', {}, h('i', { className: 'led' }), ROLES[role]), h('span', { textContent: 'Interfaccia non trovata' }));
+    const p = last?.ifaces.find(x => x.name === i.name);
+    const speed = p && secs ? `Riceve ${rate(Math.max(0, i.rx - p.rx) / secs)}, invia ${rate(Math.max(0, i.tx - p.tx) / secs)}` : 'Misuro il traffico';
+    return h('div', { className: `port ${i.up ? 'up' : ''}` }, h('b', {}, h('i', { className: 'led' }), ROLES[role]),
+      h('span', { textContent: `${i.name}, ${i.addr.join(', ') || 'nessun indirizzo'}` }), h('span', { textContent: i.up ? speed : 'Cavo scollegato' }));
+  }));
+  $('conns').textContent = `${s.conns.toLocaleString('it')} connessioni aperte, ${(s.hits.wan_drop ?? 0).toLocaleString('it')} pacchetti da Internet bloccati`;
+  $('leases').replaceChildren(s.leases.length
+    ? h('table', { className: 'leases' }, h('tr', {}, ...['Nome', 'Indirizzo', 'MAC'].map(t => h('th', { textContent: t }))),
+        ...s.leases.map(l => h('tr', {}, h('td', { textContent: l.name || 'Senza nome' }), h('td', { textContent: l.ip }), h('td', { textContent: l.mac }))))
+    : h('p', { textContent: 'Nessun dispositivo ha chiesto un indirizzo. Collegane uno alla porta LAN.' }));
+}
+
+async function refresh(force = false) {
+  const s = await call('state');
+  s.at = Date.now();
+  const next = JSON.stringify(s.config), keep = draft && dirty() && !force;
+  live(s);
+  last = s; pending = s.pending;
+  if (next !== running) { running = next; if (!keep) { draft = s.config; draw(); } }
+  else if (force) { draft = s.config; draw(); }
+  hits(); bar();
+}
+async function loop() {
+  if (!busy) try { await refresh(); if (error.startsWith('Il firewall')) { error = ''; bar(); } }
+  catch { error = 'Il firewall non risponde. Controlla il tunnel SSH.'; bar(); }
+  setTimeout(loop, pending !== null ? 1000 : 2000);
+}
+$('addRule').onclick = () => { draft.rules.push({ on: true, name: '', action: 'drop', src: '', dst: '', proto: 'any', port: '' }); touched(); draw(); $('rules').lastChild.children[1].focus(); };
+$('addFwd').onclick = () => { draft.forwards.push({ on: true, name: '', proto: 'tcp', port: '', to: '', to_port: '' }); touched(); draw(); $('forwards').lastChild.children[1].focus(); };
+loop();
+</script>
+</body>
+</html>
