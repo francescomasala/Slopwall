@@ -16,3 +16,6 @@ is "connection limit rolls back with the rules" "$(cat "$tmp/max")" 262144
 
 can "$w" 10.91.0.1 23 || true; sleep 4; can "$w" 10.91.0.1 23 || true
 is "an alert has the time of the last touch" "$(text /live/alerts | grep -c 'trappola 23, [0-3] second')" 1
+
+apply '{"chaos":0,"syslog":[{"host":"10.91.0.99","port":514,"proto":"udp"}]}'
+has "ISO: a log server nobody can check is not ok" "$(text /system/compliance)" "Copia dei log altrove attenzione"

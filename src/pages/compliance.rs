@@ -152,7 +152,8 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         match to.iter().find(|l| l.proto == Proto::Tcp && !answers(&l.host, l.port)) {
             Some(l) => bad(format!("Il server di log {} non risponde adesso.", l.host)),
             None if to.is_empty() => warn("I log restano solo su questa macchina: chi ha i privilegi di root può cancellarli."),
-            None => good(format!("I log vanno anche a {list}.{}", if to.iter().any(|l| l.proto == Proto::Udp) { " Con UDP l'arrivo non si può verificare." } else { "" })),
+            None if to.iter().any(|l| l.proto == Proto::Udp) => warn(format!("I log vanno anche a {list}, ma con UDP l'arrivo non si può verificare: guardate su quel server, o usate TCP.")),
+            None => good(format!("I log vanno anche a {list}.")),
         }
     });
     check("8.15", "Log su disco", fs::read_to_string("/etc/machine-id").map_err(|e| format!("/etc/machine-id: {e}")).and_then(|id| {
