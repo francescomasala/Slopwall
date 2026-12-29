@@ -399,14 +399,14 @@ pub const SECTIONS: &[Section] = &[
         f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
     ] },
     Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
-        f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Vuole circa 2 GB di RAM liberi"),
+        f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 2,5 GB di RAM"),
         f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
         f("zones", "Cosa guarda", Kind::Pick(&[("wan", "Il traffico con Internet"), ("all", "Anche quello tra le reti interne")]), "wan", "Management non viene mai guardata"),
         f("hours", "Aggiorna le raccolte ogni (ore)", Kind::Num(1, 720), "24", ""),
     ] },
     Section { key: "rulesets", title: "Servizi: Suricata: Raccolte", one: "raccolta", cols: &["url", "action"], fields: &[
-        ON, NAME, f("url", "Indirizzo", Kind::Url, "", "Un file .rules o un archivio .tar.gz"),
-        f("action", "Se una regola corrisponde", Kind::Pick(&[("alert", "Avvisa"), ("drop", "Blocca in IPS")]), "alert", "Blocca vale solo in modalità IPS. Provala prima con Avvisa: le regole sbagliano"),
+        ON, NAME, f("action", "Effetto", Kind::Pick(&[("alert", "Avvisa"), ("drop", "Blocca in IPS")]), "alert", "Blocca vale solo in modalità IPS. Provala prima con Avvisa: le regole sbagliano"),
+        f("url", "Indirizzo", Kind::Url, "", "Un file .rules o un archivio .tar.gz"),
     ] },
     Section { key: "sigs", title: "Servizi: Suricata: Regole personali", one: "firma", cols: &["rule"], fields: &[ON, NAME, f("rule", "Regola", Kind::Sig, "", "Una riga nella lingua di Suricata, con un sid tutto suo tra 4030000 e 4039999")] },
     Section { key: "syslog", title: "Sistema: Impostazioni: Log remoto", one: "destinazione", cols: &["host", "port", "proto", "what"], fields: &[
