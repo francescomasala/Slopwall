@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{fs, io::{ErrorKind, Write}, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 /// More than nft needs for the longest lists. The engine waits for these commands, and so does the rollback: one that hangs has to end.
-const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 /// How the error starts when a tool is not installed.
 pub const MISSING: &str = "manca il programma";

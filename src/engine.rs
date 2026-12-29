@@ -116,8 +116,9 @@ impl Engine {
         let (active, broken) = load(&settings)?;
         let factory = broken.is_some() || !state_dir().join("config.json").exists();
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
-        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules }) });
+        let problems = parts(&active, &settings);
+        // No schedules yet: one may have changed since the rules went in, so the first round loads them again.
+        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules: vec![] }) });
         audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
         health::start();
         let me = e.clone();
@@ -195,6 +196,8 @@ impl Engine {
         st.unchanged(seen)?;
         let cfg = st.draft.clone();
         cfg.fits(&self.settings)?;
+        // Read before the rules go in: one that changes from here on is for the next round of `tend`.
+        let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
         let wrong = parts(&cfg, &self.settings);
         if !wrong.is_empty() {
@@ -203,7 +206,7 @@ impl Engine {
         }
         st.applies += 1;
         let id = st.applies;
-        (st.schedules, st.problems) = (nft::schedules(&cfg), vec![]);
+        (st.schedules, st.problems) = (schedules, vec![]);
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
@@ -241,7 +244,17 @@ impl Engine {
         // Someone may have run `slopwall load` in the meantime.
         nft::activate(&p.cfg, &self.settings)?;
         let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
-        sys::save(&state_dir().join("config.json"), text.as_bytes()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
+        let file = state_dir().join("config.json");
+        let before = fs::read(&file);
+        if let Err(e) = sys::save(&file, text.as_bytes()) {
+            // The new file may be in place already, and the next boot would load what is about to be rolled back.
+            let _ = match before {
+                Ok(old) => sys::save(&file, &old),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => fs::remove_file(&file),
+                Err(e) => Err(e),
+            };
+            return Err(format!("Configurazione non salvata: {e}"));
+        }
         audit::saved(who, &p.note, &text);
         st.active = st.pending.take().unwrap().cfg;
         st.broken = None;
@@ -251,9 +264,9 @@ impl Engine {
     pub fn rollback(&self, who: &str, only: Option<u64>) {
         let mut st = self.lock();
         if st.pending.as_ref().is_some_and(|p| only.is_none_or(|id| id == p.id)) {
+            st.schedules = nft::schedules(&st.active);
             self.back_to(&st.active);
             st.pending = None;
-            st.schedules = nft::schedules(&st.active);
             audit::log(who, "Tornate le regole di prima");
         }
     }

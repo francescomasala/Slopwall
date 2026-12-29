@@ -208,7 +208,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         (false, _) => warn("Chi applica una modifica può confermarla da solo."),
     });
     check("8.32", "Motivo delle modifiche", {
-        let recent: Vec<_> = confirms.iter().filter(|l| l.0.time + 90 * DAY > now).collect();
+        let recent: Vec<_> = confirms.iter().filter(|l| l.0.time > now.saturating_sub(90 * DAY)).collect();
         match (recent.iter().filter(|l| l.2.is_empty()).count(), recent.len()) {
             (_, 0) => good("Nessuna modifica negli ultimi 90 giorni."),
             (0, _) => good("Tutte le modifiche degli ultimi 90 giorni hanno un motivo scritto."),
