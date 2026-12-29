@@ -4,6 +4,7 @@ import atexit, os, re, select, subprocess, sys, tempfile, time, urllib.request
 
 iso, uefi = sys.argv[1:3]
 tmp = tempfile.mkdtemp()
+port = 20000 + os.getpid() % 10000 * 2  # two runs side by side
 password = "nonelapasswordvera"
 began = time.time()
 
@@ -16,7 +17,7 @@ class Machine:
     def __init__(self, *args):
         command = "qemu-system-x86_64 -accel tcg,thread=multi -cpu Nehalem -machine q35 -smp 4 -m 3072 -display none -serial stdio -monitor none -no-reboot".split()
         command += ["-drive", f"file={tmp}/disk,if=none,id=ssd,format=qcow2,cache=unsafe", "-device", "ide-hd,drive=ssd,serial=SSD404,model=Discobolo,bootindex=2"]
-        mgmt = "user,restrict=on,net=192.168.99.0/24,host=192.168.99.2,hostfwd=tcp:127.0.0.1:40322-192.168.99.1:22"
+        mgmt = f"user,restrict=on,net=192.168.99.0/24,host=192.168.99.2,hostfwd=tcp:127.0.0.1:{port}-192.168.99.1:22"
         for n, net in enumerate(["user,restrict=on", "user,restrict=on", mgmt], 1):
             command += ["-netdev", f"{net},id=n{n}", "-device", f"e1000e,netdev=n{n},mac=52:54:00:00:00:0{n}"]
         self.process = subprocess.Popen(command + list(args), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -99,10 +100,10 @@ for name, firmware in {"legacy BIOS": [], "UEFI": ["-bios", uefi]}.items():
     m.run("systemctl is-active slopwall-load slopwall-gui sshd")
     m.run(f"ip -br addr show {lan} | grep -F 10.40.3.1/24")
     m.run("systemctl is-system-running --wait >/dev/null; ! systemctl --failed --no-legend --plain | grep .")
-    ssh = subprocess.Popen(f"ssh -N -i {tmp}/key -p 40322 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=60 -o ExitOnForwardFailure=yes -L 40380:/run/slopwall/gui.sock admin@127.0.0.1".split())
+    ssh = subprocess.Popen(f"ssh -N -i {tmp}/key -p {port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=60 -o ExitOnForwardFailure=yes -L {port + 1}:/run/slopwall/gui.sock admin@127.0.0.1".split())
     for attempt in range(60):
         try:
-            page = urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://localhost:40380/", timeout=60).read().decode()
+            page = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://localhost:{port + 1}/", timeout=60).read().decode()
             break
         except OSError:
             assert ssh.poll() is None, "SSH with the key does not work"
