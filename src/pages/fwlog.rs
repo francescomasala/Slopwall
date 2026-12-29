@@ -95,9 +95,9 @@ pub fn overview(_cx: &Ctx) -> Html {
             (trouble())
             (bars(&nflog::minutes(), sys::now() / 60))
             p.hint { "Solo i pacchetti finiti nel registro, da quando gira il servizio: sotto un diluvio ne scrive al massimo 50 al secondo per regola, quindi i veri sono di più." }
-        }
-        @if let (Some(new), Some(old)) = (blocked.first(), blocked.last()) {
-            p.tagline { "Classifiche sugli ultimi " (num(blocked.len() as u64)) " blocchi in memoria, dal " (sys::date(old.time / 1000)) " al " (sys::date(new.time / 1000)) "." }
+            @if let (Some(new), Some(old)) = (blocked.first(), blocked.last()) {
+                p.count { "Classifiche qui sotto: ultimi " (num(blocked.len() as u64)) " blocchi in memoria, dal " (sys::date(old.time / 1000)) " al " (sys::date(new.time / 1000)) "." }
+            }
         }
         div.widgets {
             (list("Chi bussa di più", "Indirizzo", "addr", top(blocked.iter().map(|e| e.src)).into_iter().map(|(ip, n)| (ip.to_string(), ip.to_string(), n)).collect()))
@@ -206,7 +206,7 @@ pub fn states(cx: &Ctx) -> Html {
             }
             form.toolbar method="post" action=(cx.path) {
                 button hidden disabled {}
-                span { label { input type="checkbox" name="sure"; " Sì, dimentica tutte le connessioni " } button name="do" value="reset" { "Azzera la tabella" } }
+                span { label { input type="checkbox" name="sure"; " Sì, dimentica tutte le connessioni" } " " button name="do" value="reset" { "Azzera la tabella" } }
             }
             p.hint { "Azzerare fa ripassare tutto dalle regole in vigore: quello che è ancora permesso di solito riprende da solo, il resto cade. Se chiudi quelle del tuo indirizzo cade anche il tunnel SSH di questa pagina: basta riaprirlo." }
         }
@@ -220,10 +220,10 @@ fn row(c: &Conn) -> Vec<Html> {
         html! { (c.name) }, html! { (c.state) }, html! { (src) }, html! { (dst) },
         html! { @if c.from != c.dst { "risponde " (c.from) } @if c.to != c.src { " esce come " (c.to) } },
         html! { (bytes(c.sent as f64)) }, html! { (bytes(c.got as f64)) }, html! { (ago(c.secs)) },
-        html! { span.commands {
+        html! {
             button name="do" value={ "kill " (c.proto) " " (c.src) " " (c.dst) " " (port(c.sport)) " " (port(c.dport)) } aria-label={ "Chiudi da " (src) " a " (dst) } { "Questa" } " "
             button name="do" value={ "from " (c.src) } aria-label={ "Chiudi tutte da " (c.src) } { "Tutte da " (c.src) }
-        } },
+        },
     ]
 }
 
