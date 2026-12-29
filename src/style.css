@@ -122,7 +122,11 @@ footer { color: #ecd9ff; font-size: 13px; text-align: center; }
 @keyframes pn-hang { 50% { transform: translateY(5px); } }
 
 /* Dashboard and reports. A page cannot measure what is inside an iframe, so its height is set here. */
-.live.low { height: 150px; } .live.mid { height: 270px; } .live.high { height: 430px; }
+.live.mid { height: 270px; } .live.tall { height: 330px; } .live.high { height: 640px; }
+.widgets { grid-auto-flow: dense; }
+.ticker { overflow: hidden; white-space: nowrap; margin-bottom: 14px; padding: 6px 0; background: var(--night); color: var(--yellow); font-weight: 700; } .ticker p { display: inline-block; margin: 0; padding-left: 16px; }
+@media (prefers-reduced-motion: no-preference) { .ticker p { animation: ticker 90s linear infinite; } .ticker:hover p { animation-play-state: paused; } }
+@keyframes ticker { to { transform: translateX(-100%); } }
 .box h2 a { color: inherit; text-decoration-color: var(--pink); }
 .bay { container-type: inline-size; } .bay .live { max-width: 940px; margin: auto; }
 .jacks.r1 { aspect-ratio: 940 / 354; } .jacks.r2 { aspect-ratio: 940 / 468; } .jacks.r3 { aspect-ratio: 940 / 582; } .jacks.r4 { aspect-ratio: 940 / 696; }

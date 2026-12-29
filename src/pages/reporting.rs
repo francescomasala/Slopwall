@@ -1,14 +1,15 @@
 //! Charts of the machine and of its traffic, and who uses the line.
-use crate::{charts::chart, config::{Cidr, Net}, gui::{Ctx, bytes, num, table}, health::{Span, history}, sys};
+use crate::{charts::chart, config::{Cidr, Net}, gui::{Ctx, bytes, frame, num, table}, health::{Span, history}, sys};
 use maud::{Html, html};
 use serde_json::Value;
 use std::{collections::HashMap, net::Ipv4Addr};
 
 const DAY: (&str, &str) = ("24 ore fa", "adesso");
 
-/// Interfaces with a job: what to call them, and their Linux name.
+/// Interfaces with a job, WAN first and management last: what to call them, and their Linux name.
 fn named(cx: &Ctx) -> Result<Vec<(String, String, Value)>, String> {
-    let all = cx.e.ifaces(&cx.e.view().running)?;
+    let mut all = cx.e.ifaces(&cx.e.view().running)?;
+    all.sort_by_key(|i| match i["role"].as_str() { Some("wan") => 0, Some("lan") => 1, Some("mgmt") => 3, _ => 2 });
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     Ok(all.into_iter().filter(|i| i["role"] != "").map(|i| (format!("{} ({})", text(&i["role"]).to_uppercase(), text(&i["name"])), text(&i["name"]), i)).collect())
 }
@@ -22,7 +23,7 @@ pub fn health(cx: &Ctx) -> Html {
     };
     let sensors = h.names(Span::Day, "temp/");
     html! {
-        section.box { p { "Un campione al minuto, per 24 ore. I numeri stanno in memoria: quando il servizio riparte, i grafici ricominciano da zero." } }
+        section.box { p.count { "Un campione al minuto, per 24 ore. I numeri stanno in memoria: quando il servizio riparte, i grafici ricominciano da zero." } }
         div.widgets {
             (draw("Processore", "%", &[("In uso", "cpu".into())]))
             (draw("Memoria e disco", "%", &[("Memoria", "memory".into()), ("Disco", "disk".into())]))
@@ -88,7 +89,7 @@ pub fn traffic(cx: &Ctx) -> Html {
     let leases = cx.e.leases();
     let name = |ip: &Ipv4Addr| leases.iter().find(|l| l["ip"] == ip.to_string()).and_then(|l| l["name"].as_str()).unwrap_or_default().to_string();
     html! {
-        section.box { h2 { "Dal vivo" } (crate::gui::frame("traffic", "high")) }
+        section.box { h2 { "Dal vivo" } (frame("traffic", "high")) }
         section.box {
             h2 { "Chi parla di più" }
             @match &found {

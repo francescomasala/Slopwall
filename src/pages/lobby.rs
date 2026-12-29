@@ -23,12 +23,12 @@ fn widget(title: &str, path: &str, name: &str, class: &str, wide: bool) -> Html 
 
 pub fn dashboard(cx: &Ctx) -> Html {
     let rows = jacks(cx).len().div_ceil(4).clamp(1, 4);
-    let start = NEWS.iter().position(|n| *n == memes::pick(NEWS)).unwrap_or(0);
-    html! { div.widgets {
+    let first = memes::pick(NEWS);
+    html! { div.ticker aria-hidden="true" { p { @for m in memes::MARQUEE { (m) " ✨ " } } } div.widgets {
         section.box.wide.bay { h2 { a href="/interfaces/overview" { "Pannello frontale" } } (frame("ports", &format!("jacks r{rows}"))) }
-        (widget("Informazioni di sistema", "/reporting/health", "system", "high", false))
+        (widget("Informazioni di sistema", "/reporting/health", "system", "tall", false))
         section.box.span { h2 { "Lame Software" } (blades(cx)) }
-        (widget("Traffico", "/reporting/traffic", "traffic", "high", true))
+        (widget("Traffico", "/reporting/traffic", "traffic", "tall", true))
         (widget("Gateway", "/system/gateways", "gateway", "mid", false))
         (widget("Servizi", "/system/diag/services", "services", "mid", false))
         (widget("Connessioni", "/firewall/diag/states", "states", "mid", false))
@@ -37,7 +37,7 @@ pub fn dashboard(cx: &Ctx) -> Html {
         section.box {
             h2 { "Annunci" }
             p.count { "Nessuno di questi riguarda la tua rete." }
-            ul.news { @for n in NEWS.iter().cycle().skip(start).take(3) { li { (n) "." } } }
+            ul.news { @for n in NEWS.iter().cycle().skip_while(|n| **n != first).take(3) { li { (n) "." } } }
         }
         section.box {
             h2 { "Dicono di noi" }
