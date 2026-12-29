@@ -59,6 +59,8 @@ Da Claude Code, che può leggere lo stato e proporre una bozza ma non applicarla
 claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
 ```
 
+Usa una chiave SSH dedicata che possa fare solo questo (*Servizi: MCP* spiega come): con la chiave di un amministratore un agente può arrivare anche al socket, e lì confermerebbe da solo.
+
 ## Da sapere prima di fidarsi
 
 - **Con il caos sopra 0 un blocco non è una garanzia.** Di fabbrica è all'1 %. Se un blocco ti serve, mettilo a 0.
