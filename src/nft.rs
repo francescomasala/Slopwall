@@ -1,5 +1,5 @@
 //! Config to nftables, and back: counters.
-use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, lists, sys};
+use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, lists, shaper, sys};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs};
 
@@ -222,7 +222,7 @@ flush table inet slopwall\n";
     if cfg.reflection {
         out += &format!("    meta nfproto ipv4 iifname {insides} oifname {insides} ct status dnat masquerade\n");
     }
-    out + "  }\n}\n"
+    out + "  }\n" + &shaper::chain(cfg, s) + "}\n"
 }
 
 fn table() -> Result<Value, String> {
