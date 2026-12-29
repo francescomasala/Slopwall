@@ -122,7 +122,8 @@ fn hash(parts: &[&[u8]]) -> String {
 /// Suricata reads a rules file without touching the one that runs. `strict`: every rule has to be good.
 /// Of 50000 downloaded ones some always want what this version does not have: those are skipped and counted.
 fn test(dir: &Path, rules: &str, strict: bool) -> Result<(), String> {
-    let out = Command::new("nice").args(["timeout", "900", "suricata", "-T"]).args((!strict).then_some("--set=engine.init-failure-fatal=no")).arg("-c").arg(dir.join("suricata.yaml"))
+    // The settings only make the check itself quicker.
+    let out = Command::new("nice").args(["timeout", "900", "suricata", "-T", "--set=detect.profile=low", "--set=detect.sgh-mpm-context=single", "--set=mpm-algo=ac-ks"]).args((!strict).then_some("--set=engine.init-failure-fatal=no")).arg("-c").arg(dir.join("suricata.yaml"))
         .arg("-S").arg(dir.join(rules)).arg("-l").arg(dir.join("test")).output().map_err(|e| format!("nice: {e}"))?;
     if out.status.success() {
         return Ok(());
@@ -230,7 +231,7 @@ fn rotate(dir: &Path) -> std::io::Result<()> {
 /// One question on Suricata's own socket. It answers only once the rules are loaded.
 fn ask(command: &str) -> Option<Value> {
     let mut sock = UnixStream::connect(dir().join("command.sock")).ok()?;
-    sock.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    sock.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut lines = BufReader::new(sock.try_clone().ok()?).lines();
     let mut say = |v: Value| {
         writeln!(sock, "{v}").ok()?;
