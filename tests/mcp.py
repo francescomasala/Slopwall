@@ -43,7 +43,7 @@ ok("device names arrive as they are", json.loads(text(r))["leases"][0]["name"] =
 before = config(s)
 ok("modern: get_config", set(before) == {"config", "draft"} and before["config"] == before["draft"], before)
 ok("the schema has every section and field", set(schema) == set(before["draft"]) and set(schema["dns"]["properties"]) == set(before["draft"]["dns"]), schema.keys())
-ok("no secret in config, draft or status", "PRIVATA" not in json.dumps(before) + text(r) and "sk-ant" not in json.dumps(before) + text(r))
+ok("no secret in config, draft or status", open(sys.argv[2] + "/wg/casa.key").read().strip() not in json.dumps(before) + text(r) and "sk-ant" not in json.dumps(before) + text(r))
 
 rule = {k: False if v["type"] == "boolean" else "" for k, v in schema["rules"]["items"]["properties"].items()}
 rule.update(on=True, name="da MCP è", action="drop", iface="lan", proto="tcp", dst="10.91.0.2", port="443")
