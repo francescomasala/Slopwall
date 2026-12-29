@@ -127,7 +127,7 @@ testers.runNixOSTest {
             "ip link add link lan0 name lan0.7 type vlan id 7; ip link del lan0.7",
             "journalctl -b -n 5 | grep .; conntrack -L; ping -c1 -W5 203.0.113.1; tcpdump --version; dig -v; traceroute --version; wg --version",
             "ss -Hltnup | grep -F sshd; ss -Hlunp | grep -F dnsmasq; findmnt -no SOURCE /; lsblk -J; nix-env -q",
-            "sshd -T | grep -x \"passwordauthentication no\"; sshd -T | grep -x \"permitrootlogin no\"",
+            "sshd -T | grep -xi \"passwordauthentication no\"; sshd -T | grep -xi \"permitrootlogin no\"",
             "systemctl restart slopwall-dns",
         ):
             fw.succeed(daemon(command))
