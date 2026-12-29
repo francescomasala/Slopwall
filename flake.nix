@@ -9,7 +9,7 @@
     in
     {
       packages.x86_64-linux.default = pkgs.callPackage ./package.nix { };
-      packages.x86_64-linux.iso = pkgs.callPackage ./nix/iso.nix { rev = self.shortRev or self.dirtyShortRev; };
+      packages.x86_64-linux.iso = pkgs.callPackage ./nix/iso.nix { rev = self.shortRev or self.dirtyShortRev or "senza-revisione"; };
       nixosModules.default = ./slopwall.nix;
       nixosConfigurations.asa = nixpkgs.lib.nixosSystem { modules = [ ./host.nix { nixpkgs.hostPlatform = "x86_64-linux"; } ]; };
       checks.x86_64-linux = {

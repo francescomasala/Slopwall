@@ -42,7 +42,8 @@ let
     isoImage.prependToMenuLabel = "slopwall: ";
 
     # The first entry of the menu too speaks on the serial port. Without one the kernel ignores it.
-    boot.kernelParams = [ "console=tty0" "console=ttyS0,115200n8" ];
+    # A slow stick or QEMU may need more than the usual 90 seconds to find it, and then there would be no login on it.
+    boot.kernelParams = [ "console=tty0" "console=ttyS0,115200n8" "systemd.default_device_timeout_sec=900" ];
     boot.supportedFilesystems.zfs = lib.mkForce false;
     documentation.man.enable = lib.mkForce false;
     documentation.doc.enable = lib.mkForce false;
@@ -52,6 +53,7 @@ let
     services.openssh.enable = lib.mkForce false;
     networking.networkmanager.enable = lib.mkForce false;
     networking.useDHCP = false;
+    networking.enableIPv6 = false; # the kernel would take an address by itself as soon as the installer switches the cards on
     nix.settings = {
       substituters = lib.mkForce [ ];
       always-allow-substitutes = true; # small files too come from the ISO, instead of being built again with what is not on it
@@ -60,7 +62,7 @@ let
     environment.systemPackages = [
       (pkgs.writeShellApplication {
         name = "slopwall-installa";
-        runtimeInputs = with pkgs; [ dosfstools e2fsprogs iproute2 openssh parted util-linux ];
+        runtimeInputs = with pkgs; [ dosfstools e2fsprogs iproute2 lvm2 mdadm openssh parted util-linux ];
         runtimeEnv = { SRC = source; REV = rev; };
         text = builtins.readFile ./installa.sh;
       })

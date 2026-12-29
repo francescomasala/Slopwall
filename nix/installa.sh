@@ -13,6 +13,8 @@ ask() {
   done
 }
 wrong() { echo "  $1"; return 1; }
+# A busy machine makes udevadm give up. Going on without it would show the wrong names of the cards, or no partitions.
+settle() { until udevadm settle 2>/dev/null; do echo "  Aspetto che la macchina riconosca le sue schede e i suoi dischi. Ctrl-C per uscire."; sleep 2; done; }
 
 cards() {
   local path name link
@@ -91,7 +93,7 @@ in_lan() {
 
 mgmt='' first='' dhcp_to='' mgmt_address='' key='' disk='' # set by ask
 umount -R /mnt 2>/dev/null || true # left by an interrupted run
-udevadm settle # before that the cards still have the names of the kernel, eth0 and so on, and the installed system does not
+settle # before that the cards still have the names of the kernel, eth0 and so on, and the installed system does not
 for path in /sys/class/net/*; do [ ! -e "$path/device" ] || ip link set "${path##*/}" up || true; done # without this a card does not see its cable
 sleep 3
 
@@ -118,9 +120,9 @@ ask mgmt_address "Indirizzo di slopwall su MGMT" 192.168.99.1/24 address
 echo; echo "3. Chi entra. L'utente è admin: in SSH solo con la chiave, dalla console e per sudo con la password."
 ask key "Chiave SSH pubblica, tutta su una riga" "" pubkey
 while :; do
-  read -rsp "Password di admin, almeno 8 caratteri: " password; echo
+  IFS= read -rsp "Password di admin, almeno 8 caratteri: " password; echo
   [ ${#password} -ge 8 ] || { echo "  Troppo corta."; continue; }
-  read -rsp "Di nuovo: " again; echo
+  IFS= read -rsp "Di nuovo: " again; echo
   [ "$password" != "$again" ] || break
   echo "  Non sono uguali."
 done
@@ -134,7 +136,7 @@ cat <<T
   WAN   $wan, in DHCP
   LAN   $lan, $lan_address, DHCP da $dhcp_from a $dhcp_to
   MGMT  $mgmt, $mgmt_address
-  Disco $disk, $(lsblk -dno SIZE,MODEL "/dev/$disk" | xargs)
+  Disco $disk, $(lsblk -dno SIZE,MODEL "/dev/$disk")
 
 Tutto quello che c'è su $disk verrà CANCELLATO.
 T
@@ -152,12 +154,21 @@ done
 # One layout for legacy BIOS and UEFI. MBR, because old BIOSes do not always boot from GPT: it ends at 2 TB.
 end=100%; [ "$(lsblk -bdno SIZE "/dev/$disk")" -lt 2000000000000 ] || end=2000GB
 part=/dev/$disk; [[ $disk != *[0-9] ]] || part+=p
+# The volumes and arrays of an old LVM or RAID started by themselves and keep the disk busy. Their marks go too, or they come back.
+while read -r name type; do
+  [ -b "$name" ] || continue
+  case $type in
+    lvm) dmsetup -q remove "$name" ;;
+    raid* | linear) mdadm -q --stop "$name" ;;
+    part) wipefs -qaf "$name" ;;
+  esac
+done < <(lsblk -nrpo NAME,TYPE "/dev/$disk" | tac)
 wipefs -qa "/dev/$disk"
 parted -s "/dev/$disk" -- mklabel msdos mkpart primary fat32 1MiB 257MiB mkpart primary ext4 257MiB "$end" set 1 esp on set 2 boot on
-udevadm settle
+settle
 mkfs.vfat -F 32 -n EFI "${part}1" >/dev/null
 mkfs.ext4 -qF -L nixos -i 8192 "${part}2"
-udevadm settle
+settle
 mount "${part}2" /mnt
 mkdir -p /mnt/boot/efi
 mount -o umask=0077 "${part}1" /mnt/boot/efi

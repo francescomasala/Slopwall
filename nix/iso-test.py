@@ -85,6 +85,8 @@ note("a wrong name at the last question erases nothing")
 m.run("[ -z \"$(lsblk -no FSTYPE /dev/disk/by-id/ata-*SSD404)\" ]")
 
 disk = re.search(r"(\S+) +20G", disks)[1]
+m.run(f"sudo sh -ec 'parted -s /dev/{disk} mklabel gpt mkpart old 1MiB 100%; udevadm settle; vgcreate -qy old /dev/{disk}1; lvcreate -qy -L 1G -n root old; udevadm settle'")
+note("the disk now holds an LVM volume in use, as the installer of another distribution leaves it")
 m.type("slopwall-installa")
 for question, text in {"WAN, verso": wan, "LAN, la": lan, "MGMT, l'unica": mgmt, "sulla LAN": "10.40.3.1/24", "Primo": "", "Ultimo": "", "su MGMT": "", "Chiave": key, "Password di": password, "Di nuovo": password, "Nome del disco": disk, "scrivi di nuovo": disk}.items():
     m.answer(question, text)
