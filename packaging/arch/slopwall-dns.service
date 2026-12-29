@@ -17,6 +17,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 InaccessiblePaths=-/run/slopwall
+TemporaryFileSystem=/var/log:ro
 PrivateDevices=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes
