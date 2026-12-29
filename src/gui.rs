@@ -3,7 +3,7 @@
 use crate::{config::{Config, Field, Kind, SECTIONS, Section, section}, engine::{Engine, View, tag}, memes, pages};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub type Pairs = Vec<(String, String)>;
 
@@ -116,6 +116,9 @@ fn live(cx: &Ctx, name: &str) -> Reply {
 
 // ---------------------------------------------------------------- page around the content
 
+/// The browser keeps the style sheet, or every reload of an iframe would flash: a new sheet needs a new address.
+static STYLE: LazyLock<String> = LazyLock::new(|| format!("/style.css?{}", tag(&json!(include_str!("style.css")))));
+
 fn shell(title: &str, refresh: Option<u32>, body: Html) -> Html {
     html! { (DOCTYPE) html lang="it" {
         head {
@@ -123,7 +126,7 @@ fn shell(title: &str, refresh: Option<u32>, body: Html) -> Html {
             meta name="viewport" content="width=device-width, initial-scale=1";
             @if let Some(every) = refresh { meta http-equiv="refresh" content=(every); }
             title { (title) }
-            link rel="stylesheet" href="/style.css";
+            link rel="stylesheet" href=(*STYLE);
         }
         (body)
     } }
@@ -148,6 +151,8 @@ fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, body: H
         header.top {
             a.brand href="/" { "slopwall" span aria-hidden="true" { "✨" } }
             label.burger for="nav" { "☰ Menu" }
+            // Twice, so that the loop has no seam.
+            div.marquee aria-hidden="true" { p { @for _ in 0..2 { span { @for line in memes::MARQUEE { (line) " ✨ " } } } } }
             span.who { (cx.who) "@" (host.trim()) }
             a.led.bad[!v.problems.is_empty() || v.broken.is_some()] href="/system/diag/services" { @if v.problems.is_empty() && v.broken.is_none() { "Tutto acceso" } @else { "C'è un problema" } }
             form.quick action="/cerca" { input type="search" name="q" list="pages" placeholder="Cerca una pagina" aria-label="Cerca una pagina"; datalist id="pages" { @for i in pages::MENU { option value=(i.title) {} } } }
@@ -158,10 +163,11 @@ fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, body: H
             header.head {
                 h1 { (title) }
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
+                ul.badges aria-hidden="true" { @for b in memes::BADGES.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } }
             }
             (banner(cx, &v, error))
             (body)
-            footer { p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
+            footer { ul.badges aria-hidden="true" { @for b in memes::BADGES { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
         }
     } })
 }
@@ -227,7 +233,7 @@ fn banner(cx: &Ctx, v: &View, error: Option<&str>) -> Html {
 
 fn countdown(v: &View, id: u64, seen: &str) -> Html {
     let link = |text| html! { a href="/" target="_top" { (text) } };
-    html! { p { @match &v.pending {
+    html! { p.secs[v.pending.as_ref().is_some_and(|p| p.0 == id)] { @match &v.pending {
         Some((now, secs, _)) if *now == id => { "Regole in prova: conferma entro " b { (secs) } " secondi" }
         Some((_, secs, _)) => { "Ci sono altre regole in prova, ancora per " b { (secs) } " secondi. " (link("Vai a vederle")) }
         None if id > 0 => { "Tempo scaduto: sono tornate le regole di prima. " (link("Ricarica")) }
@@ -345,6 +351,14 @@ fn cell(f: &Field, v: &Value) -> Html {
     }
 }
 
+const TICKED: &str = "M4 4h16v16H4zM8 12l3 3 5-7";
+const EMPTY: &str = "M4 4h16v16H4z";
+
+/// Line drawing, 24 by 24.
+fn icon(path: &str) -> Html {
+    html! { svg viewBox="0 0 24 24" aria-hidden="true" { path d=(path); } }
+}
+
 fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
     let (q, iface) = (get(&cx.query, "q").to_lowercase(), get(&cx.query, "iface"));
     let all = rows(&v.draft.json, sec);
@@ -353,7 +367,7 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
     let name = sec.fields.iter().find(|f| f.key == "name");
     let cols: Vec<_> = sec.fields.iter().filter(|f| sec.cols.contains(&f.key)).collect();
     let shown: Vec<_> = all.iter().enumerate().filter(|(_, r)| (q.is_empty() || r.to_string().to_lowercase().contains(&q)) && (iface.is_empty() || r["iface"] == iface || r["iface"] == "any")).collect();
-    let button = |does: &str, n: usize, r: &Value, label: &str, sign: &str, off: bool| html! { button.icon name="do" value={ "row-" (does) ":" (n) ":" (tag(r)) } title={ (label) " riga " (n + 1) } aria-label={ (label) " riga " (n + 1) } disabled[off] { (sign) } };
+    let button = |does: &str, n: usize, r: &Value, label: &str, sign: &str, off: bool| html! { button.icon name="do" value={ "row-" (does) ":" (n) ":" (tag(r)) } title={ (label) " riga " (n + 1) } aria-label={ (label) " riga " (n + 1) } disabled[off] { (icon(sign)) } };
     html! {
         @if sec.key == "rules" {
             nav.tabs aria-label="Interfaccia" {
@@ -368,19 +382,19 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
                 a.button.main href={ (cx.path) "?edit=new" @if !iface.is_empty() { "&iface=" (iface) } } { "+ Aggiungi " (sec.one) }
                 form action=(cx.path) { input type="search" name="q" value=(get(&cx.query, "q")) placeholder="Cerca" aria-label="Cerca nelle righe"; }
             }
-            form method="post" action=(cx.path) { div.scroll { table.grid {
+            form method="post" action=(cx.path) { div.scroll { table.grid.cards {
                 thead { tr { @if on { th scope="col" { "Attiva" } } @if name.is_some() { th scope="col" { (name.unwrap().label) } } @for f in &cols { th scope="col" { (f.label) } } th scope="col" { "Comandi" } } }
                 tbody {
                     @for (n, r) in &shown {
                         tr.off[r["on"] == false].changed[!running.contains(r)] {
-                            @if on { td { (button(if r["on"] == true { "off" } else { "on" }, *n, r, if r["on"] == true { "Spegni" } else { "Accendi" }, if r["on"] == true { "☑" } else { "☐" }, false)) } }
-                            @if name.is_some() { td { bdi { (r["name"].as_str().unwrap_or_default()) } @if let Some(c) = r["category"].as_str().filter(|c| !c.is_empty()) { " " (category(&v.draft, c)) } @if !running.contains(r) { " " mark { "non applicata" } } } }
-                            @for f in &cols { td { @if r[format!("{}_not", f.key)] == true { "! " } (cell(f, &r[f.key])) } }
-                            td.commands {
-                                (button("up", *n, r, "Sposta su", "▲", *n == 0)) (button("down", *n, r, "Sposta giù", "▼", n + 1 == all.len()))
-                                a.icon href={ (cx.path) "?edit=" (n) } title={ "Modifica riga " (n + 1) } aria-label={ "Modifica riga " (n + 1) } { "✏️" }
-                                a.icon href={ (cx.path) "?edit=clone:" (n) } title={ "Copia riga " (n + 1) } aria-label={ "Copia riga " (n + 1) } { "📋" }
-                                (button("del", *n, r, "Elimina", "🗑️", false))
+                            @if on { td data-label="Attiva" { (button(if r["on"] == true { "off" } else { "on" }, *n, r, if r["on"] == true { "Spegni" } else { "Accendi" }, if r["on"] == true { TICKED } else { EMPTY }, false)) } }
+                            @if let Some(name) = name { td data-label=(name.label) { bdi { (r["name"].as_str().unwrap_or_default()) } @if let Some(c) = r["category"].as_str().filter(|c| !c.is_empty()) { " " (category(&v.draft, c)) } @if !running.contains(r) { " " mark { "non applicata" } } } }
+                            @for f in &cols { td data-label=(f.label) { @if r[format!("{}_not", f.key)] == true { "! " } (cell(f, &r[f.key])) } }
+                            td.commands data-label="Comandi" {
+                                (button("up", *n, r, "Sposta su", "M12 20V4M5 11l7-7 7 7", *n == 0)) (button("down", *n, r, "Sposta giù", "M12 4v16M5 13l7 7 7-7", n + 1 == all.len()))
+                                a.icon href={ (cx.path) "?edit=" (n) } title={ "Modifica riga " (n + 1) } aria-label={ "Modifica riga " (n + 1) } { (icon("M4 20l1-5L16 4l4 4L9 19zM14 6l4 4")) }
+                                a.icon href={ (cx.path) "?edit=clone:" (n) } title={ "Copia riga " (n + 1) } aria-label={ "Copia riga " (n + 1) } { (icon("M9 9h11v11H9zM6 15H4V4h11v2")) }
+                                (button("del", *n, r, "Elimina", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", false))
                             }
                         }
                     }
