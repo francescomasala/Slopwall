@@ -116,7 +116,7 @@ struct Out { double: usize, pass: usize, files: usize, refused: usize }
 fn key(cfg: &Config) -> String {
     let refused = fs::read(dir().join("refused")).unwrap_or_default();
     let of = |r: &crate::config::Ruleset| format!("{} {} {:?}\n", &*r.url, r.action, fs::metadata(lists::file(&r.url)).and_then(|m| m.modified()).ok());
-    let sigs: String = cfg.suricata_sigs().map(|r| format!("{r}\n")).collect();
+    let sigs: String = cfg.sigs.iter().map(|r| format!("{} {}\n", r.on, &*r.rule)).collect();
     hex([hex(OWN), cfg.suricata.mode.to_string(), cfg.rulesets.iter().filter(|r| r.on).map(of).collect(), sigs, hex(refused)].join("\n"))
 }
 
@@ -132,12 +132,17 @@ fn merge(cfg: &Config) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
     let (ips, mut seen, mut text, mut files, mut out, mut count) = (cfg.suricata.mode == Ids::Ips, HashSet::new(), String::new(), BTreeMap::new(), Out::default(), 0);
     // Personal rules first: they win over a download with the same sid.
     let personal = cfg.suricata_sigs().collect::<Vec<_>>().join("\n");
-    let mut all = vec![(String::new(), None, vec![(".rules".to_string(), personal.into_bytes())]), (String::new(), Some(false), vec![(".rules".to_string(), OWN.as_bytes().to_vec())])];
+    // A personal row that is off takes the downloaded rule with its sid away: that is how a person silences one for good.
+    let off: HashSet<u32> = cfg.sigs.iter().filter(|r| !r.on).filter_map(|r| options(&r.rule).iter().find(|o| o.0 == "sid")?.1.parse().ok()).collect();
+    let mut all = vec![("", None, vec![(".rules".to_string(), personal.into_bytes())]), ("slopwall", Some(false), vec![(".rules".to_string(), OWN.as_bytes().to_vec())])];
     all.extend(cfg.rulesets.iter().filter(|r| r.on).filter_map(|r| {
         let raw = fs::read(lists::file(&r.url)).ok()?;
-        Some((hex(&*r.url)[..8].to_string(), Some(ips && r.action == OnMatch::Drop), unpack(&raw).ok()?))
+        Some((&*r.url, Some(ips && r.action == OnMatch::Drop), unpack(&raw).ok()?))
     }));
-    for (id, block, content) in all {
+    for (from, block, content) in all {
+        // The alerts page reads here which collection a rule came from.
+        if !from.is_empty() { text += &format!("# {from}\n") }
+        let id = hex(from)[..8].to_string();
         let lists: HashMap<&str, &Vec<u8>> = content.iter().map(|(n, d)| (n.as_str(), d)).collect();
         for (action, mut rest) in content.iter().filter(|(n, _)| n.ends_with(".rules")).flat_map(|(_, d)| rules(&String::from_utf8_lossy(d))) {
             let (mut sid, mut quiet, mut wants, mut unusable) = (None, false, vec![], false);
@@ -171,7 +176,7 @@ fn merge(cfg: &Config) -> (String, BTreeMap<String, Vec<u8>>, Out, usize) {
                 }
             }
             let Some(sid) = sid.filter(|_| !unusable) else { out.files += 1; continue };
-            if !seen.insert(sid) { out.double += 1; continue }
+            if !seen.insert(sid) || block.is_some() && off.contains(&sid) { out.double += 1; continue }
             // A rule that only takes note for another one must not drop in silence. In IDS mode nothing drops.
             let action = match block { None if ips || action == "pass" => action.as_str(), Some(true) if !quiet => "drop", _ => "alert" };
             let line = format!("{action} {rest}");

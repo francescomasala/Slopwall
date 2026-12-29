@@ -58,6 +58,6 @@ has "missing file" "$said" "missing.rules: Il server ha risposto con l'errore 40
 has "half an archive" "$said" "cut.tar.gz: Archivio rotto"
 has "a bomb" "$said" "bomb.tar.gz: L'archivio aperto supera i 250 MB"
 has "a file without rules" "$said" "nemmeno una regola"
-has "counts what stays out" "$said" "1 doppie, 1 che spengono le altre, 3 senza il loro file o con un programma, 2 rifiutate da Suricata"
+has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spengono le altre, 3 senza il loro file o con un programma, 2 rifiutate da Suricata"
 has "names the personal rule that Suricata refuses" "$said" "mia rotta"
 # The unit's part would compile on activation: here the job does it.
