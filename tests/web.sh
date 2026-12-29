@@ -5,3 +5,6 @@ for a in "$U/" "$U/live/ports" "$U/style.css" "$U/api/state" "$U/nowhere" "-H Ho
   code -D "$tmp/head" $a >/dev/null
   has "nobody frames ${a/$U}" "$(cat "$tmp/head")" "frame-ancestors"
 done
+
+is "a line break in the address" "$(post "$R?iface=lan%0d%0aX-Evil:1" do=row-save "${rule443[@]}")" 303
+is "it still leads back to the list" "$(code -D "$tmp/head" -H "Origin: $U" -d "do=$(code $U$R >/dev/null; button off)" "$U$R?iface=lan%26edit=new"; grep -i '^location' "$tmp/head" | tr -d '\r')" "303location: $R"

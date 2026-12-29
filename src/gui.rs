@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, SECTIONS, Section, section}, engine::{Engine, View, tag}, memes, pages};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, section}, engine::{Engine, View, tag}, memes, pages};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock};
@@ -440,7 +440,7 @@ fn row_action(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
 
 fn back(cx: &Ctx) -> String {
     let iface = get(&cx.query, "iface");
-    if iface.is_empty() { cx.path.clone() } else { format!("{}?iface={iface}", cx.path) }
+    if iface.parse::<Name>().is_err() { cx.path.clone() } else { format!("{}?iface={iface}", cx.path) }
 }
 
 // ---------------------------------------------------------------- forms
