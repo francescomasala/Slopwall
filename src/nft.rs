@@ -3,6 +3,9 @@ use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, S
 use serde_json::Value;
 use std::{collections::BTreeMap, fs};
 
+/// Connection mark. The shaper uses 1 to 500.
+const ONE_TO_ONE: u32 = 0x40c3;
+
 /// Is it time for the rules on this schedule?
 fn now_active(s: &Schedule, (day, minute): (usize, u16)) -> bool {
     const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -179,7 +182,8 @@ flush table inet slopwall\n";
         }
         out += &(log(r.log, &real, r.action, &id) + &verdict(&real, r.action, &id));
     }
-    let forwarded = format!("iifname \"{wan}\" oifname {insides} ct status dnat ");
+    // One-to-one only translates, and its mark says so: a WAN rule decides who gets in.
+    let forwarded = format!("iifname \"{wan}\" oifname {insides} ct status dnat ct mark != {ONE_TO_ONE} ");
     out += &(chaos(&forwarded, Action::Drop) + &format!("    {forwarded}accept\n"));
     if cfg.reflection {
         out += &format!("    iifname {insides} oifname {insides} ct status dnat accept\n");
@@ -204,7 +208,7 @@ flush table inet slopwall\n";
         }
     }
     for o in cfg.onetoone.iter().filter(|o| o.on) {
-        out += &format!("    iifname \"{wan}\" ip daddr {} counter dnat ip to {}\n", o.ext, o.int);
+        out += &format!("    iifname \"{wan}\" ip daddr {} counter ct mark set {ONE_TO_ONE} dnat ip to {}\n", o.ext, o.int);
     }
     out += "  }\n  chain postrouting {\n";
     for o in cfg.onetoone.iter().filter(|o| o.on) {
