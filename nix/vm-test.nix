@@ -64,6 +64,7 @@ testers.runNixOSTest {
         return f"systemd-run -q --wait --pipe -E {path} -p CapabilityBoundingSet='{caps}' -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes /bin/sh -ec '{command}'"
 
     world.start()
+    fw.start(allow_reboot=True)
     world.wait_for_unit("multi-user.target")
     world.succeed(
         "install -m600 ${keys.snakeOilEd25519PrivateKey} /root/key",
@@ -74,7 +75,6 @@ testers.runNixOSTest {
         "printf '#!/bin/sh\\n[ \"$1\" = bound ] || exit 0\\nip addr add $ip/$mask dev lan1; ip route add default via $router; echo $dns > /tmp/dns\\n' > /tmp/lease; chmod +x /tmp/lease",
     )
 
-    fw.start(allow_reboot=True)
     with subtest("units, order, nothing failed, no TCP port"):
         healthy()
         fw.fail("ss -Hltnp | grep slopwall")
