@@ -885,6 +885,7 @@ name = "slopwall"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "flate2",
  "libc",
  "maud",
  "qrcode",
