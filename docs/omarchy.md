@@ -73,6 +73,20 @@ Poi apri <http://localhost:8080>. Attenzione: finché socat gira, qualunque prog
 
 Per l'agente AI (facoltativo) la chiave sta in `/etc/credstore/slopwall.api-key`, leggibile solo da root; poi `sudo systemctl restart slopwall-gui`.
 
+## Suricata
+
+Facoltativa: guarda dentro il traffico che le regole hanno già fatto passare. Sta nell'AUR, e il nome conta:
+
+```sh
+yay -S suricata-nfqueue
+```
+
+Il pacchetto che si chiama solo `suricata` è compilato senza NFQUEUE, la coda da cui slopwall le passa i pacchetti, e non parte. Se yay chiede di importare una chiave PGP è quella con cui gli autori di Suricata firmano i sorgenti: rispondi di sì.
+
+Poi si accende dalla GUI, in Servizi: Suricata: Amministrazione. Il servizio è `slopwall-suricata`, e lo accende e lo spegne slopwall. `suricata.service`, che arriva con il pacchetto, resta spento.
+
+Con tutte le raccolte gratuite vuole circa 2 GB di RAM, e non può prendersi più di metà di quella che c'è: con meno di 4 GB lasciala spenta. Se si ferma, la rete va avanti e nessuno la guarda.
+
 ## Cosa cambia rispetto a ufw
 
 - **LocalSend** non riceve più. Per riaprirlo: Firewall: Regole, interfaccia WAN, destinazione `firewall`, porta 53317, TCP e UDP, accetta.
@@ -97,7 +111,7 @@ sudo pacman -Rns slopwall
 sudo nmcli connection delete slopwall-lan slopwall-mgmt
 ```
 
-VLAN, WireGuard e shaper spariscono dal kernel al riavvio. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard e shaper spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 

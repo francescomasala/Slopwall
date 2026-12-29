@@ -44,7 +44,7 @@ pub fn admin(cx: &Ctx) -> Html {
                 @if let Some(phase) = s.phase { ". Adesso " (phase) ": con tante raccolte ci vuole qualche minuto" } "." }
             @if let Some(why) = &s.error { p.warn role="alert" {
                 b { "Non riuscito. " } bdi { (why) } "."
-                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall, su Omarchy si prende dall'AUR: " code { "yay -S suricata" } "." }
+                @if why.contains(sys::MISSING) { " Su NixOS Suricata arriva con il modulo di slopwall, su Omarchy si prende dall'AUR: " code { "yay -S suricata-nfqueue" } "." }
             } }
             @if s.running { (table(&["Da quando gira", "Quanto"], &[
                 ("Versione", html! { bdi { (s.version) } }),
