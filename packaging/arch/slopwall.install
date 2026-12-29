@@ -26,5 +26,6 @@ post_remove() {
     echo '==> Regole tolte. ADESSO QUESTO COMPUTER NON HA NESSUN FIREWALL. Per tornare a ufw:'
     echo '    sudo ufw enable && sudo systemctl enable ufw'
   fi
-  echo '==> Restano la configurazione e i registri: /var/lib/slopwall, /var/lib/slopwall-dns, /etc/slopwall'
+  echo '==> Restano la configurazione e i registri in /var/lib/slopwall e /var/lib/slopwall-dns.'
+  echo '    VLAN, WireGuard e shaper spariscono dal kernel al prossimo riavvio.'
 }

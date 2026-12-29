@@ -1,5 +1,7 @@
 #!/bin/bash
 # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
+# systemd comes here also when the unit was skipped because settings.json still has the example values: hands off.
+[ "$SERVICE_RESULT" = exec-condition ] && exit
 # Rules that are already there stay.
 nft list table inet slopwall >/dev/null 2>&1 && exit
 # The settings may be what is broken: take the name only if it looks like one.
