@@ -16,7 +16,9 @@ mod nflog;
 mod nft;
 mod pages;
 mod panel;
+mod rulesets;
 mod shaper;
+mod suricata;
 mod sys;
 mod syslog;
 mod tools;
@@ -37,6 +39,9 @@ fn settings(path: &str) -> Result<config::Settings, String> {
 }
 
 fn main() {
+    // By default glibc gives every busy thread a heap of its own and keeps it: sixty pages at once would hold a gigabyte for good.
+    // SAFETY: a plain setting, made before the first thread.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     let args: Vec<String> = env::args().skip(1).collect();
     let done = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["load", path] => settings(path).and_then(|s| engine::load(&s).map(drop)),

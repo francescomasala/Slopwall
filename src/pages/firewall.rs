@@ -1,5 +1,5 @@
 //! Rules, chaos, intrusion detection and counters.
-use crate::{audit, config::{Action, Ids}, gui::{Ctx, Pairs, Reply, ago, category, frame, get, num, table}, memes, nft, sys};
+use crate::{audit, config::{Action, Ids}, engine::Engine, gui::{Ctx, Pairs, Reply, ago, category, frame, get, num, table}, memes, nft, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
 use std::net::Ipv4Addr;
@@ -134,7 +134,7 @@ pub fn ids(cx: &Ctx) -> Html {
             form.toolbar method="post" { label { "Indirizzo " input name="ip" placeholder="203.0.113.66" autocomplete="off"; } button name="do" value="ban" { "Banna subito" } }
             p.hint { "Un indirizzo sorgente si può falsificare: qualcuno può far bannare un tuo visitatore. Le connessioni già aperte e le risposte alle tue richieste continuano a passare. Un ban tolto o messo a mano vale subito e non passa da Applica." }
         }
-        section.box { h2 { "Cosa non è" } p { "Conta chi tocca le porte trappola e chi bussa a troppe porte chiuse. Non guarda dentro i pacchetti e non sostituisce un IDS con le firme." } }
+        section.box { h2 { "Cosa non è" } p { "Conta chi tocca le porte trappola e chi bussa a troppe porte chiuse, e dentro i pacchetti non guarda. Per quello c'è " a href="/services/suricata" { "Suricata" } ", che confronta il traffico con le firme delle " a href="/services/suricata/rulesets" { "raccolte" } @if cx.e.view().running.suricata.on { "." } @else { ": adesso è spento." } } }
     }
 }
 
@@ -160,8 +160,8 @@ pub fn ids_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     Ok(Reply::Go(cx.path.clone()))
 }
 
-pub fn alerts(cx: &Ctx) -> Html {
-    let seen = cx.e.status().map(|s| s["alerts"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
+pub fn alerts(_cx: &Ctx) -> Html {
+    let seen = Engine::alerts();
     let line = |a: &Value| html! {
         b { (a["ip"].as_str().unwrap_or("?")) }
         @match a["port"].as_u64() { Some(p) => { " ha toccato la porta trappola " (p) }, None => " ha bussato a troppe porte chiuse" }

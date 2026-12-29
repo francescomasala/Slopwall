@@ -12,7 +12,7 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 |---|---|
 | **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati |
 | **Interfacce** | LAN, WAN, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
-| **Servizi** | DNS e DHCP con blocklist, IDS/IPS su nftables (porte trappola e scansioni, ban di un'ora), Wake on LAN, WireGuard con generatore di peer e codice QR |
+| **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
 | **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, pianificazioni, pagina di conformità ISO 27001 |
 | **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta), agente AI, server MCP, Lame Software, meme del Congress |
 
@@ -39,7 +39,7 @@ Con i flake:
 }
 ```
 
-`firewall.nix` parte da [host.nix](host.nix): cambia tutto quello che è segnato `CHANGE`. Senza flake: copia questa cartella in `/etc/nixos/slopwall` e importa `./slopwall/host.nix`.
+`firewall.nix` è una copia di [host.nix](host.nix) senza la riga `imports`: cambia tutto quello che è segnato `CHANGE`. Senza flake: copia questa cartella in `/etc/nixos/slopwall` e importa `./slopwall/host.nix`.
 
 Su un Cisco ASA 5525-X: [docs/asa-5525x.md](docs/asa-5525x.md). Su Omarchy: [docs/omarchy.md](docs/omarchy.md).
 
@@ -59,11 +59,14 @@ Da Claude Code, che può leggere lo stato e proporre una bozza ma non applicarla
 claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
 ```
 
+Usa una chiave SSH dedicata che possa fare solo questo (*Servizi: MCP* spiega come): con la chiave di un amministratore un agente può arrivare anche al socket, e lì confermerebbe da solo.
+
 ## Da sapere prima di fidarsi
 
 - **Con il caos sopra 0 un blocco non è una garanzia.** Di fabbrica è all'1 %. Se un blocco ti serve, mettilo a 0.
 - Un nuovo blocco non chiude le connessioni già aperte: si tagliano in *Firewall: Diagnostica: Stati*.
-- L'IPS conta i tocchi sulle porte: non guarda dentro i pacchetti.
+- Suricata è spento di fabbrica, ma `host.nix` lo accende in modalità IDS (solo avvisi). Con tutte le raccolte vuole circa 2,5 GB di RAM, 4 o più per qualche minuto quando le aggiorna, e su una CPU vecchia la connessione rallenta. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
+- Il «Rilevamento intrusioni» è un'altra cosa: conta i tocchi sulle porte dal lato Internet e non guarda dentro i pacchetti.
 - L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.
 - Un prodotto non può essere certificato ISO 27001: slopwall aiuta con i controlli e raccoglie prove, il resto è lavoro dell'organizzazione. Vedi [docs/iso27001.md](docs/iso27001.md).
 - Non attaccare la LAN di slopwall alla rete del Congress: lì è vietato fare da server DHCP.
@@ -71,14 +74,18 @@ claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
 
 ## Provarlo
 
-Servono root, cargo, nftables, iproute2, dnsmasq, conntrack, netcat-openbsd e Python 3. I test creano reti finte e mandano pacchetti veri:
+Servono root, cargo, nftables, iproute2, dnsmasq, conntrack, wireguard-tools, tcpdump, curl, jq, netcat-openbsd e Python 3. I test creano reti finte e mandano pacchetti veri:
 
 ```bash
 sudo ./test.sh
 ```
 
-Il test in macchina virtuale, con un NixOS completo:
+I test in macchina virtuale, con un NixOS completo e un client, un host su Internet e un amministratore finti:
 
 ```bash
 nix build .#checks.x86_64-linux.vm
+```
+
+```bash
+nix build .#checks.x86_64-linux.suricata
 ```

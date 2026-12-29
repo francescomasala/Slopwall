@@ -19,6 +19,8 @@ UMask=0007
 RuntimeDirectory=slopwall
 RuntimeDirectoryMode=0750
 StateDirectory=slopwall
+# Without memory it is the test of Suricata's rules that dies, not the GUI.
+OOMPolicy=continue
 # RAW: ping and packet capture. Restarting services and rebooting go through systemd.
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=yes

@@ -1,9 +1,9 @@
 //! Small helpers around Linux: commands, files, the clock.
 use serde_json::Value;
-use std::{fs, io::{ErrorKind, Write}, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{ErrorKind, Write}, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Output, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 /// More than nft needs for the longest lists. The engine waits for these commands, and so does the rollback: one that hangs has to end.
-const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 /// How the error starts when a tool is not installed.
 pub const MISSING: &str = "manca il programma";
@@ -18,27 +18,33 @@ fn missing(tool: &str) -> String {
 }
 
 pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
+    let out = output(cmd, input, PATIENCE)?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
+    Err(format!("{}: {}", cmd[0], if why.is_empty() { "non riuscito" } else { &why }))
+}
+
+/// What a command printed, whether it liked its work or not. For those that need more patience than the engine has.
+pub fn output(cmd: &[&str], input: &str, patience: Duration) -> Result<Output, String> {
     let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()
         .map_err(|e| if e.kind() == ErrorKind::NotFound { missing(cmd[0]) } else { format!("{}: {e}", cmd[0]) })?;
     let (group, (done, over)) = (-(child.id() as libc::pid_t), channel::<()>());
     // The whole group: a child of the command could hold on to our pipes.
     // SAFETY: a signal to a group that this function still waits for.
-    thread::spawn(move || if over.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) { unsafe { libc::kill(group, libc::SIGKILL) }; });
+    thread::spawn(move || if over.recv_timeout(patience) == Err(RecvTimeoutError::Timeout) { unsafe { libc::kill(group, libc::SIGKILL) }; });
     // If it dies early the write fails, and its own message says more than "broken pipe".
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     let out = child.wait_with_output().map_err(|e| format!("{}: {e}", cmd[0]))?;
     drop(done);
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-    }
     if out.status.signal() == Some(libc::SIGKILL) {
-        return Err(format!("{}: fermato, non ha finito in {} secondi", cmd[0], PATIENCE.as_secs()));
+        return Err(format!("{}: fermato, non ha finito in {} secondi", cmd[0], patience.as_secs()));
     }
-    if let (["timeout", _, tool, ..], Some(127)) = (cmd, out.status.code()) {
+    if let (["timeout", _, tool, ..] | ["nice", _, _, tool, ..], Some(127)) = (cmd, out.status.code()) {
         return Err(missing(tool));
     }
-    let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
-    Err(format!("{}: {}", cmd[0], if why.is_empty() { "non riuscito" } else { &why }))
+    Ok(out)
 }
 
 pub fn json(cmd: &[&str]) -> Result<Value, String> {

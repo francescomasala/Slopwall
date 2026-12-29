@@ -7,7 +7,7 @@
 #   systemctl restart slopwall-gui
 { lib, ... }:
 {
-  imports = [ ./slopwall.nix ];
+  imports = [ ./slopwall.nix ]; # not needed next to the flake's nixosModules.default
 
   services.slopwall = {
     enable = true;
@@ -19,6 +19,9 @@
     lanAddress = "192.168.10.1/24";
     dhcpRange = { from = "192.168.10.100"; to = "192.168.10.200"; };
     mgmtAddress = "192.168.99.1/24"; # no DHCP here: give your computer 192.168.99.2/24
+    # Suricata, warnings only. With all the free rules it wants about 2.5 GB of the 8, and 4 or more while it updates them.
+    # With 4 GB keep only some of the rules, with less switch it off.
+    initial.suricata = { on = true; mode = "ids"; };
   };
 
   # After the installation: nixos-enter --root /mnt -c 'passwd admin', for sudo and for the console.

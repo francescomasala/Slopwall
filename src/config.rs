@@ -1,5 +1,6 @@
 //! The config. One table, `SECTIONS`, describes every field: the forms, the checks, the API and the MCP schema all come from it.
 //! Text is parsed into typed values, and only typed values reach nft and the other tools.
+use crate::rulesets;
 use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, env, fmt, net::Ipv4Addr, path::PathBuf, str::FromStr};
@@ -24,6 +25,8 @@ words! {
     Proto { Any, Tcp, Udp, Both, Icmp }
     Ids { Off, Ids, Ips }
     AliasKind { Net, Port, Mac, Url }
+    /// What a match of a ruleset does.
+    OnMatch { Alert, Drop }
 }
 
 /// Typed value from the text in the JSON.
@@ -34,7 +37,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url);
+from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -126,6 +129,11 @@ checked_text! {
     /// A WireGuard key: 32 bytes in base64.
     Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
+}
+
+checked_text! {
+    /// One Suricata rule. It only ever goes into a rules file, and Suricata checks the rest.
+    Sig: |s| s.len() <= 8000 && s.bytes().all(|b| (32..127).contains(&b)) && ["alert ", "drop ", "reject ", "pass "].iter().any(|a| s.starts_with(a)) && s.ends_with(')') && s.contains("sid:");
 }
 
 /// Source or destination of a rule.
@@ -247,6 +255,7 @@ pub enum Kind {
     Iface,
     Key,
     Url,
+    Sig,
     Clock,
     /// A list in a text area. What it may hold is checked by `Config::new`.
     Lines,
@@ -300,7 +309,7 @@ const PORT: Field = f("port", "Porta", Kind::Ports, "", "443, un elenco 80,443, 
 pub const SECTIONS: &[Section] = &[
     Section { key: "", title: "Firewall: Impostazioni", one: "", cols: &[], fields: &[
         f("lan_default", "Regola finale della LAN", Kind::Pick(VERDICTS), "accept", "Per le connessioni dalla LAN verso Internet che nessuna regola nomina"),
-        f("chaos", "Caos (%)", Kind::Num(0, 100), "1", "Quante connessioni nuove ricevono il verdetto opposto"),
+        f("chaos", "Caos (%)", Kind::Num(0, 5), "1", "Quante connessioni nuove ricevono il verdetto opposto"),
         f("ids", "Rilevamento intrusioni", Kind::Pick(&[("off", "Spento"), ("ids", "IDS: registra e basta"), ("ips", "IPS: registra e banna")]), "ids", "Lavora sulla WAN con nftables. Non guarda dentro i pacchetti"),
         f("trap_ports", "Porte trappola", Kind::Ports, "23,445,3389,5900", "Chi le tocca da Internet finisce nel registro. Quelle che inoltri a un server non contano"),
         f("scan_rate", "Soglia di scansione", Kind::Num(5, 1000), "20", "Pacchetti al minuto verso porte chiuse, dallo stesso indirizzo"),
@@ -319,7 +328,7 @@ pub const SECTIONS: &[Section] = &[
         f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
         f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""),
         f("src_not", "Inverti sorgente", Kind::Bool, "false", "Tutti tranne questa sorgente"), SRC,
-        f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione"), DST, PORT, LOG,
+        f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione. Una regola che fa passare vale solo verso Internet"), DST, PORT, LOG,
         f("schedule", "Orario", Kind::Ref(&["schedules"], &[("", "Sempre")]), "", "Fuori orario la regola non esiste"), CATEGORY,
     ] },
     Section { key: "forwards", title: "Firewall: NAT: Port forward", one: "port forward", cols: &["proto", "src", "port", "to", "to_port"], fields: &[
@@ -389,6 +398,17 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("wg", "Istanza", Kind::Ref(&["wg"], &[]), "", ""), f("key", "Chiave pubblica", Kind::Key, "", ""), f("ips", "Indirizzi permessi", Kind::Lines, "", "Una rete per riga: 10.40.3.2/32"),
         f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
     ] },
+    Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
+        f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 2,5 GB di RAM"),
+        f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
+        f("zones", "Cosa guarda", Kind::Pick(&[("wan", "Il traffico con Internet"), ("all", "Anche quello tra le reti interne")]), "wan", "Management non viene mai guardata"),
+        f("hours", "Aggiorna le raccolte ogni (ore)", Kind::Num(1, 720), "24", ""),
+    ] },
+    Section { key: "rulesets", title: "Servizi: Suricata: Raccolte", one: "raccolta", cols: &["url", "action"], fields: &[
+        ON, NAME, f("action", "Effetto", Kind::Pick(&[("alert", "Avvisa"), ("drop", "Blocca in IPS")]), "alert", "Blocca vale solo in modalità IPS. Provala prima con Avvisa: le regole sbagliano"),
+        f("url", "Indirizzo", Kind::Url, "", "Un file .rules o un archivio .tar.gz"),
+    ] },
+    Section { key: "sigs", title: "Servizi: Suricata: Regole personali", one: "firma", cols: &["rule"], fields: &[ON, NAME, f("rule", "Regola", Kind::Sig, "", "Una riga nella lingua di Suricata, con un sid tutto suo tra 4030000 e 4039999")] },
     Section { key: "syslog", title: "Sistema: Impostazioni: Log remoto", one: "destinazione", cols: &["host", "port", "proto", "what"], fields: &[
         ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
@@ -466,6 +486,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://")?,
+        Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030001; rev:1;)")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
             let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -481,7 +502,8 @@ pub fn clean_row(sec: &Section, row: &Value, at: &str) -> Result<Value, String> 
     let mut out = Map::new();
     for f in sec.fields {
         let value = row.get(f.key).cloned().unwrap_or(json!(f.default));
-        out.insert(f.key.into(), clean(&f.kind, &value).map_err(|e| format!("{at}, {}: {e}", f.label))?);
+        let kind = if f.key == "chaos" { &Kind::Num(0, chaos_max()) } else { &f.kind };
+        out.insert(f.key.into(), clean(kind, &value).map_err(|e| format!("{at}, {}: {e}", f.label))?);
     }
     Ok(out.into())
 }
@@ -710,6 +732,28 @@ pub struct Peer {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Suricata {
+    pub on: bool,
+    pub mode: Ids,
+    pub zones: String,
+    #[serde(deserialize_with = "num")]
+    pub hours: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Ruleset {
+    pub on: bool,
+    pub url: Url,
+    pub action: OnMatch,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct SigRow {
+    pub on: bool,
+    pub rule: Sig,
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Syslog {
     pub on: bool,
     pub host: Host,
@@ -774,6 +818,9 @@ pub struct Config {
     pub blocklists: Vec<Blocklist>,
     pub wg: Vec<Wg>,
     pub peers: Vec<Peer>,
+    pub suricata: Suricata,
+    pub rulesets: Vec<Ruleset>,
+    pub sigs: Vec<SigRow>,
     pub syslog: Vec<Syslog>,
     pub cron: Vec<Cron>,
     pub sysctl: Vec<Sysctl>,
@@ -783,7 +830,7 @@ pub struct Config {
 }
 
 /// Only tests raise it, to prove what chaos can never open.
-fn chaos_max() -> u8 {
+fn chaos_max() -> u32 {
     env::var("SLOPWALL_CHAOS_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(5)
 }
 
@@ -805,7 +852,9 @@ impl Config {
                 unknown(sec, &row, sec.title)?;
                 out.insert(sec.key.into(), clean_row(sec, &row, sec.title)?);
             } else {
-                let rows = map.get(sec.key).map_or(Ok(&[][..]), |v| v.as_array().map(Vec::as_slice).ok_or(format!("{}: serve una lista", sec.title)))?;
+                // Nobody chose any rulesets yet: all the free ones.
+                let free = if sec.key == "rulesets" { rulesets::rows() } else { vec![] };
+                let rows = map.get(sec.key).map_or(Ok(&free[..]), |v| v.as_array().map(Vec::as_slice).ok_or(format!("{}: serve una lista", sec.title)))?;
                 if rows.len() > 500 {
                     return Err(format!("{}: massimo 500 righe", sec.title));
                 }
@@ -826,10 +875,6 @@ impl Config {
     }
 
     fn cross_checks(&self) -> Result<(), String> {
-        let max = chaos_max();
-        if self.chaos > max {
-            return Err(format!("Firewall: Caos: scegli una percentuale da 0 a {max}"));
-        }
         if let Addr::Me = self.trusted {
             return Err("Firewall: Impostazioni, Mai bannati: serve un indirizzo, non il firewall".into());
         }
@@ -856,22 +901,25 @@ impl Config {
             Addr::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind != AliasKind::Port) => Err(format!("{at}: non c'è un alias di indirizzi «{n}»")),
             _ => Ok(()),
         };
+        let dst = |at: &str, a: &Addr| match a {
+            Addr::Alias(n) if self.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Mac) => Err(format!("{at}: un alias MAC vale solo come sorgente")),
+            _ => addr(at, a),
+        };
         let port = |at: &str, p: &Ports, proto: Proto| match p {
             Ports::Any => Ok(()),
             _ if matches!(proto, Proto::Any | Proto::Icmp) => Err(format!("{at}: per indicare una porta scegli TCP o UDP")),
             Ports::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Port) => Err(format!("{at}: non c'è un alias di porte «{n}»")),
             _ => Ok(()),
         };
+        addr("Firewall: Impostazioni, Mai bannati", &self.trusted)?;
+        port("Firewall: Impostazioni, Porte trappola", &self.trap_ports, Proto::Tcp)?;
         for (n, r) in self.rules.iter().enumerate() {
             let at = format!("Firewall: Regole, riga {}", n + 1);
             addr(&at, &r.src)?;
-            addr(&at, &r.dst)?;
+            dst(&at, &r.dst)?;
             port(&at, &r.port, r.proto)?;
             if r.src == Addr::Me {
                 return Err(format!("{at}: il firewall non può essere la sorgente"));
-            }
-            if matches!(r.dst, Addr::Alias(ref n) if self.aliases.iter().any(|a| a.name == *n && a.kind == AliasKind::Mac)) {
-                return Err(format!("{at}: un alias MAC vale solo come sorgente"));
             }
             if (r.src_not && r.src == Addr::Any) || (r.dst_not && matches!(r.dst, Addr::Any | Addr::Me)) {
                 return Err(format!("{at}: per invertire serve un indirizzo"));
@@ -901,7 +949,7 @@ impl Config {
         for (n, o) in self.outbound.iter().enumerate() {
             let at = format!("Firewall: NAT: In uscita, riga {}", n + 1);
             addr(&at, &o.src)?;
-            addr(&at, &o.dst)?;
+            dst(&at, &o.dst)?;
             port(&at, &o.port, o.proto)?;
             if o.src == Addr::Me || o.dst == Addr::Me {
                 return Err(format!("{at}: qui servono indirizzi, non il firewall"));
@@ -1076,7 +1124,9 @@ mod tests {
         for bad in [json!([]), json!({"rulez": []}), json!({"": 1}), json!({"rules": {}}), json!({"chaos": 6}), json!({"chaos": -1}), json!({"dns": {"upstream": "1.1.1.1\nx y"}}),
             rule("srk", json!("1.1.1.1")), rule("src", json!("nessuno")), rule("port", json!(443)), rule("schedule", json!("mai")), rule("iface", json!("mgmt")), rule("action", json!("maybe")),
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
-            json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]})] {
+            json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
+            json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
+            json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }
     }

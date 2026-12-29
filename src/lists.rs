@@ -8,6 +8,8 @@ use std::{fs, net::{IpAddr, Ipv4Addr}, path::PathBuf, time::Duration};
 const MAX_BYTES: u64 = 20_000_000;
 // shortcut: with 200.000 addresses nft needs up to ten seconds, and every apply and rollback waits for it. Raise it once a set can be updated on its own.
 const MAX_NETS: usize = 200_000;
+// shortcut: every apply waits while the names are sorted and dnsmasq reads them again: with 2.5 million a debug build held the GUI for 30 seconds. Raise it for faster machines.
+const MAX_DOMAINS: usize = 500_000;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Info {
@@ -21,7 +23,8 @@ pub struct Info {
     good: Option<u64>,
 }
 
-fn file(url: &str) -> PathBuf {
+/// Where the last good copy of a download is.
+pub fn file(url: &str) -> PathBuf {
     state_dir().join("lists").join(Sha256::digest(url).iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
@@ -42,6 +45,13 @@ pub fn info(url: &str) -> Info {
     let mut i: Info = fs::read(file(url).with_extension("json")).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
     i.age = i.good.filter(|_| file(url).exists()).map(|t| sys::now().saturating_sub(t));
     i
+}
+
+/// Whether it is time to download it again.
+pub fn stale(i: &Info, hours: u64) -> bool {
+    // After a failure, for example with the WAN still down at boot, not hours but minutes.
+    let wait = if i.error.is_some() || i.age.is_none() { 300 } else { hours * 3600 };
+    !(i.tried..i.tried + wait).contains(&sys::now())
 }
 
 fn parse_nets(text: &str) -> Vec<Net> {
@@ -72,33 +82,39 @@ fn parse_domains(text: &str) -> Vec<Host> {
     all
 }
 
-fn download(url: &str) -> Result<Vec<u8>, String> {
+fn download(url: &str, max: u64) -> Result<Vec<u8>, String> {
     let why = |e: ureq::Error| match e {
         ureq::Error::StatusCode(n) => format!("Il server ha risposto con l'errore {n}"),
         ureq::Error::Timeout(_) => "Il server non ha risposto in tempo".into(),
-        ureq::Error::BodyExceedsLimit(_) => format!("La lista supera i {} MB", MAX_BYTES / 1_000_000),
+        ureq::Error::BodyExceedsLimit(_) => format!("La lista supera i {} MB", max / 1_000_000),
         e => format!("Download non riuscito: {e}"),
     };
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).timeout_global(Some(Duration::from_secs(120))).build().into();
-    agent.get(url).call().and_then(|mut r| r.body_mut().with_config().limit(MAX_BYTES).read_to_vec()).map_err(why)
+    agent.get(url).call().and_then(|mut r| r.body_mut().with_config().limit(max).read_to_vec()).map_err(why)
 }
 
-/// Downloads a list. True if it differs from the copy we had, which stays when the new one is unusable.
+/// Downloads a list of domains or addresses.
 pub fn fetch(url: &str, domains: bool) -> Result<bool, String> {
-    let (path, mut i) = (file(url), info(url));
-    i.tried = sys::now();
-    let done = download(url).and_then(|new| {
-        let text = String::from_utf8_lossy(&new);
-        if text.trim_start_matches('\u{feff}').trim_start().starts_with('<') {
-            return Err("Il server ha risposto con una pagina web, non con una lista".into());
-        }
+    fetch_if(url, MAX_BYTES, |new| {
+        let text = String::from_utf8_lossy(new);
         let count = if domains { parse_domains(&text).len() } else { parse_nets(&text).len() };
         if count == 0 {
             return Err(format!("Nella lista non c'è nemmeno un {} valido", if domains { "dominio" } else { "indirizzo IPv4" }));
         }
-        if !domains && count > MAX_NETS {
-            return Err(format!("La lista ha {count} indirizzi, il massimo è {MAX_NETS}"));
+        let (max, what) = if domains { (MAX_DOMAINS, "domini") } else { (MAX_NETS, "indirizzi") };
+        if count > max { Err(format!("La lista ha {count} {what}, il massimo è {max}")) } else { Ok(count) }
+    })
+}
+
+/// Downloads what `check` finds usable: it returns how many entries there are. True if it differs from the copy we had, which stays when the new one is unusable.
+pub fn fetch_if(url: &str, max: u64, check: impl Fn(&[u8]) -> Result<usize, String>) -> Result<bool, String> {
+    let (path, mut i) = (file(url), info(url));
+    i.tried = sys::now();
+    let done = download(url, max).and_then(|new| {
+        if String::from_utf8_lossy(&new[..new.len().min(200)]).trim_start_matches('\u{feff}').trim_start().starts_with('<') {
+            return Err("Il server ha risposto con una pagina web, non con una lista".into());
         }
+        let count = check(&new)?;
         let changed = fs::read(&path).ok().as_ref() != Some(&new);
         if changed {
             fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path, &new)).map_err(|e| format!("{}: {e}", path.display()))?;

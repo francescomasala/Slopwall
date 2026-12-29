@@ -78,7 +78,7 @@ is "kill all from an address" "$(post $S do=from addr=10.92.0.2)" 303
 is "they are cut" "$(say cinque)" 0
 is "an address that is not one" "$(post $S do=from "addr=-F")" 400
 exec 7>&-
-code $U/live/states >/dev/null; has "live counters" "$(cat "$tmp/out")" "connessioni su"
+code $U/live/states >/dev/null; has "live counters" "$(cat "$tmp/out")" "</b> su "
 
 # Without conntrack the page opens and says what is missing.
 mkdir "$tmp/bin"; for t in nft ip; do ln -s "$(command -v $t)" "$tmp/bin/"; done

@@ -9,6 +9,7 @@ let
   });
   dnsConf = "/var/lib/slopwall/dnsmasq.conf"; # written by the daemon
   dnsDir = "/var/lib/slopwall-dns";
+  suricataDir = "/var/lib/slopwall/suricata"; # written by the daemon and by Suricata
   run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
   # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
   closed = pkgs.writeText "closed.nft" ''
@@ -19,6 +20,7 @@ let
         ct state established,related accept
         iifname "${cfg.mgmt}" tcp dport 22 accept
       }
+      chain forward { type filter hook forward priority filter; policy drop; }
     }
   '';
   str = description: lib.mkOption { type = lib.types.str; inherit description; };
@@ -29,10 +31,20 @@ let
     ProtectHome = true;
     PrivateTmp = true;
   };
+  # For the two programs that read what strangers send.
+  sandbox = hardening // {
+    PrivateDevices = true;
+    ProtectControlGroups = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    RestrictNamespaces = true;
+    LockPersonality = true;
+    SystemCallFilter = "@system-service";
+  };
   common = {
     # What the pages call by bare name.
     path = with pkgs; [
-      nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux
+      nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata
       config.systemd.package config.services.openssh.package config.nix.package
     ];
     serviceConfig = hardening // {
@@ -94,7 +106,7 @@ in
     environment.systemPackages = [ slopwall ]; # for: ssh admin@host slopwall mcp
 
     # The service cannot load modules itself, and some are only asked for by rtnetlink.
-    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" ];
+    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" "nfnetlink_queue" "nft_queue" ];
 
     networking.firewall.enable = false; # slopwall replaces it
     networking.useNetworkd = true;
@@ -106,7 +118,9 @@ in
     };
     # The routes and rules that slopwall adds are not networkd's to remove.
     systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
+    boot.kernel.sysctl."net.ipv6.conf.default.accept_ra" = 0; # nobody on an inside network gives the firewall an IPv6 address
     systemd.network.wait-online.enable = false; # a firewall boots without cables too
+    services.resolved.settings.Resolve = { LLMNR = false; MulticastDNS = false; }; # only a client: no open ports on the networks
 
     services.timesyncd.enable = lib.mkDefault true; # certificates, schedules and the audit log need the right time
     services.journald.settings.Journal.Storage = "persistent";
@@ -147,6 +161,7 @@ in
         UMask = "0007";
         RuntimeDirectory = "slopwall";
         RuntimeDirectoryMode = "0750";
+        OOMPolicy = "continue"; # without memory it is the test of Suricata's rules that dies, not the GUI
         ReadWritePaths = [ dnsDir ]; # rotates the DNS log
       };
     };
@@ -160,22 +175,47 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "slopwall-load.service" ];
       unitConfig.ConditionPathExists = dnsConf;
-      serviceConfig = hardening // {
+      serviceConfig = sandbox // {
         # Starts as root, which can read the config, then becomes the user dnsmasq.
         ExecStart = "${lib.getExe pkgs.dnsmasq} --keep-in-foreground --user=dnsmasq --group=dnsmasq --pid-file= --conf-file=${dnsConf}";
         Restart = "on-failure";
         RestartSec = 3;
         ReadWritePaths = [ dnsDir ];
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID";
-        PrivateDevices = true;
-        ProtectControlGroups = true;
-        ProtectKernelModules = true;
-        ProtectKernelTunables = true;
         RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_UNIX";
-        RestrictNamespaces = true;
-        LockPersonality = true;
         MemoryDenyWriteExecute = true;
-        SystemCallFilter = "@system-service";
+      };
+    };
+
+    # No wantedBy: the daemon starts it when the config says so, after a reboot too. While it is down the packets pass unseen.
+    systemd.services.slopwall-suricata = {
+      description = "slopwall Suricata";
+      after = [ "slopwall-load.service" ];
+      unitConfig = {
+        ConditionPathExists = "${suricataDir}/suricata.yaml";
+        StartLimitIntervalSec = 600; # five tries, then it stays down: loading the rules keeps a core busy
+        StartLimitBurst = 5;
+      };
+      serviceConfig = sandbox // {
+        ExecStart = "${lib.getExe' pkgs.suricata "suricata"} -c ${suricataDir}/suricata.yaml -q 40 -q 41 -q 42 -q 43";
+        Restart = "on-failure";
+        RestartSec = 10;
+        # A user of its own that sees this folder and nothing else of slopwall. The empty /run hides the GUI and D-Bus,
+        # which the group could open: it is there to share files and the command socket with the daemon.
+        DynamicUser = true;
+        Group = "wheel";
+        UMask = "0007";
+        TemporaryFileSystem = [ "/run:ro" "/var/lib/slopwall:ro" ];
+        BindPaths = [ suricataDir ];
+        AmbientCapabilities = "CAP_NET_ADMIN"; # NFQUEUE
+        CapabilityBoundingSet = "CAP_NET_ADMIN";
+        RestrictAddressFamilies = "AF_NETLINK AF_UNIX";
+        # The firewall comes first: never the last quarter of the RAM, never swapped, first to die, last to get a core.
+        # Not less: while it reloads it holds the old rules and the new ones.
+        MemoryMax = "75%";
+        MemorySwapMax = 0;
+        OOMScoreAdjust = 1000;
+        Nice = 10;
       };
     };
   };

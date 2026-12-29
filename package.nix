@@ -5,7 +5,7 @@ rustPlatform.buildRustPackage {
   # Only what cargo needs: no rebuild for a changed test, no stray key file in the store.
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ];
+    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./rules ];
   };
   cargoLock.lockFile = ./Cargo.lock;
   nativeBuildInputs = [ pkg-config ];

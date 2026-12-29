@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -47,7 +47,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
 const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
-    ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate)];
+    ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
@@ -116,8 +116,9 @@ impl Engine {
         let (active, broken) = load(&settings)?;
         let factory = broken.is_some() || !state_dir().join("config.json").exists();
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
-        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules }) });
+        let problems = parts(&active, &settings);
+        // No schedules yet: one may have changed since the rules went in, so the first round loads them again.
+        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules: vec![] }) });
         audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
         health::start();
         let me = e.clone();
@@ -137,13 +138,16 @@ impl Engine {
     fn tend(&self) {
         let mut st = self.lock();
         let now = nft::schedules(st.running());
-        if now != st.schedules {
+        let mut gone = None;
+        // A `nft flush ruleset` by someone else takes our rules away too.
+        if now != st.schedules || nft::hits().is_err() {
             match nft::activate(st.running(), &self.settings) {
                 Ok(()) => st.schedules = now,
-                Err(e) => eprintln!("schedule: {e}"),
+                Err(e) => gone = Some(format!("Regole non caricate: {e}")),
             }
         }
         st.problems = parts(st.running(), &self.settings);
+        st.problems.extend(gone);
     }
 
     /// Loads the running rules again, for lists that were just downloaded.
@@ -154,6 +158,10 @@ impl Engine {
     /// The same for DNS blocklists. The lock keeps it from running next to the one in `tend`.
     pub fn refresh_dns(&self) -> Result<(), String> {
         dns::activate(self.lock().running(), &self.settings)
+    }
+
+    pub fn refresh_suricata(&self) -> Result<(), String> {
+        suricata::activate(self.lock().running(), &self.settings)
     }
 
     /// Changes the draft. Whatever `f` does, the result has to be a valid config.
@@ -192,6 +200,8 @@ impl Engine {
         st.unchanged(seen)?;
         let cfg = st.draft.clone();
         cfg.fits(&self.settings)?;
+        // Read before the rules go in: one that changes from here on is for the next round of `tend`.
+        let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
         let wrong = parts(&cfg, &self.settings);
         if !wrong.is_empty() {
@@ -200,7 +210,7 @@ impl Engine {
         }
         st.applies += 1;
         let id = st.applies;
-        (st.schedules, st.problems) = (nft::schedules(&cfg), vec![]);
+        (st.schedules, st.problems) = (schedules, vec![]);
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
@@ -238,7 +248,17 @@ impl Engine {
         // Someone may have run `slopwall load` in the meantime.
         nft::activate(&p.cfg, &self.settings)?;
         let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
-        sys::save(&state_dir().join("config.json"), text.as_bytes()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
+        let file = state_dir().join("config.json");
+        let before = fs::read(&file);
+        if let Err(e) = sys::save(&file, text.as_bytes()) {
+            // The new file may be in place already, and the next boot would load what is about to be rolled back.
+            let _ = match before {
+                Ok(old) => sys::save(&file, &old),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => fs::remove_file(&file),
+                Err(e) => Err(e),
+            };
+            return Err(format!("Configurazione non salvata: {e}"));
+        }
         audit::saved(who, &p.note, &text);
         st.active = st.pending.take().unwrap().cfg;
         st.broken = None;
@@ -248,9 +268,9 @@ impl Engine {
     pub fn rollback(&self, who: &str, only: Option<u64>) {
         let mut st = self.lock();
         if st.pending.as_ref().is_some_and(|p| only.is_none_or(|id| id == p.id)) {
+            st.schedules = nft::schedules(&st.active);
             self.back_to(&st.active);
             st.pending = None;
-            st.schedules = nft::schedules(&st.active);
             audit::log(who, "Tornate le regole di prima");
         }
     }
@@ -267,15 +287,20 @@ impl Engine {
         }
     }
 
-    pub fn status(&self) -> Result<Value, String> {
-        let v = self.view();
+    /// Who touched the traps in the last hour, newest first.
+    pub fn alerts() -> Vec<Value> {
         let ages = |set: &str| nft::elements(set).into_iter().map(|(v, left)| (v, 3600u64.saturating_sub(left))).collect::<Vec<_>>();
-        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
         let mut alerts: Vec<_> = ages("honeypot").into_iter().map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
         alerts.extend(ages("scanner").into_iter().map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
         alerts.sort_by_key(|a| a["ago"].as_u64());
+        alerts
+    }
+
+    pub fn status(&self) -> Result<Value, String> {
+        let v = self.view();
+        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
         Ok(json!({"config": v.running.json, "draft": v.draft.json, "pending": v.pending.map(|p| p.1), "ifaces": self.ifaces(&v.running)?, "hits": nft::hits()?,
-            "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": alerts, "problems": v.problems}))
+            "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": Self::alerts(), "problems": v.problems}))
     }
 
     pub fn ifaces(&self, cfg: &Config) -> Result<Vec<Value>, String> {

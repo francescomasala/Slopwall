@@ -33,7 +33,7 @@ Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CA
    sudo nmcli connection add type ethernet con-name slopwall-mgmt ifname enp3s0 ipv4.method manual ipv4.addresses 192.168.99.1/24 ipv6.method disabled
    ```
 
-   L'indirizzo compare quando colleghi il cavo. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
+   Con i cavi già collegati la scheda tiene il profilo vecchio finché non gli dici `sudo nmcli connection up slopwall-lan` (e `slopwall-mgmt`). Senza cavo l'indirizzo compare quando lo colleghi. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
 
 3. **ufw.** Va spento con il suo comando, altrimenti il primo `ufw reload` di uno script di Omarchy lo riaccende:
 
@@ -73,6 +73,20 @@ Poi apri <http://localhost:8080>. Attenzione: finché socat gira, qualunque prog
 
 Per l'agente AI (facoltativo) la chiave sta in `/etc/credstore/slopwall.api-key`, leggibile solo da root; poi `sudo systemctl restart slopwall-gui`.
 
+## Suricata
+
+Facoltativa: guarda dentro il traffico che le regole hanno già fatto passare. Sta nell'AUR, e il nome conta:
+
+```sh
+yay -S suricata-nfqueue
+```
+
+Il pacchetto che si chiama solo `suricata` è compilato senza NFQUEUE, la coda da cui slopwall le passa i pacchetti, e non parte. Se yay chiede di importare una chiave PGP, è quella con cui gli autori di Suricata firmano i sorgenti: accettala solo se è `B36FDAF2607E10E8FFA89E5E2BA9C98CCDF1E93A` ([la loro pagina](https://docs.suricata.io/en/latest/verifying-source-files.html)).
+
+Poi si accende dalla GUI, in Servizi: Suricata: Amministrazione. Il servizio è `slopwall-suricata`, e lo accende e lo spegne slopwall. `suricata.service`, che arriva con il pacchetto, resta spento.
+
+Con tutte le raccolte gratuite vuole circa 2,5 GB di RAM, e 4 o più per qualche minuto quando le aggiorna. Non può prendersi più di tre quarti di quella che c'è: con 4 GB tieni accese solo le raccolte che ti servono, con meno lasciala spenta. Se si ferma, la rete va avanti e nessuno la guarda.
+
 ## Cosa cambia rispetto a ufw
 
 - **LocalSend** non riceve più. Per riaprirlo: Firewall: Regole, interfaccia WAN, destinazione `firewall`, porta 53317, TCP e UDP, accetta.
@@ -97,7 +111,7 @@ sudo pacman -Rns slopwall
 sudo nmcli connection delete slopwall-lan slopwall-mgmt
 ```
 
-Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard e shaper spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 

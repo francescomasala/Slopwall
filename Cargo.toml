@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "query", "tokio"] }
+flate2 = "1"
 libc = "0.2"
 maud = "0.28"
 qrcode = { version = "0.14", default-features = false }

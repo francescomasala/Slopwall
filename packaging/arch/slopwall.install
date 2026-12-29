@@ -15,17 +15,15 @@ post_upgrade() {
 }
 
 pre_remove() {
-  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service
+  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service slopwall-suricata.service
 }
 
 post_remove() {
   nft delete table inet slopwall 2>/dev/null
   # Without rules this computer must not forward packets. Docker needs it, and filters its own.
   systemctl is-active --quiet docker.service || echo 0 >/proc/sys/net/ipv4/ip_forward
-  if ! systemctl is-active --quiet ufw.service; then
-    echo '==> Regole tolte. ADESSO QUESTO COMPUTER NON HA NESSUN FIREWALL. Per tornare a ufw:'
-    echo '    sudo ufw enable && sudo systemctl enable ufw'
-  fi
+  echo '==> Regole tolte. SE UFW È SPENTO, ADESSO QUESTO COMPUTER NON HA NESSUN FIREWALL. Per tornare a ufw:'
+  echo '    sudo systemctl enable ufw && sudo ufw enable'
   echo '==> Restano la configurazione e i registri in /var/lib/slopwall e /var/lib/slopwall-dns.'
   echo '    VLAN, WireGuard e shaper spariscono dal kernel al prossimo riavvio.'
 }
