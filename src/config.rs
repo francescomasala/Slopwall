@@ -1010,25 +1010,13 @@ pub struct Settings {
     pub lan: Iface,
     pub mgmt: Iface,
     pub leases: PathBuf,
+    /// Used until someone confirms a config, and in place of a broken one.
+    #[serde(default)]
+    pub initial: Map<String, Value>,
     #[serde(default = "model")]
     pub model: String,
     #[serde(default = "api_url")]
     pub api_url: String,
-    /// Config until someone confirms one.
-    #[serde(default)]
-    pub initial: Value,
-}
-
-impl Settings {
-    pub fn factory(&self) -> Config {
-        if self.initial.is_null() {
-            return Config::default();
-        }
-        Config::new(&self.initial).and_then(|c| c.fits(self).map(|()| c)).unwrap_or_else(|e| {
-            eprintln!("initial config unusable: {e}");
-            Config::default()
-        })
-    }
 }
 
 fn model() -> String {

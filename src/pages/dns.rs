@@ -122,7 +122,7 @@ pub fn blocklists_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
         return Err("C'è già un download in corso: riprova tra poco".into());
     }
     // Short lists are there when the page comes back.
-    let _ = jobs::start(&cx.e, &cx.who, "lists".into(), sys::now()).recv_timeout(Duration::from_secs(5));
+    let _ = jobs::start(&cx.e, &cx.who, "lists").recv_timeout(Duration::from_secs(5));
     Ok(Reply::Go(cx.path.clone()))
 }
 

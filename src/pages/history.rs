@@ -1,4 +1,4 @@
-use crate::{audit, chain::{self, Block}, config::{Config, read}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, changes, get, num, table}, sys};
+use crate::{audit, chain::{self, Block}, config::read, engine::{initial, state_dir}, gui::{Ctx, Pairs, Reply, ago, changes, get, num, table}, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
 
@@ -126,7 +126,7 @@ pub fn backup_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 }
 
 pub fn defaults(cx: &Ctx) -> Html {
-    let (v, new) = (cx.e.view(), Config::default());
+    let (v, new) = (cx.e.view(), initial(&cx.e.settings).unwrap_or_default());
     html! { section.box {
         p { "Riporta la bozza a com'era il firewall appena tirato fuori dalla scatola: " b { "sparisce tutto quello che hai configurato" } ", regole, reti, VPN, DNS. Storico, registro di audit e chiavi restano." }
         @if v.running == new { p { "Girano già i valori di fabbrica." } } @else { p { "Rispetto a quello che gira adesso:" } (changes(&v.running, &new)) }
@@ -139,7 +139,7 @@ pub fn defaults_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     if get(form, "do") != "defaults" {
         return Err("Questo pulsante non esiste".into());
     }
-    draft(cx, Config::default().json)
+    draft(cx, initial(&cx.e.settings).unwrap_or_default().json)
 }
 
 // ---------------------------------------------------------------- wizard
