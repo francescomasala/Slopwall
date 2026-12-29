@@ -85,3 +85,19 @@ allow "Suricata killed: MGMT SSH" "$m" 10.93.0.1 22
 
 apply "{\"chaos\":0,$S}"; confirm
 hasnt "off: no queue" "$(queues)" queue
+
+is "a mistake in a personal rule refuses the apply" "$(code "${J[@]}" -d "${C/content:/nonesiste:}" $U/api/apply)" 400
+has "and says which" "$(cat "$tmp/out")" "Regole personali"
+
+# The rest of the firewall works as before, with Suricata on.
+B="{\"chaos\":0,\"ids\":\"ips\",\"forwards\":[{\"on\":true,\"name\":\"eco\",\"proto\":\"tcp\",\"port\":8080,\"to\":\"10.92.0.2\",\"to_port\":7001}],$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"wan\"}}"
+apply "$B"; confirm; ready
+is "port forward" "$(say "$w" 10.91.0.1 8080 buongiorno)" buongiorno
+is "port forward: a drop rule drops" "$(say "$w" 10.91.0.1 8080 vietatissimo)" silence
+can "$w" 10.91.0.1 23 || true
+is "who touched a trap is banned" "$(say "$w" 10.91.0.1 8080 buongiorno)" silence
+
+speed() { ip netns exec "$l" iperf3 -c 10.91.0.2 -t 2 -J | python3 -c 'import json, sys; print(round(json.load(sys.stdin)["end"]["sum_received"]["bits_per_second"] / 1e6))'; }
+ip netns exec "$w" iperf3 -s >/dev/null & sleep 0.3
+with=$(speed); apply "{\"chaos\":0,$S}"; confirm
+echo "     $part: $with Mbit/s with Suricata, $(speed) without"
