@@ -235,7 +235,17 @@ impl Engine {
         // Someone may have run `slopwall load` in the meantime.
         nft::activate(&p.cfg, &self.settings)?;
         let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
-        sys::save(&state_dir().join("config.json"), text.as_bytes()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
+        let file = state_dir().join("config.json");
+        let before = fs::read(&file);
+        if let Err(e) = sys::save(&file, text.as_bytes()) {
+            // The new file may be in place already, and the next boot would load what is about to be rolled back.
+            let _ = match before {
+                Ok(old) => sys::save(&file, &old),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => fs::remove_file(&file),
+                Err(e) => Err(e),
+            };
+            return Err(format!("Configurazione non salvata: {e}"));
+        }
         audit::saved(who, &p.note, &text);
         st.active = st.pending.take().unwrap().cfg;
         st.broken = None;

@@ -16,6 +16,16 @@ is "a limit on connections" "$(cat "$tmp/max")" 5000
 sleep 2.5
 is "not confirmed: the limit of before returns" "$(cat "$tmp/max")" 262144
 
+# The disk fails after the new file took the place of the old one.
+if command -v strace >/dev/null; then
+  apply "$C"
+  strace -f -qq -p "$pid" -e trace=fsync -e inject=fsync:error=EIO:when=2 2>/dev/null & s=$!; sleep 0.5
+  is "a disk error at the confirm" "$(code "${J[@]}" -d '{}' $U/api/confirm)" 400
+  kill "$s"; wait "$s" 2>/dev/null || true
+  hasnt "a disk error at the confirm: the next boot does not load it" "$(cat "$tmp/config.json")" 8080
+  sleep 2.5
+fi
+
 # tc hangs once: the engine must not wait for it with unconfirmed rules in the kernel.
 fake tc '[ -e "$tmp/hung" ] || { touch "$tmp/hung"; sleep 300; }'
 is "a command that hangs" "$(code -m 60 "${J[@]}" -d "$C" $U/api/apply)" 400
