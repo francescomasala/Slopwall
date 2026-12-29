@@ -128,6 +128,9 @@ pub const ASSISTANT: &[&str] = &[
     "Ho contato i cavi: sono più di uno, meno di tutti",
 ];
 
+/// Chaos from 0 to 5 %: a congress motto and what it feels like.
+pub const LEVELS: [(&str, &str); 6] = [("Gated Communities", "Nessuna sorpresa"), ("Works for me", "Una su cento"), ("Unlocked", ""), ("Illegal Instructions", ""), ("Power Cycles", ""), ("Resource Exhaustion", "")];
+
 /// Page title and its slogan.
 pub const TAGLINES: &[(&str, &str)] = &[("Lobby: Cruscotto", "Tutto sotto controllo. Di chi, non si sa")];
 

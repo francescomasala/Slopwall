@@ -13,7 +13,7 @@ pub fn socket() -> PathBuf {
 
 fn saved(s: &Settings) -> Result<Config, String> {
     let text = match fs::read(state_dir().join("config.json")) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(s.factory()),
         r => r.map_err(|e| e.to_string())?,
     };
     let cfg = Config::new(&read(&text)?)?;
@@ -27,8 +27,9 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
         Ok(cfg) => (cfg, None),
         Err(e) => {
             eprintln!("saved config unusable, loading the defaults: {e}");
-            nft::activate(&Config::default(), s)?;
-            (Config::default(), Some(e))
+            let cfg = s.factory();
+            nft::activate(&cfg, s)?;
+            (cfg, Some(e))
         }
     };
     if let Err(e) = dns::write(&cfg, s) {
