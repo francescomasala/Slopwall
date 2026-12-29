@@ -179,7 +179,8 @@ pub fn ipv6(cx: &Ctx) -> Html {
                 li { "Le regole senza indirizzi, la regola finale, il caos, gli orari e il registro valgono anche per IPv6. Una regola che fa passare un IPv4 vale solo per IPv4." }
                 li { b { "Da Internet in IPv6 non entra niente" } ", nemmeno con una regola WAN, un port forward o WireGuard: quelli restano in IPv4. Passano le risposte e i messaggi ICMPv6 senza cui IPv6 non funziona. Il firewall risponde al ping." }
                 li { "Le reti interne in IPv6 non si parlano mai tra loro. Management e WireGuard restano in IPv4." }
-                li { "Porte trappola, scansioni e ban ci sono anche in IPv6. Il ban vale per tutta la rete /64 di chi bussa, perché cambiare indirizzo lì dentro non costa niente." }
+                li { "Porte trappola, scansioni e ban ci sono anche in IPv6. Il ban vale per tutta la rete /64 di chi bussa, perché cambiare indirizzo lì dentro non costa niente. «Mai bannati» riconosce solo IPv4 e MAC." }
+                li { "Suricata, se è accesa, guarda anche IPv6 e conosce le reti di questa pagina." }
                 li { "Le blocklist del DNS valgono anche per gli indirizzi IPv6. Il firewall continua a fare le sue domande ai server DNS in IPv4." }
                 li { "Una regola dello shaper con un IPv4 come sorgente non rallenta IPv6. Senza sorgente, o con un alias MAC, sì." }
                 li { "La classifica di " a href="/reporting/traffic" { "Rapporti: Traffico" } " conta solo IPv4." }

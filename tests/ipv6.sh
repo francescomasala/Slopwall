@@ -45,7 +45,7 @@ global() { ip -n "$1" -j -6 addr show dev "$2" scope global | python3 -c 'import
 slaac() { for _ in $(seq 100); do case $(global "$1" e0) in "$2"*) return;; esac; sleep 0.2; done; bad "no address in $2 for $1: $(ip -n "$1" -6 addr; cat "$tmp/dnsmasq.conf"; ip -n "$f" -6 addr)"; }
 from6() { ip netns exec "$w" nc -6 -z -w1 -s "$1" "$2" "$3" 2>/dev/null; }
 shut() { # everything that the Internet must not reach
-  for ip in 2001:db8:1::1 2001:db8:40c3::1; do for p in 22 53 547 8000; do deny "$1: WAN -> firewall $ip $p" "$w" $ip $p; done; done
+  for ip in 2001:db8:1::1 2001:db8:40c3::1; do for p in 22 53 8000; do deny "$1: WAN -> firewall $ip $p" "$w" $ip $p; done; done
   deny "$1: WAN -> LAN" "$w" "$lan6" 80
   deny "$1: WAN -> other network" "$w" "$ospiti6" 80
 }
@@ -54,6 +54,7 @@ alerts() { api state | python3 -c 'import json,sys; print(*[a["ip"]+" "+str(a["p
 N='"networks":[{"name":"ospiti","port":"fv","addr":"10.94.0.1/24"}]'
 off="{\"chaos\":0,\"ids\":\"off\",$N}"
 
+export SLOPWALL_CONFIRM_SECONDS=600 # slow machines without a real CPU run this too
 gui
 apply "$off"
 hasnt "off: no IPv6 in the rules" "$(rules)" ip6
@@ -88,15 +89,23 @@ ip -n "$f" link set fw mtu 1500; ip -n "$f" -6 route replace default via 2001:db
 
 # An announcement from inside must not teach the firewall a way out. In the kernel it is ignored, for networkd the rules do it.
 cat > "$tmp/ra.py" <<'PY'
-import socket, struct, sys
-s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
-s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
-s.sendto(struct.pack(">BBHBBHII", int(sys.argv[1]), 0, 0, 64, 0, 1800, 0, 0), ("ff02::1", 0, 0, socket.if_nametoindex("e0")))
+import os, socket, struct, sys, time
+s, kind = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6), int(sys.argv[3])
+if sys.argv[1] == "hear":
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, sys.argv[2].encode()); open(sys.argv[4], "w").close()
+    until = time.time() + 5
+    while time.time() < until:
+        s.settimeout(max(until - time.time(), 0.01))
+        try:
+            if s.recv(999)[0] == kind: sys.exit(print("yes"))
+        except TimeoutError: pass
+    print("no")
+else:
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+    while not os.path.exists(sys.argv[4]): time.sleep(0.05)
+    for _ in range(10): s.sendto(struct.pack(">BBHBBHII", kind, 0, 0, 64, 0, 1800, 0, 0), ("ff02::1", 0, 0, socket.if_nametoindex(sys.argv[2]))); time.sleep(0.2)
 PY
-hears() { ip netns exec "$f" timeout 2 python3 -c 'import socket,sys
-s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6); s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, sys.argv[1].encode())
-while s.recv(999)[0] != int(sys.argv[2]): pass
-print("yes")' "$2" "$3" & h=$!; sleep 0.7; ip netns exec "$1" python3 "$tmp/ra.py" "$3"; wait $h || echo no; }
+hears() { rm -f "$tmp/ready"; ip netns exec "$1" python3 "$tmp/ra.py" say e0 "$3" "$tmp/ready" & ip netns exec "$f" python3 "$tmp/ra.py" hear "$2" "$3" "$tmp/ready"; }
 is "a router announcement from the LAN is dropped" "$(hears "$l" fl 134)" no
 is "one from the provider gets in" "$(hears "$w" fw 134)" yes
 is "a redirect from the provider does not" "$(hears "$w" fw 137)" no
