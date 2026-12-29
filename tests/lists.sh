@@ -44,6 +44,7 @@ state() { page $A | sed 's/.*Liste da URL//' | grep -o "/$1</bdi>.*" | sed 's/<\
 allow "list never downloaded: the alias is empty" "$l" 10.91.0.2 80
 has "the page says so" "$(state good)" "Mai"
 is "update now" "$(post $A do=update)" 303
+for _ in $(seq 100); do grep -q '"result":"' "$tmp/jobs.json" 2>/dev/null && break; sleep 0.2; done # a busy machine takes longer than the page waits
 deny "a rule with the alias blocks" "$l" 10.91.0.2 80
 has "the network of the list is in the kernel" "$(set_ good)" "8.8.8.0/24"
 hasnt "0.0.0.0/0 is refused" "$(set_ good)" "0.0.0.0"

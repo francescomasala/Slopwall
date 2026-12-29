@@ -10,7 +10,7 @@ let
 
     api = "curl -sf -m 60 -H 'Content-Type: application/json' http://localhost:8080/api"
     lan, wan, mgmt = ("ip netns exec " + n + " " for n in ("lan", "wan", "mgmt"))
-    ssh = "ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 " # the first login takes 25 s when the machine is emulated
+    ssh = "ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=5 -o ServerAliveCountMax=12 "
 
     def can(who, ip, port):
         return world.execute(f"{who} nc -z -w 5 {ip} {port}")[0] == 0

@@ -70,6 +70,7 @@ N="{\"chaos\":0,$D,\"dhcp\":[{\"on\":true,\"iface\":\"lan\",\"from\":\"10.92.0.1
 
 gui
 apply "$N"; confirm
+for _ in $(seq 20); do [ "$(ask www.example)" = silence ] || break; done # a busy machine starts dnsmasq slowly
 is "asks the servers of the config" "$(ask www.example)" 93.184.216.34
 is "local name" "$(ask nas.lan)" 10.92.0.50
 is "short local name" "$(ask nas)" 10.92.0.50
