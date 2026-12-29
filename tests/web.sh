@@ -20,3 +20,13 @@ api propose "${J[@]}" -d '{"chaos":3}' >/dev/null
 is "an old page cannot throw away a proposal it never showed" "$(post / do=discard "seen=$seen") $(api state | jq -r .draft.chaos)" "400 3"
 discard
 is "a new one can" "$(api state | jq -r .draft.chaos)" 0
+
+# Proposals keep coming while someone applies: what goes in force is what was sent, or nothing.
+(while api propose "${J[@]}" -d "{\"forwards\":[$F]}"; do :; done >/dev/null 2>&1) & flood=$!
+for _ in $(seq 40); do
+  api apply "${J[@]}" -d '{"chaos":0}' >/dev/null 2>&1 || true
+  if rules | grep -q 'dport 8080'; then kill $flood; bad "a proposal went in force without anyone applying it"; fi
+done
+kill $flood; wait $flood 2>/dev/null || true
+ok "a proposal never rides on an apply"
+api rollback "${J[@]}" -d '{}' >/dev/null
