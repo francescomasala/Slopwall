@@ -1,4 +1,4 @@
-use crate::{agent, audit, engine::Engine, gui::{Ctx, Pairs, Reply, ago, frame, get, output, table}, memes, sys, tools::Daemon};
+use crate::{agent, audit, engine::Engine, gui::{Ctx, Pairs, Reply, ago, frame, get, table}, memes, sys, tools::Daemon};
 use maud::{Html, html};
 use serde_json::Value;
 use std::{sync::{Arc, Mutex}, thread};
@@ -85,7 +85,10 @@ pub fn agent_live(cx: &Ctx) -> Html {
         p { b { (run.who) } " ha chiesto: " bdi { (cut(&run.asked)) } }
         @if let Some(answer) = &run.answer {
             p { b { "Risposta scritta da un'AI. " } "Può essere sbagliata: fa fede solo l'elenco delle modifiche." }
-            (output(&answer.as_deref().map(cut).map_err(|e| cut(e))))
+            @match answer {
+                Ok(text) => blockquote { @for line in cut(text).lines() { p { (line) } } },
+                Err(why) => p.warn { b { "Non riuscito. " } (cut(why)) },
+            }
             @if v.draft == v.running { p { "La bozza è uguale a quello che gira: niente da applicare." } }
             // Another page: a link to the one around this frame would only scroll.
             @else { p { a href="/#banner" target="_top" { "Guarda cosa cambia" } ". Il firewall è ancora quello di prima." } }
