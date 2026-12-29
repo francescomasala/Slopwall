@@ -39,7 +39,6 @@ base.extend {
       with subtest("IDS: warns, lets pass"):
           suricata()
           fw.wait_until_succeeds(f"grep -F vieta {state}/slopwall.rules", timeout=300)
-          world.wait_until_succeeds(f"{bad}; {mgmt} curl -sf http://localhost:8080/api/state >/dev/null", timeout=60)
           for _ in range(60):
               world.succeed(bad)
               if fw.execute(f"grep -F 'parola vietata' {state}/eve.json")[0] == 0:
