@@ -14,7 +14,8 @@ pub fn license(_cx: &Ctx) -> Html {
     html! {
         section.box {
             h2 { "La licenza vera" }
-            p.warn { b { "Non c'è ancora. " } "Nel repository di slopwall manca un file di licenza: finché non arriva, il codice resta di chi l'ha scritto e nessuno ha il permesso di ridistribuirlo o modificarlo." }
+            p { b { "MIT. " } "Puoi usare, copiare, modificare e ridistribuire slopwall, anche per lavoro. Devi solo lasciare questo testo, con il nome di chi l'ha scritto. Garanzie: nessuna." }
+            pre.output tabindex="0" { (include_str!("../../LICENSE")) }
         }
         section.box {
             h2 { "Cose di altri, con grazie" }

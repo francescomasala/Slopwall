@@ -89,3 +89,7 @@ nix build .#checks.x86_64-linux.vm
 ```bash
 nix build .#checks.x86_64-linux.suricata
 ```
+
+## Licenza
+
+[MIT](LICENSE). I caratteri in `src/fonts` hanno le loro licenze, nella stessa cartella. Le raccolte di regole di Suricata non sono qui dentro: slopwall le scarica, e *Servizi: Suricata: Raccolte* dice la licenza di ognuna.
