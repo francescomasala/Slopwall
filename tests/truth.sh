@@ -26,3 +26,7 @@ has "audit: nothing saved, factory rules" "$(tail -n1 "$tmp/audit.jsonl")" "rego
 
 can "$w" 10.91.0.1 23 || true
 hasnt "the counter of blocks from the Internet includes the trap ports" "$(text /live/hits)" "Bloccati da Internet 0"
+
+ip netns exec "$f" nft delete table inet slopwall
+for _ in $(seq 40); do can "$w" 10.91.0.1 22 || break; sleep 0.5; done
+deny "rules that someone else removes come back" "$w" 10.91.0.1 22

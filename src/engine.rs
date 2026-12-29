@@ -131,13 +131,16 @@ impl Engine {
     fn tend(&self) {
         let mut st = self.lock();
         let now = nft::schedules(st.running());
-        if now != st.schedules {
+        let mut gone = None;
+        // A `nft flush ruleset` by someone else takes our rules away too.
+        if now != st.schedules || nft::hits().is_err() {
             match nft::activate(st.running(), &self.settings) {
                 Ok(()) => st.schedules = now,
-                Err(e) => eprintln!("schedule: {e}"),
+                Err(e) => gone = Some(format!("Regole non caricate: {e}")),
             }
         }
         st.problems = parts(st.running(), &self.settings);
+        st.problems.extend(gone);
     }
 
     /// Loads the running rules again, for lists that were just downloaded.
