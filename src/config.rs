@@ -183,7 +183,7 @@ fn net(s: &str, what: &str) -> Result<Option<Net>, String> {
 }
 
 fn short(name: &str) -> String {
-    name.trim().chars().take(60).collect()
+    name.trim().chars().filter(|c| !c.is_control()).take(60).collect()
 }
 
 /// Only tests raise it, to prove what chaos can never open.

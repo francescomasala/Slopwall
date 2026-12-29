@@ -1,5 +1,7 @@
 mod config;
 mod engine;
+mod gui;
+mod memes;
 mod nft;
 mod web;
 

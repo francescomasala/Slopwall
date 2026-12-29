@@ -42,6 +42,22 @@ struct State {
     active: Config,
     pending: Option<Pending>,
     applies: u64,
+    draft: Draft,
+    /// Counts the changes that did not come from the GUI, so that a page can tell that it is stale.
+    proposals: u64,
+    broken: Option<String>,
+}
+
+/// What a page shows.
+pub struct View {
+    pub active: Draft,
+    pub running: Draft,
+    pub draft: Draft,
+    pub proposals: u64,
+    /// Id and seconds left of the rules that wait for a confirm.
+    pub pending: Option<(u64, u64)>,
+    /// Why the saved config was unusable.
+    pub broken: Option<String>,
 }
 
 struct Pending {
@@ -53,9 +69,9 @@ struct Pending {
 impl Engine {
     /// Also reloads the saved rules, so unconfirmed ones never survive a crash.
     pub fn start(settings: Settings) -> Result<Arc<Self>, String> {
-        let (active, _) = load(&settings)?;
+        let (active, broken) = load(&settings)?;
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        Ok(Arc::new(Engine { settings, confirm, state: Mutex::new(State { active, pending: None, applies: 0 }) }))
+        Ok(Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: Draft::from(&active), active, pending: None, applies: 0, proposals: 0, broken }) }))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -68,6 +84,7 @@ impl Engine {
         nft::activate(&cfg, &self.settings)?;
         st.applies += 1;
         let id = st.applies;
+        st.draft = Draft::from(&cfg);
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id });
         let me = self.clone();
         thread::spawn(move || {
@@ -77,17 +94,23 @@ impl Engine {
         Ok(())
     }
 
-    pub fn confirm(&self) -> Result<(), String> {
+    /// `only`: the id of the rules a person saw, or the timer that ran out. Newer rules are not theirs to decide on.
+    pub fn confirm(&self, only: Option<u64>) -> Result<(), String> {
         let mut st = self.lock();
         let Some(p) = &st.pending else {
             return Err("Tempo scaduto: sono tornate le regole di prima".into());
         };
+        if only.is_some_and(|id| id != p.id) {
+            return Err("Nel frattempo sono state applicate altre regole: guardale, poi conferma".into());
+        }
+        // Someone may have run `slopwall load` in the meantime.
+        nft::activate(&p.cfg, &self.settings)?;
         save(&serde_json::to_string_pretty(&Draft::from(&p.cfg)).unwrap()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
         st.active = st.pending.take().unwrap().cfg;
+        st.broken = None;
         Ok(())
     }
 
-    /// `only`: the timer of an older apply must not touch a newer one.
     pub fn rollback(&self, only: Option<u64>) {
         let mut st = self.lock();
         if st.pending.as_ref().is_some_and(|p| only.is_none_or(|id| id == p.id)) {
@@ -96,6 +119,38 @@ impl Engine {
                 std::process::exit(1); // systemd then loads the saved rules
             }
             st.pending = None;
+        }
+    }
+
+    /// From MCP or the agent. It never touches the running rules.
+    pub fn propose(&self, draft: &Draft) -> Result<(), String> {
+        let draft = Draft::from(&draft.check()?);
+        let mut st = self.lock();
+        st.draft = draft;
+        st.proposals += 1;
+        Ok(())
+    }
+
+    /// From the GUI. False if a proposal arrived after the page was drawn: neither version may vanish silently.
+    pub fn edit(&self, draft: &Draft, proposals: u64) -> bool {
+        let mut st = self.lock();
+        let fresh = st.proposals == proposals;
+        if fresh {
+            st.draft = draft.clone();
+        }
+        fresh
+    }
+
+    pub fn view(&self) -> View {
+        let st = self.lock();
+        let active = Draft::from(&st.active);
+        View {
+            running: st.pending.as_ref().map_or(active.clone(), |p| Draft::from(&p.cfg)),
+            active,
+            draft: st.draft.clone(),
+            proposals: st.proposals,
+            pending: st.pending.as_ref().map(|p| (p.id, p.until.saturating_duration_since(Instant::now()).as_secs_f32().round() as u64)),
+            broken: st.broken.clone(),
         }
     }
 
@@ -113,17 +168,18 @@ impl Engine {
             ifaces.push(json!({"name": name, "up": i["operstate"] == "UP", "role": role, "addr": addr,
                 "rx": i["stats64"]["rx"]["bytes"], "tx": i["stats64"]["tx"]["bytes"]}));
         }
-        let leases: Vec<_> = fs::read_to_string(&s.leases).unwrap_or_default().lines()
+        let conns: u64 = fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+        let v = self.view();
+        Ok(json!({"config": v.running, "draft": v.draft, "pending": v.pending.map(|p| p.1), "ifaces": ifaces, "hits": nft::hits()?, "leases": self.leases(), "conns": conns}))
+    }
+
+    /// The names are written by the devices: untrusted text, not always UTF-8.
+    pub fn leases(&self) -> Vec<Value> {
+        String::from_utf8_lossy(&fs::read(&self.settings.leases).unwrap_or_default()).lines()
             .filter_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
                 [first, mac, ip, name, ..] if first != "duid" => Some(json!({"mac": mac, "ip": ip, "name": if name == "*" { "" } else { name }})),
                 _ => None,
-            }).collect();
-        let conns: u64 = fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
-        let hits = nft::hits()?;
-        let st = self.lock();
-        let cfg = Draft::from(st.pending.as_ref().map_or(&st.active, |p| &p.cfg));
-        let pending = st.pending.as_ref().map(|p| p.until.saturating_duration_since(Instant::now()).as_secs_f32().round());
-        Ok(json!({"config": cfg, "pending": pending, "ifaces": ifaces, "hits": hits, "leases": leases, "conns": conns}))
+            }).collect()
     }
 }
 
