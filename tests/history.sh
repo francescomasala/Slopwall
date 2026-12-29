@@ -52,7 +52,7 @@ is "paste a copy" "$(post $B do=restore 'json={"chaos":3}')" 303
 has "the banner lists what it changes" "$(page $B)" "Caos (%): <bdi>0</bdi> → <bdi><b>3</b></bdi>"
 is "paste garbage" "$(post $B do=restore 'json={"chaos":')" 400
 is "paste something unknown" "$(post $B do=restore 'json={"regole":[]}')" 400
-post / do=discard >/dev/null
+discard
 is "factory settings" "$(post /system/config/defaults do=defaults)" 303
 has "factory settings are in the draft only" "$(api state | jq -c '[.draft.chaos,.config.chaos]')" '["1","0"]'
 W=(do=wizard lan_default=drop chaos=0 ids=ips "upstream=9.9.9.9 1.1.1.1" from=10.92.0.100 to=10.92.0.150 list=https://small.oisd.nl/domainswild2)
@@ -61,7 +61,7 @@ is "wizard twice" "$(post /system/config/wizard "${W[@]}")" 303
 has "wizard: the draft" "$(api state | jq -c '.draft|[.lan_default,.ids,.dns.upstream,(.dhcp|length),.dhcp[0].to,(.blocklists|length)]')" '["drop","ips","9.9.9.9\n1.1.1.1",1,"10.92.0.150",1]'
 is "wizard: a DNS server that is none" "$(post /system/config/wizard "${W[@]/9.9.9.9/9.9.9}")" 400
 allow "the wizard applied nothing" "$l" 10.91.0.2 80
-post / do=discard >/dev/null
+discard
 
 out=$(page $I)
 has "ISO: a product is not certified" "$out" "non è certificato ISO 27001 e nessun prodotto può esserlo"

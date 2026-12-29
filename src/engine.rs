@@ -102,6 +102,11 @@ impl State {
     fn running(&self) -> &Config {
         self.pending.as_ref().map_or(&self.active, |p| &p.cfg)
     }
+
+    /// `seen`: the tag of the draft the person was looking at.
+    fn unchanged(&self, seen: &str) -> Result<(), String> {
+        if seen == tag(&self.draft.json) { Ok(()) } else { Err("La bozza è cambiata mentre guardavi: ricontrolla cosa cambia, poi decidi".into()) }
+    }
 }
 
 impl Engine {
@@ -160,9 +165,11 @@ impl Engine {
         Ok(r)
     }
 
-    pub fn discard(&self) {
+    pub fn discard(&self, seen: &str) -> Result<(), String> {
         let mut st = self.lock();
+        st.unchanged(seen)?;
         st.draft = st.running().clone();
+        Ok(())
     }
 
     /// From MCP or the agent: the sections it names, whole. It never touches the running rules.
@@ -178,12 +185,9 @@ impl Engine {
         Ok(())
     }
 
-    /// `seen`: the tag of the draft the person was looking at.
-    pub fn apply(self: &Arc<Self>, who: &str, note: &str, seen: Option<&str>) -> Result<(), String> {
+    pub fn apply(self: &Arc<Self>, who: &str, note: &str, seen: &str) -> Result<(), String> {
         let mut st = self.lock();
-        if seen.is_some_and(|t| t != tag(&st.draft.json)) {
-            return Err("La bozza è cambiata mentre guardavi: ricontrolla cosa cambia, poi applica".into());
-        }
+        st.unchanged(seen)?;
         let cfg = st.draft.clone();
         cfg.fits(&self.settings)?;
         nft::activate(&cfg, &self.settings)?;

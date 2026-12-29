@@ -14,3 +14,9 @@ for _ in 1 2; do is "a double click, with spaces and a network that gets tidied"
 is "adds it once" "$(api state | jq '.draft.rules | length')" 1
 code "$U$R?edit=0" >/dev/null; seen=$(grep -o 'name="seen" value="[^"]*' "$tmp/out" | tail -1 | sed 's/.*"//')
 for _ in 1 2; do is "the same for an edit" "$(post $R do=row-save row=0 "seen=$seen" on=on "name=altro nome " action=drop iface=lan proto=tcp dst=10.91.0.2 port=443)" 303; done
+
+code $U/ >/dev/null; seen=$(field seen)
+api propose "${J[@]}" -d '{"chaos":3}' >/dev/null
+is "an old page cannot throw away a proposal it never showed" "$(post / do=discard "seen=$seen") $(api state | jq -r .draft.chaos)" "400 3"
+discard
+is "a new one can" "$(api state | jq -r .draft.chaos)" 0

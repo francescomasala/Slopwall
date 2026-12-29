@@ -1,5 +1,5 @@
 //! HTTP on a Unix socket. There is no login: whoever can open the socket is an admin, so it is reached over SSH only.
-use crate::{config::read, engine::{self, Engine}, gui::{self, Ctx, Reply}, sys};
+use crate::{config::read, engine::{self, Engine, tag}, gui::{self, Ctx, Reply}, sys};
 use axum::{Form, Router, body::Bytes, extract::{ConnectInfo, Query, rejection::FormRejection, Request, State, connect_info::Connected}, http::{HeaderValue, Method, StatusCode, Uri, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}, serve::IncomingStream};
 use maud::Html;
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ pub async fn serve(engine: Arc<Engine>) -> std::io::Result<()> {
         .route("/api/apply", post(|State(e): App, ConnectInfo(w): By, b: Bytes| async move { act(|| {
             let given = read::<Value>(&b)?;
             e.change(|draft| { *draft = given; Ok(()) })?;
-            e.apply(&w.0, "", None)
+            e.apply(&w.0, "", &tag(&e.view().draft.json))
         }) }))
         .route("/api/confirm", post(|State(e): App, ConnectInfo(w): By| async move { act(|| e.confirm(&w.0, None)) }))
         .route("/api/rollback", post(|State(e): App, ConnectInfo(w): By| async move { act(|| { e.rollback(&w.0, None); Ok(()) }) }))

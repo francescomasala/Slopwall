@@ -78,10 +78,10 @@ pub fn answer(cx: &Ctx, posted: Option<Pairs>) -> Reply {
     };
     let Some(form) = posted else { return Reply::Page(show(cx, item, None, None)) };
     let done = match get(&form, "do") {
-        "apply" => cx.e.apply(&cx.who, get(&form, "why"), Some(get(&form, "seen"))).map(|()| Reply::Go(format!("{}#banner", cx.path))),
+        "apply" => cx.e.apply(&cx.who, get(&form, "why"), get(&form, "seen")).map(|()| Reply::Go(format!("{}#banner", cx.path))),
         "confirm" => cx.e.confirm(&cx.who, Some(get(&form, "id").parse().unwrap_or(0))).map(|()| Reply::Go(cx.path.clone())),
         "rollback" => { cx.e.rollback(&cx.who, get(&form, "id").parse().ok()); Ok(Reply::Go(cx.path.clone())) }
-        "discard" => { cx.e.discard(); Ok(Reply::Go(cx.path.clone())) }
+        "discard" => cx.e.discard(get(&form, "seen")).map(|()| Reply::Go(cx.path.clone())),
         what => match item.show {
             Show::Grid(key) if what.starts_with("row-") => row_action(cx, section(key), &form),
             Show::Form(key, keys) if what == "row-save" => save_form(cx, section(key), keys, &form),
