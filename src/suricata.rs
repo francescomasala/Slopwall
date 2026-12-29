@@ -67,6 +67,7 @@ fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     let (dir, io) = (dir(), |e: std::io::Error| format!("{}: {e}", dir().display()));
     if cfg.suricata.on {
         fs::create_dir_all(dir.join("test")).map_err(io)?;
+        fs::write(dir.join("threshold.config"), "").map_err(io)?; // without it Suricata logs an error at every start
         rulesets::compile(cfg)?;
     }
     let now = match unit("ActiveState") {
@@ -197,7 +198,8 @@ vars:
     VXLAN_PORTS: 4789
     TEREDO_PORTS: 3544
     SIP_PORTS: \"[5060, 5061]\"
-{names}default-rule-path: {d}
+{names}threshold-file: {d}/threshold.config
+default-rule-path: {d}
 rule-files: [slopwall.rules]
 default-log-dir: {d}
 logging:
