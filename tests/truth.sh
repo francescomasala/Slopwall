@@ -13,3 +13,6 @@ apply '{"chaos":0,"max_states":5000}'
 is "connection limit applied" "$(cat "$tmp/max")" 5000
 api rollback "${J[@]}" -d '{}' >/dev/null
 is "connection limit rolls back with the rules" "$(cat "$tmp/max")" 262144
+
+can "$w" 10.91.0.1 23 || true; sleep 4; can "$w" 10.91.0.1 23 || true
+is "an alert has the time of the last touch" "$(text /live/alerts | grep -c 'trappola 23, [0-3] second')" 1
