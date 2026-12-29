@@ -11,6 +11,9 @@
       packages.x86_64-linux.default = pkgs.callPackage ./package.nix { };
       nixosModules.default = ./slopwall.nix;
       nixosConfigurations.asa = nixpkgs.lib.nixosSystem { modules = [ ./host.nix { nixpkgs.hostPlatform = "x86_64-linux"; } ]; };
-      checks.x86_64-linux.vm = pkgs.callPackage ./nix/vm-test.nix { };
+      checks.x86_64-linux = {
+        vm = pkgs.callPackage ./nix/vm-test.nix { };
+        suricata = pkgs.callPackage ./nix/vm-suricata.nix { };
+      };
     };
 }
