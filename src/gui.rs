@@ -271,7 +271,21 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
         "blocklists" | "syslog" | "domains" => on(old) && old != new,
         "aliases" | "schedules" | "sysctl" | "outbound" => true,
-        "" => ["lan_default", "ids", "trap_ports", "trusted", "log_default", "block_bogons", "four_eyes", "chaos", "scan_rate", "ban_minutes"].iter().any(|k| old[k] != new[k]),
+        "" => sec.fields.iter().any(|f| {
+            let (a, b) = (&old[f.key], &new[f.key]);
+            let n = |v: &Value| v.as_str().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let guard = |v: &Value| ["off", "ids", "ips"].iter().position(|m| v == m);
+            a != b && match f.key {
+                "chaos" | "scan_rate" => n(b) > n(a),
+                "ban_minutes" => n(b) < n(a),
+                "ids" => guard(b) < guard(a),
+                "lan_default" => b == "accept",
+                "log_default" | "block_bogons" | "four_eyes" => b == false,
+                "trusted" => b != "",
+                "trap_ports" | "reflection" => true,
+                _ => false,
+            }
+        }),
         _ => false,
     }
 }
@@ -590,6 +604,10 @@ mod tests {
         assert!(!changes(&old, &old).into_string().contains("<li"));
         let edited = cfg(json!({"rules": [{"name": "stampante", "src": "10.0.0.8"}, {"name": "b"}]}));
         assert!(changes(&old, &edited).into_string().contains("Cambia"));
+        for (from, to, alarm) in [(json!({"chaos": 1}), json!({"chaos": 5}), true), (json!({"chaos": 5}), json!({"chaos": 0}), false), (json!({"ids": "ips"}), json!({"ids": "off"}), true),
+            (json!({}), json!({"ids": "ips"}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"rules": [{"action": "drop"}]}), json!({"rules": [{"action": "drop", "on": false}]}), true)] {
+            assert_eq!(changes(&cfg(from), &cfg(to)).into_string().contains("Controlla bene"), alarm);
+        }
     }
 
     #[test]
