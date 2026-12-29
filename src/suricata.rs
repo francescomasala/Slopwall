@@ -316,3 +316,26 @@ pub fn stats() -> Stats {
         since: sys::now().saturating_sub(n(&up)),
     }
 }
+
+#[derive(Default)]
+pub struct Stats {
+    /// It answers: the rules are loaded and it looks at the traffic.
+    pub running: bool,
+    /// What it is busy with: "si sta avviando", "controlla le regole", "ricarica le regole".
+    pub phase: Option<&'static str>,
+    pub error: Option<String>,
+    pub version: String,
+    pub packets: u64,
+    pub drops: u64,
+    /// Bytes of RAM.
+    pub memory: u64,
+    /// Rules that Suricata took, and those it did not understand.
+    pub loaded: u64,
+    pub failed: u64,
+    /// Unix time.
+    pub since: u64,
+}
+
+pub fn stats() -> Stats {
+    Stats::default()
+}

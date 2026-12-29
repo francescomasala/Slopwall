@@ -157,6 +157,7 @@ const UNITS: &[(&str, &str, &[(&str, &str)])] = &[
     ("slopwall-load", "Mette le regole nel kernel prima che parta la rete", &[]),
     ("slopwall-gui", "Questa interfaccia, le regole in prova, orari e pianificazioni", &[("restart", "Riavvia")]),
     ("slopwall-dns", "DNS e DHCP per le reti interne", &[("start", "Avvia"), ("stop", "Ferma"), ("restart", "Riavvia")]),
+    ("slopwall-suricata", "Suricata, che guarda dentro il traffico", &[("restart", "Riavvia")]),
     ("sshd", "SSH, l'unica strada per arrivare qui", &[("restart", "Riavvia")]),
     ("systemd-networkd", "Indirizzi e rotte", &[]),
     ("NetworkManager", "Indirizzi e rotte", &[]),

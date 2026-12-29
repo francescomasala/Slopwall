@@ -295,11 +295,12 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
         _ if bare(sec, old) == bare(sec, new) => false,
         "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
-        "blocklists" => on(old),
+        "blocklists" | "rulesets" => on(old),
+        "suricata" => new["on"] == false || new["mode"] == "ids" || new["zones"] == "wan",
         "domains" => on(old) || on(new) && new["to"] != "",
         "syslog" => on(old) || on(new),
         "cron" => on(new) && new["what"] == "reboot",
-        "aliases" | "schedules" | "sysctl" | "outbound" | "dns" => true,
+        "aliases" | "schedules" | "sysctl" | "outbound" | "dns" | "sigs" => true,
         "" => sec.fields.iter().any(|f| {
             let (a, b) = (&old[f.key], &new[f.key]);
             let n = |v: &Value| v.as_str().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
@@ -676,7 +677,8 @@ mod tests {
         let edited = cfg(json!({"rules": [{"name": "stampante", "src": "10.0.0.8"}, {"name": "b"}]}));
         assert!(changes(&old, &edited).into_string().contains("Cambia"));
         for (from, to, alarm) in [(json!({"chaos": 1}), json!({"chaos": 5}), true), (json!({"chaos": 5}), json!({"chaos": 0}), false), (json!({"ids": "ips"}), json!({"ids": "off"}), true),
-            (json!({}), json!({"ids": "ips"}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"rules": [{"action": "drop"}]}), json!({"rules": [{"action": "drop", "on": false}]}), true)] {
+            (json!({}), json!({"ids": "ips"}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
+            (json!({"rulesets": [{"url": "https://a.example/a.rules", "action": "drop"}]}), json!({"rulesets": []}), true), (json!({"rules": [{"action": "drop"}]}), json!({"rules": [{"action": "drop", "on": false}]}), true)] {
             assert_eq!(changes(&cfg(from), &cfg(to)).into_string().contains("Controlla bene"), alarm);
         }
     }

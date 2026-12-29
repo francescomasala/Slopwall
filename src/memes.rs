@@ -299,7 +299,7 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("VPN: WireGuard: Peer", "\"Peer\" vuol dire che siamo tutti pari. Poi però uno fa il gateway"),
     ("VPN: WireGuard: Generatore di peer", "Un minuto per creare il peer, un pomeriggio per spiegarlo al collega"),
     ("VPN: WireGuard: Stato", "Dall'ultimo handshake si capisce chi ha chiuso il portatile e chi finge"),
-    ("Servizi: Rilevamento intrusioni", "Esche e contatori sul lato WAN. Dentro i pacchetti non guarda: è una persona discreta"),
+    ("Servizi: Rilevamento intrusioni", "Esche e contatori sul lato WAN. Dentro i pacchetti non guarda: per i pettegolezzi c'è il suricato"),
     ("Servizi: Suricata: Amministrazione", "Un suricato in piedi, di vedetta. Lui i pacchetti li annusa davvero"),
     ("Servizi: Suricata: Raccolte", "Figurine rare di malware, ne mancano sempre trecento"),
     ("Servizi: Suricata: Regole personali", "Come il diario segreto, ma con il sid"),
@@ -530,9 +530,22 @@ pub const ESC: &[&str] = &[
     "L'estate non finisce il 22 settembre. Finisce quando al campo staccano l'ultimo access point",
 ];
 
+pub const SURICATA: &[&str] = &[
+    "Il suricato sta in piedi per vedere lontano. Il sistemista perché hanno preso la sedia",
+    "Sessantamila regole e quella che ti serve l'ha scritta uno alle quattro di notte, con un refuso",
+    "Falso positivo: l'aggiornamento della stampante, che in effetti si comporta da malware",
+    "Turno di vedetta: uno guarda il cielo, uno guarda il log, uno guarda se è avanzata pizza",
+    "Nel deserto i suricati fischiano. Qui scrivono JSON, che si sente meno",
+    "Priorità 3, categoria \"varie\": il cassetto delle pile scariche di ogni IDS",
+    "Il primo giorno leggi tutti gli avvisi. Il terzo saluti solo quelli con il nome buffo",
+    "Le firme si aggiornano ogni giorno. La nostra, sul contratto, è ancora quella del 2009",
+    "Collezionista cerca sid 2100498, tenuto bene, anche senza scatola",
+    "Al campo la vedetta si fa a turni di due ore, con torcia e biscotti",
+];
+
 /// What the useless assistant has to say, by the start of the page title.
 const NOTES: &[(&str, &[&str])] = &[
-    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Wake on LAN", WOL),
+    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Suricata", SURICATA), ("Servizi: Wake on LAN", WOL),
     ("Sistema: Gateway", GATEWAY), ("Sistema: Rotte", GATEWAY), ("Firewall: Shaper", SHAPER), ("Sistema: Configurazione: Storico", HISTORY),
     ("Sistema: Configurazione: Procedura guidata", WIZARD), ("Sistema: Conformità", COMPLIANCE), ("Rapporti: Traffico", NOC), ("Aiuto: Supporto", SUPPORT),
     ("Lobby", ESC), ("Aiuto", ESC), ("", ASSISTANT),
@@ -552,7 +565,7 @@ mod tests {
 
     #[test]
     fn lists_are_filled_and_lines_are_short() {
-        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC] {
+        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA] {
             assert!(!list.is_empty());
             assert!(list.contains(&pick(list)));
             for line in list {

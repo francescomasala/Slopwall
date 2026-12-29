@@ -79,7 +79,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/services/suricata", title: "Servizi: Suricata: Amministrazione", icon: "", show: Form("suricata", &[]), more: Some(suricata::admin), post: Some(suricata::admin_post) },
     Item { path: "/services/suricata/rulesets", title: "Servizi: Suricata: Raccolte", icon: "", show: Grid("rulesets"), more: Some(suricata::rulesets), post: Some(suricata::rulesets_post) },
     Item { path: "/services/suricata/sigs", title: "Servizi: Suricata: Regole personali", icon: "", show: Grid("sigs"), more: Some(suricata::sigs), post: None },
-    Item { path: "/services/suricata/alerts", title: "Servizi: Suricata: Avvisi", icon: "", show: Page, more: Some(suricata::alerts), post: None },
+    Item { path: "/services/suricata/alerts", title: "Servizi: Suricata: Avvisi", icon: "", show: Page, more: Some(suricata::alerts), post: Some(suricata::alerts_post) },
     Item { path: "/services/dns/general", title: "Servizi: DNS e DHCP: Generale", icon: "", show: Form("dns", &[]), more: Some(dns::general), post: Some(dns::general_post) },
     Item { path: "/services/dns/hosts", title: "Servizi: DNS e DHCP: Host", icon: "", show: Grid("hosts"), more: None, post: None },
     Item { path: "/services/dns/domains", title: "Servizi: DNS e DHCP: Domini", icon: "", show: Grid("domains"), more: None, post: None },
