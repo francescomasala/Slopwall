@@ -1,0 +1,26 @@
+[Unit]
+Description=slopwall rules
+DefaultDependencies=no
+# Rules go in before any interface comes up.
+After=local-fs.target
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Does nothing until settings.json names the real interfaces. No file at all is a failure: closed.
+ExecCondition=/usr/bin/bash -c '! grep -q CAMBIAMI /etc/slopwall/settings.json'
+ExecStart=/usr/bin/slopwall load /etc/slopwall/settings.json
+# Runs before the network starts, unlike OnFailure.
+ExecStopPost=/usr/lib/slopwall/closed
+StateDirectory=slopwall
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
