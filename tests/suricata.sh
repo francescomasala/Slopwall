@@ -49,7 +49,7 @@ class H(socketserver.StreamRequestHandler):
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 socketserver.ThreadingTCPServer(("", '"$2"'), H).serve_forever()' & }
 eve() { sleep 0.5; cat "$tmp/suricata/eve.json" 2>/dev/null || true; }
-echoer "$w" 7000; echoer "$l" 7001; echoer "$f" 7002
+echoer "$w" 7000; echoer "$l" 7001
 
 sig() { printf '{"on":true,"name":"%s","rule":"%s tcp any any -> any any (msg:\\"%s\\"; content:\\"%s\\"; sid:%s; rev:1;)"}' "$1" "$2" "$1" "$3" "$4"; }
 S="\"sigs\":[$(sig parola alert cattivissimo 4030001),$(sig muro drop vietatissimo 4030002)],\"rulesets\":[]"
@@ -78,7 +78,7 @@ apply "{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"al
 queued() { ip netns exec "$f" awk '{ n += $8 } END { print n }' /proc/net/netfilter/nfnetlink_queue; }
 before=$(queued); for _ in $(seq 20); do can "$m" 10.93.0.1 22; done
 is "MGMT is never queued" "$(($(queued) - before < 10))" 1 # 20 connections are over 100 packets, a little IPv6 chatter is not
-say "$l" 10.92.0.1 7002 cattivissimo >/dev/null
+can "$l" 10.92.0.1 53
 [ "$(queued)" -gt "$before" ] && ok "zone «all»: LAN to the firewall is queued" || bad "zone «all»: LAN to the firewall is not queued"
 
 kill -9 "$(cat "$tmp/suricata.pid")"; sleep 0.3
