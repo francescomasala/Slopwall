@@ -34,7 +34,6 @@ fn field(f: &Field) -> Value {
         Kind::OptNum(min, max) => format!("Un numero da {min} a {max}, o vuoto"),
         Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost => "Può essere vuoto".into(),
         Kind::Clock => "HH:MM".into(),
-        Kind::Lines => "Uno per riga".into(),
         _ => String::new(),
     };
     let text = [f.label, f.help, &format].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");

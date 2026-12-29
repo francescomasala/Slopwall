@@ -17,6 +17,9 @@ echo "  $key" > "$tmp/cred/api-key"
 code $U$A >/dev/null
 has "key: the page has a text box" "$(cat "$tmp/out")" "<textarea"
 has "the page says what is sent, and where" "$(cat "$tmp/out")" "i nomi dei dispositivi della LAN vengono inviati all'API di Claude (<code>http://127.0.0.1:8099"
+code $U/services/mcp >/dev/null
+has "MCP page: how to connect" "$(cat "$tmp/out")" "claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp"
+has "MCP page: a key that can do nothing else" "$(cat "$tmp/out")" "restrict,command=&quot;slopwall mcp&quot;"
 is "an empty request is refused" "$(post $A do=ask "text=  ")" 400
 
 python3 -I tests/mcp.py "$bin" "$tmp" || bad "MCP"
@@ -84,8 +87,8 @@ until [ -s "$tmp/url" ]; do sleep 0.05; done
 is "a slow answer" "$(post $A do=ask text=lenta)" 303
 is "one request at a time" "$(post $A do=ask text=altra)" 400
 code $U/live/agent >/dev/null; has "while it works the page says so" "$(cat "$tmp/out")" "agente lavora da"
-start=$(date +%s%N); code $U/ >/dev/null
-[ $(($(date +%s%N) - start)) -lt 1000000000 ] && ok "the GUI does not wait for the agent" || bad "the GUI waits for the agent"
+code $U/ >/dev/null; code $U/live/agent >/dev/null
+has "the GUI does not wait for the agent" "$(cat "$tmp/out")" "agente lavora da"
 for _ in $(seq 60); do code $U/live/agent >/dev/null; grep -q "Risposta scritta da un" "$tmp/out" && break; sleep 0.1; done
 is "a long answer is cut" "$(grep -o 'x*' "$tmp/out" | awk '{ if (length > n) n = length } END { print n }')" 2000
 kill $api_pid; wait $api_pid 2>/dev/null || true

@@ -43,12 +43,12 @@ pub fn agent(cx: &Ctx) -> Html {
                     p.buttons { button.main name="do" value="ask" { "✨ Chiedi all'agente" } }
                 }
             } @else {
-                p.warn { b { "Manca la chiave dell'API di Claude. " } "Creane una nella Console di Claude, poi sul firewall:" }
+                p.warn { b { "Manca la chiave dell'API di Claude. " } "Creane una nella Console di Claude (si paga a consumo), poi sul firewall:" }
                 pre.output tabindex="0" { (SET_KEY) }
-                p { "Il primo comando aspetta la chiave: incollala, premi Invio, poi Ctrl+D. Così non resta nella cronologia della shell. La legge solo systemd, e la passa solo a slopwall." }
+                p { "Il primo comando aspetta la chiave: incollala, premi Invio, poi Ctrl+D. Così non resta nella cronologia della shell. Il file lo legge solo root, e systemd lo passa a slopwall quando parte." }
             }
             p { b { "Cosa esce di casa. " } "A ogni richiesta la configurazione, lo stato della rete e i nomi dei dispositivi della LAN vengono inviati all'API di Claude (" code { (s.api_url) } ", modello " code { (s.model) } "). "
-                "Le chiavi private di WireGuard e la chiave dell'API no. Se l'indirizzo di una lista contiene una password, parte anche quella." }
+                "Le chiavi private di WireGuard non sono nella configurazione e non partono. Se l'indirizzo di una lista contiene una password, parte anche quella." }
         }
         section.box { h2 { "Risposta" } (frame("agent", "mid")) }
     }
@@ -78,11 +78,11 @@ pub fn agent_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 
 pub fn agent_live(cx: &Ctx) -> Html {
     let last = LAST.lock().unwrap();
-    let Some(run) = &*last else { return html! { p { "Nessuna domanda finora." } } };
+    let Some(run) = &*last else { return html! { p { b { "Nessuna domanda finora. " } "L'agente fissa un cavo e la chiama formazione." } } };
     let cut = |s: &str| s.chars().take(2000).collect::<String>();
     let v = cx.e.view();
     html! {
-        p { b { (run.who) } " ha chiesto: " bdi { (run.asked) } }
+        p { b { (run.who) } " ha chiesto: " bdi { (cut(&run.asked)) } }
         @if let Some(answer) = &run.answer {
             p { b { "Risposta scritta da un'AI. " } "Può essere sbagliata: fa fede solo l'elenco delle modifiche." }
             (output(&answer.as_deref().map(cut).map_err(|e| cut(e))))
@@ -90,7 +90,7 @@ pub fn agent_live(cx: &Ctx) -> Html {
             // Another page: a link to the one around this frame would only scroll.
             @else { p { a href="/#banner" target="_top" { "Guarda cosa cambia" } ". Il firewall è ancora quello di prima." } }
         } @else {
-            p role="status" { b { "L'agente lavora da " (ago(sys::now().saturating_sub(run.since))) ". " } (memes::pick(memes::AGENT)) "." }
+            p { b { "L'agente lavora da " (ago(sys::now().saturating_sub(run.since))) ". " } (memes::pick(memes::AGENT)) "." }
         }
     }
 }
