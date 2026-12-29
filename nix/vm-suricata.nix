@@ -23,9 +23,9 @@ base.extend {
 
       # |74| is a t: the file itself must not match.
       world.succeed(
-          "mkdir /srv",
-          "echo 'alert tcp any any -> any any (msg:\"parola vietata\"; content:\"vieta|74|issimo\"; sid:4040001; rev:1;)' > /srv/vm.rules",
-          f"systemd-run -E PATH {wan} busybox httpd -f -p 8000 -h /srv",
+          "mkdir /www",
+          "echo 'alert tcp any any -> any any (msg:\"parola vietata\"; content:\"vieta|74|issimo\"; sid:4040001; rev:1;)' > /www/vm.rules",
+          f"systemd-run -E PATH {wan} busybox httpd -f -p 8000 -h /www",
           "ip -n lan addr add 192.168.10.50/24 dev lan1; ip -n lan route add default via 192.168.10.1",
       )
       healthy()
