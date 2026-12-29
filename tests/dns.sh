@@ -114,7 +114,7 @@ is "a number is not a name" "$(code "${J[@]}" -d "${N/\"nas\"/\"77\"}" $U/api/ap
 is "the running config is still there" "$(ask nas.lan)" 10.92.0.50
 apply "${N/10.92.0.50/10.92.0.60}"
 is "applied" "$(ask nas.lan)" 10.92.0.60
-sleep 2.5
+for _ in $(seq 20); do sleep 0.5; [ "$(ask nas.lan)" = 10.92.0.50 ] && break; done
 is "not confirmed: old names return" "$(ask nas.lan)" 10.92.0.50
 apply "${N/10.92.0.50/10.92.0.60}"; restart
 is "crash with an unconfirmed config: old names return" "$(ask nas.lan)" 10.92.0.50
