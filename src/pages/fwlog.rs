@@ -21,6 +21,7 @@ pub fn live(cx: &Ctx) -> Html {
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
     let mut ifaces = vec![(String::new(), "Tutte".to_string()), (s.wan.to_string(), "wan".into())];
     ifaces.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (dev, name)));
+    ifaces.extend(cfg.tunnels().into_iter().map(|(name, dev)| (dev, name)));
     html! { section.box {
         form.toolbar method="get" action=(cx.path) {
             label { "Esito " select name="verdict" { @for (value, text) in [("", "Tutti"), ("drop", "Bloccati"), ("reject", "Rifiutati"), ("accept", "Passati")] { option value=(value) selected[value == q("verdict")] { (text) } } } }

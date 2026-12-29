@@ -14,6 +14,7 @@
       checks.x86_64-linux = {
         vm = pkgs.callPackage ./nix/vm-test.nix { };
         suricata = pkgs.callPackage ./nix/vm-suricata.nix { };
+        ipsec = pkgs.callPackage ./nix/vm-ipsec.nix { };
       };
     };
 }

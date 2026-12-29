@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages, rulesets, suricata};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Secret, Section, clean_row, section}, engine::{Engine, View, tag}, ipsec, memes, pages, rulesets, suricata};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -261,6 +261,8 @@ fn words(f: &Field, v: &Value) -> String {
         Kind::Pick(of) | Kind::Ref(_, of) => label(of, s).unwrap_or(s.into()),
         Kind::Many(of) => s.split(',').filter_map(|p| label(of, p)).collect::<Vec<_>>().join(" "),
         Kind::Lines => s.lines().collect::<Vec<_>>().join(", "),
+        // Enough to see that it is another one.
+        Kind::Secret => if s.is_empty() { "manca".into() } else { format!("nascosta ({})", s.chars().skip(4).take(6).collect::<String>()) },
         _ if s.is_empty() && matches!(f.kind, Kind::Addr | Kind::Ports) => "tutti".into(),
         _ if s.is_empty() => "vuoto".into(),
         _ => s.into(),
@@ -285,7 +287,7 @@ fn bare(sec: &Section, row: &Value) -> Vec<Value> {
 
 /// Does the change let in more of the Internet?
 fn opens(sec: &Section, new: &Value) -> bool {
-    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers") || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
+    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers" | "ipsec") || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
 }
 
 /// Does going from `old` to `new` open something or switch off a protection? Those lines stand out: a proposal must not hide them.
@@ -294,7 +296,7 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
     match sec.key {
         // A mark on every new name would hide the lines that count.
         _ if bare(sec, old) == bare(sec, new) => false,
-        "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
+        "forwards" | "onetoone" | "wg" | "peers" | "ipsec" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
         "blocklists" => on(old),
         // Whoever writes a collection decides what goes through. We know those of the catalog.
@@ -416,7 +418,7 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
         @if sec.key == "rules" {
             nav.tabs aria-label="Interfaccia" {
                 a href=(cx.path) aria-current=[iface.is_empty().then_some("true")] { "Tutte" }
-                @for (z, label) in [("lan", "LAN"), ("wan", "WAN")].into_iter().map(|(a, b)| (a.to_string(), b.to_string())).chain(v.draft.networks.iter().map(|n| (n.name.to_string(), n.name.to_string()))).chain(v.draft.wg.iter().map(|w| (w.name.to_string(), w.name.to_string()))) {
+                @for (z, label) in [("lan", "LAN"), ("wan", "WAN")].into_iter().map(|(a, b)| (a.to_string(), b.to_string())).chain(v.draft.networks.iter().map(|n| (n.name.to_string(), n.name.to_string()))).chain(v.draft.wg.iter().map(|w| (w.name.to_string(), w.name.to_string()))).chain(v.draft.ipsec.iter().map(|t| (t.name.to_string(), t.name.to_string()))) {
                     a href={ (cx.path) "?iface=" (z) } aria-current=[(iface == z).then_some("true")] { (label) }
                 }
             }
@@ -512,12 +514,19 @@ fn typed_row(fields: &[&Field], form: &Pairs) -> Map<String, Value> {
     fields.iter().map(|f| (f.key.to_string(), match f.kind {
         Kind::Bool => json!(!get(form, f.key).is_empty()),
         Kind::Many(_) => json!(form.iter().filter(|p| p.0 == f.key).map(|p| p.1.as_str()).collect::<Vec<_>>().join(",")),
+        // Left empty: the one it had.
+        Kind::Secret if get(form, f.key).is_empty() => json!(get(form, &format!("{}-kept", f.key))),
         _ => json!(get(form, f.key)),
     })).collect()
 }
 
 fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
-    let row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
+    let mut row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
+    for f in sec.fields.iter().filter(|f| matches!(f.kind, Kind::Secret)) {
+        if let Some(key) = row[f.key].as_str().filter(|s| !s.is_empty() && s.parse::<Secret>().is_err()) {
+            row[f.key] = json!(ipsec::seal(key)?);
+        }
+    }
     // The way the draft keeps it, or a second click would not find what the first one left.
     let row = clean_row(sec, &row, "").unwrap_or(row);
     let (n, seen) = (get(form, "row"), get(form, "seen"));
@@ -612,6 +621,12 @@ fn inputs(v: &View, fields: &[&Field], row: &Value) -> Html {
                         Kind::Lines => textarea id=(id) name=(f.key) rows="6" spellcheck="false" { (now) },
                         Kind::Num(a, b) | Kind::OptNum(a, b) => input type="number" id=(id) name=(f.key) value=(now) min=(a) max=(b);,
                         Kind::Port | Kind::OptPort => input type="number" id=(id) name=(f.key) value=(now) min="1" max="65535";,
+                        Kind::Secret => {
+                            // What was typed never comes back, not even with an error.
+                            @let kept = if now.parse::<Secret>().is_ok() { now } else { "" };
+                            input type="password" id=(id) name=(f.key) autocomplete="new-password" placeholder=[(!kept.is_empty()).then_some("Già scritta. Vuoto = resta questa")];
+                            input type="hidden" name={ (f.key) "-kept" } value=(kept);
+                        }
                         Kind::Clock => input type="time" id=(id) name=(f.key) value=(now);,
                         k => input id=(id) name=(f.key) value=(now) list=[matches!(k, Kind::Addr).then_some("addrs")] autocomplete="off" spellcheck="false";,
                     }

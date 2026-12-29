@@ -7,6 +7,7 @@ mod dns;
 mod engine;
 mod gui;
 mod health;
+mod ipsec;
 mod jobs;
 mod lists;
 mod mcp;

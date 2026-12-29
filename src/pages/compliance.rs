@@ -91,6 +91,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         let mut open: Vec<String> = c.forwards.iter().filter(|f| f.on).map(|f| format!("porta {}", what(&f.port))).collect();
         open.extend(rules.iter().map(|r| format!("regola WAN, porte {}", what(&r.port))));
         open.extend(c.wg.iter().filter(|w| w.on).map(|w| format!("WireGuard {}", w.port)));
+        open.extend(c.ipsec.iter().filter(|t| t.on).map(|t| format!("IPsec da {}", t.peer)));
         let risky = [23, 445, 3389, 5900].into_iter().find(|&p| c.forwards.iter().any(|f| f.on && f.port.has(p)) || rules.iter().any(|r| r.port.has(p)));
         match (risky, open.len()) {
             (Some(p), _) => bad(format!("La porta {p} è aperta da Internet: per l'accesso remoto usate la VPN.")),
@@ -109,6 +110,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
                 ("tcp", "22") => who == "sshd" || who == "systemd",
                 (_, "53") | ("udp", "67") => who == "dnsmasq",
                 ("udp", "68" | "546") => ["dhcpcd", "systemd-network", "dhclient", "NetworkManager"].contains(&who),
+                ("udp", "500" | "4500") if !c.tunnels().is_empty() => who == "charon-systemd",
                 ("udp", p) => c.wg.iter().any(|w| w.on && w.port.to_string() == p),
                 _ => false,
             };

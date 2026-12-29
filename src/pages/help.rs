@@ -9,7 +9,7 @@ pub fn license(_cx: &Ctx) -> Html {
         ("Carattere Hack", "MIT, con parti sotto Bitstream Vera License", "https://github.com/source-foundry/Hack"),
         ("Struttura dei menu", "Ispirata a OPNsense (BSD 2-Clause), senza copiarne codice, grafica o testi", "https://opnsense.org"),
         ("Librerie Rust", "Ognuna con la sua licenza: l'elenco è in Cargo.lock", "https://crates.io"),
-        ("nftables, dnsmasq, WireGuard, systemd", "Programmi separati, con le loro licenze libere", "https://wiki.nftables.org"),
+        ("nftables, dnsmasq, WireGuard, strongSwan, systemd", "Programmi separati, con le loro licenze libere", "https://wiki.nftables.org"),
     ];
     html! {
         section.box {
@@ -64,6 +64,7 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Dare sempre lo stesso indirizzo a una macchina", "/services/dns/hosts", "Servizi: DNS e DHCP: Host"),
         ("Togliere pubblicità e domini noiosi", "/services/dns/blocklists", "Servizi: DNS e DHCP: Blocklist"),
         ("Entrare da fuori", "/vpn/wireguard/instances", "VPN: WireGuard: Istanze"),
+        ("Unire due sedi, anche con un apparato IPsec", "/vpn/ipsec/tunnels", "VPN: IPsec: Site-to-Site"),
         ("Capire perché qualcosa è bloccato", "/firewall/log/live", "Firewall: File di log: Dal vivo"),
         ("Tornare a una configurazione vecchia", "/system/config/history", "Sistema: Configurazione: Storico"),
         ("Salvare una copia prima di fare danni", "/system/config/backup", "Sistema: Configurazione: Backup"),
@@ -143,8 +144,8 @@ pub fn support(_cx: &Ctx) -> Html {
 
 /// What it is, the truth, the joke.
 const MISSING: &[(&str, &str, &str)] = &[
-    ("IPsec", "Non c'è. Per unire due sedi c'è WireGuard, che però non parla con gli apparati IPsec.", "Chi ce l'ha non ricorda più cosa ha scritto nella fase 2."),
-    ("OpenVPN", "Non c'è. L'unica VPN è WireGuard.", "Ha meno opzioni di un tostapane."),
+    ("IPsec completo", "C'è solo tra due sedi: IKEv2 e chiave precondivisa. Niente IKEv1, certificati o client in viaggio, e non è mai stato provato con un Cisco vero.", "Chi ce l'ha non ricorda più cosa ha scritto nella fase 2."),
+    ("OpenVPN", "Non c'è. Per telefoni e portatili c'è WireGuard.", "Ha meno opzioni di un tostapane."),
     ("Captive portal", "Non c'è. Chi si collega alla LAN è in rete, secondo le regole che hai scritto.", "Gli ospiti entrano senza giurare di aver letto le condizioni."),
     ("Alta affidabilità (CARP)", "Non c'è un secondo firewall che subentra: se questo si ferma, si ferma la rete.", "E finalmente si pranza."),
     ("Più WAN", "Ce n'è una sola: niente riserva e niente bilanciamento tra due provider.", "Il piano B è il telefono sul davanzale."),

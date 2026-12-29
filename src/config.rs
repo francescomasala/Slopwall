@@ -1,6 +1,6 @@
 //! The config. One table, `SECTIONS`, describes every field: the forms, the checks, the API and the MCP schema all come from it.
 //! Text is parsed into typed values, and only typed values reach nft and the other tools.
-use crate::rulesets;
+use crate::{ipsec, rulesets};
 use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, env, fmt, net::Ipv4Addr, path::PathBuf, str::FromStr};
@@ -37,7 +37,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig);
+from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig, Secret, Ident);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -65,6 +65,10 @@ impl fmt::Display for Net {
 impl Net {
     pub fn has(&self, ip: Ipv4Addr) -> bool {
         ip.to_bits() & mask(self.1) == self.0.to_bits()
+    }
+
+    pub fn overlaps(&self, other: &Net) -> bool {
+        self.has(other.0) || other.has(self.0)
     }
 }
 
@@ -128,6 +132,10 @@ checked_text! {
     Host: |s| (1..=253).contains(&s.len()) && s.split('.').all(|l| (1..=63).contains(&l.len()) && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     /// A WireGuard key: 32 bytes in base64.
     Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
+    /// Stands for a secret that is kept in a file: see `ipsec::seal`.
+    Secret: |s| s.len() == 36 && s.strip_prefix("psk-").is_some_and(|h| h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    /// How a VPN peer calls itself: an address, a name, user@name.
+    Ident: |s| (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_@".contains(&b));
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
 }
 
@@ -259,6 +267,9 @@ pub enum Kind {
     OptHost,
     Iface,
     Key,
+    /// The name of a secret. Forms take the secret itself and never show it again.
+    Secret,
+    OptIdent,
     Url,
     Sig,
     Clock,
@@ -297,6 +308,8 @@ const PORT_PROTOS: Choices = &[("tcp", "TCP"), ("udp", "UDP"), ("both", "TCP e U
 const DAYS: Choices = &[("mon", "Lun"), ("tue", "Mar"), ("wed", "Mer"), ("thu", "Gio"), ("fri", "Ven"), ("sat", "Sab"), ("sun", "Dom")];
 const COLORS: Choices = &[("viola", "Viola"), ("rosa", "Rosa"), ("verde", "Verde 40C3"), ("giallo", "Giallo"), ("ciano", "Ciano"), ("grigio", "Grigio enterprise")];
 const INSIDE: &[&str] = &["networks", "wg"];
+/// The other end of a tunnel is no network of ours: it gets only what a rule names.
+const RULES: &[&str] = &["networks", "wg", "ipsec"];
 const LAN: Choices = &[("lan", "LAN")];
 const LAN_WAN: Choices = &[("lan", "LAN"), ("wan", "WAN")];
 const ZONES: Choices = &[("lan", "LAN"), ("wan", "WAN"), ("any", "Tutte (fluttuante)")];
@@ -330,7 +343,7 @@ pub const SECTIONS: &[Section] = &[
     Section { key: "rules", title: "Firewall: Regole", one: "regola", cols: &["action", "iface", "proto", "src", "dst", "port", "schedule"], fields: &[
         ON, NAME,
         f("action", "Azione", Kind::Pick(ACTIONS), "drop", "Blocca tace, Rifiuta risponde subito di no"),
-        f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
+        f("iface", "Interfaccia", Kind::Ref(RULES, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
         f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""),
         f("src_not", "Inverti sorgente", Kind::Bool, "false", "Tutti tranne questa sorgente"), SRC,
         f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione. Una regola che fa passare vale solo verso Internet"), DST, PORT, LOG,
@@ -403,6 +416,16 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("wg", "Istanza", Kind::Ref(&["wg"], &[]), "", ""), f("key", "Chiave pubblica", Kind::Key, "", ""), f("ips", "Indirizzi permessi", Kind::Lines, "", "Una rete per riga: 10.40.3.2/32"),
         f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
     ] },
+    Section { key: "ipsec", title: "VPN: IPsec: Site-to-Site", one: "tunnel", cols: &["peer", "local", "remote", "suite", "start"], fields: &[
+        ON, ID, f("peer", "Altra sede", Kind::Host, "", "Indirizzo pubblico o nome dell'altro apparato. Solo lui può bussare alle porte IPsec della WAN"),
+        f("psk", "Chiave precondivisa", Kind::Secret, "", "La stessa sulle due sedi, da 8 a 128 caratteri senza spazi. Meglio 32 a caso"),
+        f("local", "Reti di questa sede", Kind::Lines, "", "Una per riga: 192.168.10.0/24. Le stesse che l'altra sede ha scritto come remote"),
+        f("remote", "Reti dell'altra sede", Kind::Lines, "", "Una per riga. Non devono sovrapporsi alle tue"),
+        f("suite", "Cifratura", Kind::Pick(&[("gcm256", "AES-256-GCM, SHA-384, gruppo 20"), ("gcm128", "AES-128-GCM, SHA-256, gruppo 19"), ("cbc256", "AES-256-CBC, SHA-256, gruppo 14"), ("vecchia", "Più debole, per ASA vecchi: AES-256-CBC, SHA-1, gruppo 5")]), "gcm256", "Uguale di là, per IKE e per i dati. Le prime tre vanno bene"),
+        f("start", "Si collega", Kind::Pick(&[("start", "Subito, e resta su"), ("trap", "Quando c'è traffico")]), "start", ""),
+        f("own_id", "Identità di questa sede", Kind::OptIdent, "", "Vuota = l'indirizzo della WAN. Dietro un altro router scrivi quello pubblico"),
+        f("peer_id", "Identità dell'altra sede", Kind::OptIdent, "", "Vuota = quello che c'è in «Altra sede»"), NOTE,
+    ] },
     Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
         f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 3 GB di RAM"),
         f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
@@ -466,7 +489,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
     }
     Ok(json!(match kind {
         Kind::Bool => unreachable!(),
-        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost if s.is_empty() => String::new(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptIdent | Kind::Secret if s.is_empty() => String::new(),
         Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
         Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
         Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
@@ -490,6 +513,9 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Host | Kind::OptHost => typed::<Host>(&s.to_ascii_lowercase(), "serve un nome tipo nas.lan")?,
         Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
+        // Somebody may have sent the secret itself: the error does not repeat it.
+        Kind::Secret => s.parse::<Secret>().map(|s| s.to_string()).map_err(|()| "qui la configurazione tiene solo un riferimento. La chiave vera si scrive nel modulo della GUI")?,
+        Kind::OptIdent => typed::<Ident>(s, "serve un indirizzo o un nome, tipo sede.example")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://, o con http:// se ti fidi di tutta la strada")?,
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
@@ -737,6 +763,31 @@ pub struct Peer {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Ipsec {
+    pub on: bool,
+    pub name: Name,
+    pub peer: Host,
+    #[serde(deserialize_with = "opt")]
+    pub psk: Option<Secret>,
+    #[serde(deserialize_with = "lines")]
+    pub local: Vec<Net>,
+    #[serde(deserialize_with = "lines")]
+    pub remote: Vec<Net>,
+    pub suite: String,
+    pub start: String,
+    #[serde(deserialize_with = "opt")]
+    pub own_id: Option<Ident>,
+    #[serde(deserialize_with = "opt")]
+    pub peer_id: Option<Ident>,
+}
+
+impl Ipsec {
+    pub fn dev(&self) -> String {
+        format!("xf-{}", self.name)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Suricata {
     pub on: bool,
     pub mode: Ids,
@@ -823,6 +874,7 @@ pub struct Config {
     pub blocklists: Vec<Blocklist>,
     pub wg: Vec<Wg>,
     pub peers: Vec<Peer>,
+    pub ipsec: Vec<Ipsec>,
     pub suricata: Suricata,
     pub rulesets: Vec<Ruleset>,
     pub sigs: Vec<SigRow>,
@@ -980,6 +1032,7 @@ impl Config {
         if let Some(w) = self.wg.iter().find(|w| ["lan", "wan", "mgmt", "any"].contains(&&*w.name) || self.networks.iter().any(|n| n.name == w.name)) {
             return Err(format!("VPN: WireGuard: Istanze: il nome «{}» è già preso", w.name));
         }
+        ipsec::check(self)?;
         if let Some(d) = self.dhcp.iter().find(|d| d.from > d.to) {
             return Err(format!("Servizi: DNS e DHCP: Intervalli DHCP: {} viene dopo {}", d.from, d.to));
         }
@@ -1002,8 +1055,14 @@ impl Config {
         match name {
             "lan" => Some(s.lan.to_string()),
             "wan" => Some(s.wan.to_string()),
-            _ => self.networks.iter().find(|n| n.on && *n.name == *name).map(Network::dev).or_else(|| self.wg.iter().find(|w| w.on && *w.name == *name).map(Wg::dev)),
+            _ => self.networks.iter().find(|n| n.on && *n.name == *name).map(Network::dev).or_else(|| self.wg.iter().find(|w| w.on && *w.name == *name).map(Wg::dev))
+                .or_else(|| self.tunnels().into_iter().find(|t| t.0 == name).map(|t| t.1)),
         }
+    }
+
+    /// Other sites behind IPsec: name, interface. Not among the inside networks: no DNS, no DHCP, no Internet unless a rule says so.
+    pub fn tunnels(&self) -> Vec<(String, String)> {
+        self.ipsec.iter().filter(|t| t.on).map(|t| (t.name.to_string(), t.dev())).collect()
     }
 
     /// Inside networks: name, interface, final rule.
