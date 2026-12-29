@@ -1,5 +1,5 @@
 //! Rules, chaos, intrusion detection and counters.
-use crate::{audit, config::{Action, Ids}, gui::{Ctx, Pairs, Reply, ago, category, frame, get, num, table}, memes, nft, sys};
+use crate::{audit, config::{Action, Ids}, engine::Engine, gui::{Ctx, Pairs, Reply, ago, category, frame, get, num, table}, memes, nft, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
 use std::net::Ipv4Addr;
@@ -160,8 +160,8 @@ pub fn ids_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     Ok(Reply::Go(cx.path.clone()))
 }
 
-pub fn alerts(cx: &Ctx) -> Html {
-    let seen = cx.e.status().map(|s| s["alerts"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
+pub fn alerts(_cx: &Ctx) -> Html {
+    let seen = Engine::alerts();
     let line = |a: &Value| html! {
         b { (a["ip"].as_str().unwrap_or("?")) }
         @match a["port"].as_u64() { Some(p) => { " ha toccato la porta trappola " (p) }, None => " ha bussato a troppe porte chiuse" }
