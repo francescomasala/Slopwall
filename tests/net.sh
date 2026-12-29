@@ -74,6 +74,11 @@ is "removed after a crash too: neighbour" "$(fw neigh show nud permanent)" ""
 is "removed after a crash too: old kernel parameter" "$(cookies)" "$default"
 is "what is not ours stays" "$(fw -4 addr show dev fl | grep -o 'inet [0-9./]*' | tr '\n' ' ')" "inet 10.92.0.1/24 inet 10.92.0.9/24 "
 
+fw route replace default via 10.91.0.99
+code $U/live/gateway >/dev/null; has "gateway: silent" "$(cat "$tmp/out")" '▲ Non risponde al ping'
+fw route del default
+code $U/live/gateway >/dev/null; has "gateway: none" "$(cat "$tmp/out")" 'Manca la rotta predefinita'
+
 if fw link add link fx name probe type vlan id 9 2>/dev/null; then
   fw link del probe
   ip -n "$l" link add link x0 name x0.20 type vlan id 20; ip -n "$l" addr add 10.98.0.2/24 dev x0.20; ip -n "$l" link set x0.20 up

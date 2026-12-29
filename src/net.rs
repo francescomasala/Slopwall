@@ -3,7 +3,7 @@ use crate::{config::{Config, Network, Settings}, engine, sys::{self, run}};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
-/// Protocol of our routes and neighbours, metric of our addresses: iproute2 before 6.3 cannot set the protocol of an address.
+/// Protocol of our routes and neighbours, metric of our addresses: iproute2 6.1 cannot set the protocol of an address.
 pub const MARK: &str = "140";
 const ALIAS: &str = "slopwall";
 
