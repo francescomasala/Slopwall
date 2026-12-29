@@ -50,8 +50,8 @@ base.extend {
           p = pid()
           assert int(fw.succeed(f"stat -c %u /proc/{p}")) > 60000
           assert fw.succeed(f"nsenter -t {p} -m /bin/sh -c 'cd /var/lib/slopwall; echo *'").strip() == "suricata"
-          fw.fail(f"nsenter -t {p} -m /bin/sh -c 'touch /var/lib/slopwall/suricata/suricata.yaml'")
-          fw.succeed(f"nsenter -t {p} -m /bin/sh -c 'touch /var/lib/slopwall/suricata/run/x'")
+          assert "ead-only" in fw.execute(f"nsenter -t {p} -m /bin/sh -c ': >> /var/lib/slopwall/suricata/suricata.yaml' 2>&1")[1]
+          fw.succeed(f"nsenter -t {p} -m /bin/sh -c ': >> /var/lib/slopwall/suricata/run/x'")
           fw.succeed("journalctl -b -o cat _PID=1 | grep -F 'suricata -T'")  # rules from the web are checked in a unit of their own, not in the daemon
           fw.succeed(f"nsenter -t {p} -m /bin/sh -c '[ ! -e /run/slopwall ] && [ ! -e /run/dbus ] && [ ! -e /run/systemd/private ]'")
           assert fw.succeed(f"cat /proc/{p}/oom_score_adj").strip() == "1000"
