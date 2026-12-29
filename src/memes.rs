@@ -128,6 +128,9 @@ pub const ASSISTANT: &[&str] = &[
     "Ho contato i cavi: sono più di uno, meno di tutti",
 ];
 
+/// Page title and its slogan.
+pub const TAGLINES: &[(&str, &str)] = &[("Lobby: Cruscotto", "Tutto sotto controllo. Di chi, non si sa")];
+
 pub fn pick(list: &[&'static str]) -> &'static str {
     list[RandomState::new().build_hasher().finish() as usize % list.len()]
 }

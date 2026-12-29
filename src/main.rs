@@ -1,9 +1,19 @@
+#![allow(dead_code)] // only until every module is wired
+mod audit;
 mod config;
+mod dns;
 mod engine;
 mod gui;
+mod jobs;
+mod lists;
 mod memes;
+mod net;
 mod nft;
+mod pages;
+mod shaper;
+mod sys;
 mod web;
+mod wireguard;
 
 use std::{env, fs, process::exit};
 

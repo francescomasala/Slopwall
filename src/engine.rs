@@ -1,7 +1,7 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{config::{Config, Draft, Settings}, nft};
+use crate::{audit, config::{Config, Settings, read}, dns, jobs, net, nft, shaper, sys, wireguard};
 use serde_json::{Value, json};
-use std::{env, fs, io::{self, Write}, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
+use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
 pub fn state_dir() -> PathBuf {
     env::var_os("STATE_DIRECTORY").unwrap_or("/var/lib/slopwall".into()).into()
@@ -11,25 +11,39 @@ pub fn socket() -> PathBuf {
     PathBuf::from(env::var_os("RUNTIME_DIRECTORY").unwrap_or("/run/slopwall".into())).join("gui.sock")
 }
 
-fn saved() -> Result<Config, String> {
-    let json = match fs::read(state_dir().join("config.json")) {
+fn saved(s: &Settings) -> Result<Config, String> {
+    let text = match fs::read(state_dir().join("config.json")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
         r => r.map_err(|e| e.to_string())?,
     };
-    serde_json::from_slice::<Draft>(&json).map_err(|e| e.to_string())?.check()
+    let cfg = Config::new(&read(&text)?)?;
+    cfg.fits(s).map(|()| cfg)
 }
 
 /// Puts the saved rules in the kernel. If they are unusable the defaults go in: never boot without a firewall.
-/// The second value says what was wrong with them.
+/// The second value says what was wrong with them. The rest of the config needs the network: the daemon brings it up.
 pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
-    match saved().and_then(|cfg| nft::activate(&cfg, s).map(|()| cfg)) {
-        Ok(cfg) => Ok((cfg, None)),
+    let (cfg, broken) = match saved(s).and_then(|cfg| nft::activate(&cfg, s).map(|()| cfg)) {
+        Ok(cfg) => (cfg, None),
         Err(e) => {
             eprintln!("saved config unusable, loading the defaults: {e}");
             nft::activate(&Config::default(), s)?;
-            Ok((Config::default(), Some(e)))
+            (Config::default(), Some(e))
         }
+    };
+    if let Err(e) = dns::write(&cfg, s) {
+        eprintln!("dns: {e}");
     }
+    Ok((cfg, broken))
+}
+
+/// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
+/// and may be called at any time: interfaces come and go.
+type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
+const PARTS: &[Part] = &[("Interfacce", net::activate), ("WireGuard", wireguard::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate)];
+
+fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
+    PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
 }
 
 pub struct Engine {
@@ -42,28 +56,45 @@ struct State {
     active: Config,
     pending: Option<Pending>,
     applies: u64,
-    draft: Draft,
-    /// Counts the changes that did not come from the GUI, so that a page can tell that it is stale.
-    proposals: u64,
+    draft: Config,
     broken: Option<String>,
-}
-
-/// What a page shows.
-pub struct View {
-    pub active: Draft,
-    pub running: Draft,
-    pub draft: Draft,
-    pub proposals: u64,
-    /// Id and seconds left of the rules that wait for a confirm.
-    pub pending: Option<(u64, u64)>,
-    /// Why the saved config was unusable.
-    pub broken: Option<String>,
+    problems: Vec<String>,
+    schedules: Vec<bool>,
 }
 
 struct Pending {
     cfg: Config,
     until: Instant,
     id: u64,
+    by: String,
+    note: String,
+}
+
+/// What a page shows.
+pub struct View {
+    pub active: Config,
+    pub running: Config,
+    pub draft: Config,
+    /// Id, seconds left and author of the rules that wait for a confirm.
+    pub pending: Option<(u64, u64, String)>,
+    /// Why the saved config was unusable.
+    pub broken: Option<String>,
+    /// Parts of the running config that Linux did not take.
+    pub problems: Vec<String>,
+}
+
+/// Short fingerprint of a piece of config: tells whether what a person saw is still what is there.
+pub fn tag(v: &Value) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    v.to_string().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+impl State {
+    fn running(&self) -> &Config {
+        self.pending.as_ref().map_or(&self.active, |p| &p.cfg)
+    }
 }
 
 impl Engine {
@@ -71,31 +102,110 @@ impl Engine {
     pub fn start(settings: Settings) -> Result<Arc<Self>, String> {
         let (active, broken) = load(&settings)?;
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        Ok(Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: Draft::from(&active), active, pending: None, applies: 0, proposals: 0, broken }) }))
+        let (problems, schedules) = (parts(&active, &settings), nft::schedules(&active));
+        let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: 0, broken, problems, schedules }) });
+        audit::log("sistema", "Servizio avviato, regole salvate caricate");
+        let me = e.clone();
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_secs(15));
+            me.tend();
+            jobs::tick(&me);
+        });
+        Ok(e)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
 
-    pub fn apply(self: &Arc<Self>, draft: &Draft) -> Result<(), String> {
-        let cfg = draft.check()?;
+    /// Schedules that start or end, interfaces that came back.
+    fn tend(&self) {
         let mut st = self.lock();
+        let now = nft::schedules(st.running());
+        if now != st.schedules {
+            match nft::activate(st.running(), &self.settings) {
+                Ok(()) => st.schedules = now,
+                Err(e) => eprintln!("schedule: {e}"),
+            }
+        }
+        st.problems = parts(st.running(), &self.settings);
+    }
+
+    /// Loads the running rules again, for lists that were just downloaded.
+    pub fn refresh(&self) -> Result<(), String> {
+        nft::activate(self.lock().running(), &self.settings)
+    }
+
+    /// Changes the draft. Whatever `f` does, the result has to be a valid config.
+    pub fn change<R>(&self, f: impl FnOnce(&mut Value) -> Result<R, String>) -> Result<R, String> {
+        let mut st = self.lock();
+        let mut json = st.draft.json.clone();
+        let r = f(&mut json)?;
+        let cfg = Config::new(&json)?;
+        cfg.fits(&self.settings)?;
+        st.draft = cfg;
+        Ok(r)
+    }
+
+    pub fn discard(&self) {
+        let mut st = self.lock();
+        st.draft = st.running().clone();
+    }
+
+    /// From MCP or the agent: the sections it names, whole. It never touches the running rules.
+    pub fn propose(&self, who: &str, given: &Value) -> Result<(), String> {
+        let sections = given.as_object().ok_or("Configurazione: serve un oggetto JSON")?;
+        self.change(|draft| {
+            for (k, v) in sections {
+                draft[k] = v.clone();
+            }
+            Ok(())
+        })?;
+        audit::log(who, &format!("Bozza proposta: {}", sections.keys().cloned().collect::<Vec<_>>().join(", ")));
+        Ok(())
+    }
+
+    /// `seen`: the tag of the draft the person was looking at.
+    pub fn apply(self: &Arc<Self>, who: &str, note: &str, seen: Option<&str>) -> Result<(), String> {
+        let mut st = self.lock();
+        if seen.is_some_and(|t| t != tag(&st.draft.json)) {
+            return Err("La bozza è cambiata mentre guardavi: ricontrolla cosa cambia, poi applica".into());
+        }
+        let cfg = st.draft.clone();
+        cfg.fits(&self.settings)?;
         nft::activate(&cfg, &self.settings)?;
+        let wrong = parts(&cfg, &self.settings);
+        if !wrong.is_empty() {
+            self.back_to(st.running());
+            return Err(wrong.join(". "));
+        }
         st.applies += 1;
         let id = st.applies;
-        st.draft = Draft::from(&cfg);
-        st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id });
+        (st.schedules, st.problems) = (nft::schedules(&cfg), vec![]);
+        let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
+        audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
+        st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
         let me = self.clone();
         thread::spawn(move || {
             thread::sleep(me.confirm);
-            me.rollback(Some(id));
+            me.rollback("sistema", Some(id));
         });
         Ok(())
     }
 
+    /// Without it nobody knows what the kernel is doing: systemd then restarts us with the saved rules.
+    fn back_to(&self, cfg: &Config) {
+        if let Err(e) = nft::activate(cfg, &self.settings) {
+            eprintln!("rollback failed, restarting: {e}");
+            std::process::exit(1);
+        }
+        for e in parts(cfg, &self.settings) {
+            eprintln!("rollback: {e}");
+        }
+    }
+
     /// `only`: the id of the rules a person saw, or the timer that ran out. Newer rules are not theirs to decide on.
-    pub fn confirm(&self, only: Option<u64>) -> Result<(), String> {
+    pub fn confirm(&self, who: &str, only: Option<u64>) -> Result<(), String> {
         let mut st = self.lock();
         let Some(p) = &st.pending else {
             return Err("Tempo scaduto: sono tornate le regole di prima".into());
@@ -103,92 +213,84 @@ impl Engine {
         if only.is_some_and(|id| id != p.id) {
             return Err("Nel frattempo sono state applicate altre regole: guardale, poi conferma".into());
         }
+        if st.active.four_eyes && p.by == who {
+            return Err(format!("Quattro occhi: ha applicato {who}, quindi deve confermare un altro utente"));
+        }
         // Someone may have run `slopwall load` in the meantime.
         nft::activate(&p.cfg, &self.settings)?;
-        save(&serde_json::to_string_pretty(&Draft::from(&p.cfg)).unwrap()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
+        let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
+        sys::save(&state_dir().join("config.json"), text.as_bytes()).map_err(|e| format!("Configurazione non salvata: {e}"))?;
+        audit::log(who, "Confermata e salvata la configurazione");
+        audit::saved(who, &p.note, &text);
         st.active = st.pending.take().unwrap().cfg;
         st.broken = None;
         Ok(())
     }
 
-    pub fn rollback(&self, only: Option<u64>) {
+    pub fn rollback(&self, who: &str, only: Option<u64>) {
         let mut st = self.lock();
         if st.pending.as_ref().is_some_and(|p| only.is_none_or(|id| id == p.id)) {
-            if let Err(e) = nft::activate(&st.active, &self.settings) {
-                eprintln!("rollback failed, restarting: {e}");
-                std::process::exit(1); // systemd then loads the saved rules
-            }
+            self.back_to(&st.active);
             st.pending = None;
+            st.schedules = nft::schedules(&st.active);
+            audit::log(who, "Tornate le regole di prima");
         }
-    }
-
-    /// From MCP or the agent. It never touches the running rules.
-    pub fn propose(&self, draft: &Draft) -> Result<(), String> {
-        let draft = Draft::from(&draft.check()?);
-        let mut st = self.lock();
-        st.draft = draft;
-        st.proposals += 1;
-        Ok(())
-    }
-
-    /// From the GUI. False if a proposal arrived after the page was drawn: neither version may vanish silently.
-    pub fn edit(&self, draft: &Draft, proposals: u64) -> bool {
-        let mut st = self.lock();
-        let fresh = st.proposals == proposals;
-        if fresh {
-            st.draft = draft.clone();
-        }
-        fresh
     }
 
     pub fn view(&self) -> View {
         let st = self.lock();
-        let active = Draft::from(&st.active);
         View {
-            running: st.pending.as_ref().map_or(active.clone(), |p| Draft::from(&p.cfg)),
-            active,
+            running: st.running().clone(),
+            active: st.active.clone(),
             draft: st.draft.clone(),
-            proposals: st.proposals,
-            pending: st.pending.as_ref().map(|p| (p.id, p.until.saturating_duration_since(Instant::now()).as_secs_f32().round() as u64)),
+            pending: st.pending.as_ref().map(|p| (p.id, p.until.saturating_duration_since(Instant::now()).as_secs_f32().round() as u64, p.by.clone())),
             broken: st.broken.clone(),
+            problems: st.problems.clone(),
         }
     }
 
     pub fn status(&self) -> Result<Value, String> {
+        let v = self.view();
+        let ages = |set: &str| nft::elements(set).into_iter().map(|(v, left)| (v, 3600u64.saturating_sub(left))).collect::<Vec<_>>();
+        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
+        let mut alerts: Vec<_> = ages("honeypot").into_iter().map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
+        alerts.extend(ages("scanner").into_iter().map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
+        alerts.sort_by_key(|a| a["ago"].as_u64());
+        Ok(json!({"config": v.running.json, "draft": v.draft.json, "pending": v.pending.map(|p| p.1), "ifaces": self.ifaces(&v.running)?, "hits": nft::hits()?,
+            "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": alerts, "problems": v.problems}))
+    }
+
+    pub fn ifaces(&self, cfg: &Config) -> Result<Vec<Value>, String> {
         let s = &self.settings;
-        let mut ifaces = vec![];
-        for i in nft::run_json(&["ip", "-j", "-s", "addr"])?.as_array().into_iter().flatten() {
+        let mut roles = vec![("wan".to_string(), s.wan.to_string()), ("mgmt".into(), s.mgmt.to_string())];
+        roles.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev)));
+        let mut found = vec![];
+        for i in sys::json(&["ip", "-j", "-s", "addr"])?.as_array().into_iter().flatten() {
             let name = i["ifname"].as_str().unwrap_or_default();
             if name == "lo" {
                 continue;
             }
-            let role = [("wan", &s.wan), ("lan", &s.lan), ("mgmt", &s.mgmt)].into_iter().find(|(_, i)| i.to_string() == name).map_or("", |r| r.0);
+            let role = roles.iter().find(|r| r.1 == name).map_or("", |r| &r.0);
             let addr: Vec<_> = i["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == "inet")
                 .map(|a| format!("{}/{}", a["local"].as_str().unwrap_or_default(), a["prefixlen"])).collect();
-            ifaces.push(json!({"name": name, "up": i["operstate"] == "UP", "role": role, "addr": addr,
-                "rx": i["stats64"]["rx"]["bytes"], "tx": i["stats64"]["tx"]["bytes"]}));
+            // WireGuard links have no carrier and call themselves UNKNOWN.
+            let up = i["operstate"] == "UP" || i["operstate"] == "UNKNOWN" && i["flags"].as_array().is_some_and(|f| f.iter().any(|f| f == "LOWER_UP"));
+            found.push(json!({"name": name, "up": up, "role": role, "addr": addr, "mac": i["address"], "mtu": i["mtu"],
+                "rx": i["stats64"]["rx"]["bytes"], "tx": i["stats64"]["tx"]["bytes"], "errors": i["stats64"]["rx"]["errors"], "dropped": i["stats64"]["rx"]["dropped"]}));
         }
-        let conns: u64 = fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
-        let v = self.view();
-        Ok(json!({"config": v.running, "draft": v.draft, "pending": v.pending.map(|p| p.1), "ifaces": ifaces, "hits": nft::hits()?, "leases": self.leases(), "conns": conns}))
+        Ok(found)
     }
 
     /// The names are written by the devices: untrusted text, not always UTF-8.
     pub fn leases(&self) -> Vec<Value> {
         String::from_utf8_lossy(&fs::read(&self.settings.leases).unwrap_or_default()).lines()
             .filter_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
-                [first, mac, ip, name, ..] if first != "duid" => Some(json!({"mac": mac, "ip": ip, "name": if name == "*" { "" } else { name }})),
+                [until, mac, ip, name, ..] if until != "duid" => Some(json!({"mac": mac, "ip": ip, "name": if name == "*" { "" } else { name }, "until": until.parse::<u64>().unwrap_or(0)})),
                 _ => None,
             }).collect()
     }
 }
 
-/// Old file or new file, never half a file, not even after a power cut.
-fn save(json: &str) -> io::Result<()> {
-    let dir = state_dir();
-    let mut tmp = fs::File::create(dir.join("config.tmp"))?;
-    tmp.write_all(json.as_bytes())?;
-    tmp.sync_all()?;
-    fs::rename(dir.join("config.tmp"), dir.join("config.json"))?;
-    fs::File::open(dir)?.sync_all()
+pub fn conns() -> u64 {
+    fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
 }

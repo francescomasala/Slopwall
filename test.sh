@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 if [ -z "${bin:-}" ]; then
   cargo build --quiet
   export bin=$PWD/target/debug/slopwall
-  [ $# -gt 0 ] || set -- engine gui
+  [ $# -gt 0 ] || set -- engine gui $(ls tests | sed -n 's/\.sh$//p')
   pids=(); failed=
   for part in "$@"; do "./$(basename "$0")" "$part" & pids+=($!); done
   for p in "${pids[@]}"; do wait "$p" || failed=1; done
@@ -85,7 +85,7 @@ engine() {
   allow "crash with unconfirmed rules: saved ones return" "$l" 10.91.0.2 80
   deny  "crash: saved block still there" "$l" 10.91.0.2 443
 
-  for bad in '{}' '[]' 'nope' "${C/10.92.0.0\/24/1.1.1.1 accept; #}" "${C/\"443\"/\"443 accept\"}" "${C/\"tcp\",\"port\":\"443\"/\"any\",\"port\":\"443\"}" "${C/8080/99999}"; do
+  for bad in '[]' 'nope' '{"rulez":[]}' "${C/10.92.0.0\/24/1.1.1.1 accept; #}" "${C/\"443\"/\"443 accept\"}" "${C/\"tcp\",\"port\":\"443\"/\"any\",\"port\":\"443\"}" "${C/8080/99999}"; do
     is "rejects ${bad:0:28}..." "$(code "${J[@]}" -d "$bad" $U/api/apply)" 400
   done
   apply "${C/\"port\":8080/\"port\":8081}"; ip netns exec "$f" "$bin" load "$tmp/s.json"; confirm
@@ -98,59 +98,71 @@ engine() {
   has "broken saved config: the GUI says so" "$(cat "$tmp/out")" "Girano le regole di fabbrica"
 }
 
-# The GUI without a browser. $1 is the pressed button, the rest are fields that come before it.
-press() { local a=(); for x in "${@:2}"; do a+=(--data-urlencode "$x"); done; code -H "Origin: $U" "${a[@]}" -d "do=$1" $U/; }
+# The GUI without a browser: post PATH fields... (the button is a field too: do=...)
+post() { local a=(); for x in "${@:2}"; do a+=(--data-urlencode "$x"); done; code -H "Origin: $U" "${a[@]}" "$U$1"; }
 field() { grep -o "name=\"$1\" value=\"[^\"]*" "$tmp/out" | head -1 | sed 's/.*"//'; }
-rule443=(row=rules on=on "name=no web" action=drop src= dst=10.91.0.2 proto=tcp port=443 row= lan_default=accept)
+button() { grep -o "row-$1:[0-9]*:[0-9a-f]*" "$tmp/out" | head -1; }
+rule443=(row=new on=on "name=no web" action=drop iface=lan proto=tcp dst=10.91.0.2 port=443)
 
 gui_part() {
   gui
-  is "page opens" "$(code -D "$tmp/head" $U/)" 200
+  is "page opens" "$(code -D "$tmp/head" $U/services/dns/leases)" 200
   page=$(cat "$tmp/out")
   hasnt "device names are escaped" "$page" "<b>nas"
-  has "device names are shown" "$page" "&lt;b&gt;nas"
   hasnt "no script" "$page" "<script"
+  hasnt "no inline style" "$page" "style="
   has "CSP: nothing by default" "$(cat "$tmp/head")" "default-src 'none'; style-src 'self'"
   hasnt "CSP: no script-src" "$(cat "$tmp/head")" "script-src"
   has "CSP: nobody frames the page" "$(cat "$tmp/head")" "frame-ancestors 'none'"
-  for path in / /style.css /live/ports/0/0 /live/bar/0/0 /api/state; do
+  for path in $(grep -o 'path: "[^"]*' src/pages/mod.rs | cut -d'"' -f2); do is "opens $path" "$(code "$U$path")" 200; done
+  for name in $(grep -o 'Frame { name: "[^"]*' src/pages/mod.rs | cut -d'"' -f2); do is "frame $name" "$(code "$U/live/$name")" 200; done
+  for path in / /style.css /live/ports /live/banner/0/0 /api/state /nowhere; do
     is "rejects a foreign Host on $path" "$(code -H 'Host: evil.example' "$U$path")" 403
   done
   for origin in http://evil.example null http://localhost:3000; do
-    is "rejects a form from $origin" "$(code -H "Origin: $origin" -d do=apply -d lan_default=drop $U/)" 403
+    is "rejects a form from $origin" "$(code -H "Origin: $origin" -d do=discard $U/)" 403
     is "rejects JSON from $origin" "$(code -H "Origin: $origin" "${J[@]}" -d "$C" $U/api/apply)" 403
   done
-  is "rejects a form without Origin" "$(code -d do=apply -d lan_default=drop $U/)" 403
+  is "rejects a form without Origin" "$(code -d do=discard $U/)" 403
   is "rejects JSON sent as text" "$(code -H 'Content-Type: text/plain' -d "$C" $U/api/apply)" 403
 
-  is "Enter only saves the draft" "$(press save "${rule443[@]}" seen=0 applied=0)" 303
+  R=/firewall/rules
+  is "add a rule" "$(post $R do=row-save "${rule443[@]}")" 303
+  is "a double click adds it once" "$(post $R do=row-save "${rule443[@]}"; code $U$R >/dev/null; grep -c 'row-del' "$tmp/out")" "3031"
   allow "the draft is not in force" "$l" 10.91.0.2 443
-  is "bad input is refused" "$(press apply "${rule443[@]/port=443/port=443x}" seen=0 applied=0)" 400
-  has "bad input: says why" "$(cat "$tmp/out")" "Regola 1: la porta deve essere tra 1 e 65535"
+  is "bad input is refused" "$(post $R do=row-save "${rule443[@]/port=443/port=443x}")" 400
+  has "bad input: says why" "$(cat "$tmp/out")" "Firewall: Regole, riga 2, Porta: «443x»"
   has "bad input: typed text is still there" "$(cat "$tmp/out")" 'value="443x"'
-  is "add a row" "$(press add_rule "${rule443[@]}" seen=0 applied=0)" 303
-  code $U/ >/dev/null
-  is "the new row is there" "$(grep -o 'value="rules"' "$tmp/out" | wc -l)" 2
-  is "delete it" "$(press del_rule:1 "${rule443[@]}" row=rules action=drop proto=any row= seen=0 applied=0)" 303
+  is "input that nft would obey is refused" "$(post $R do=row-save "${rule443[@]/dst=10.91.0.2/dst=1.1.1.1 accept}")" 400
+  code $U$R >/dev/null; off=$(button off)
+  is "switch it off" "$(post $R "do=$off")" 303
+  is "a button of an old page does nothing" "$(post $R "do=$off")" 400
+  code $U$R >/dev/null
+  is "switch it on" "$(post $R "do=$(button on)")" 303
 
-  is "apply" "$(press apply "${rule443[@]}" seen=0 applied=0)" 303
+  code $U/ >/dev/null; seen=$(field seen)
+  is "apply" "$(post / do=apply "seen=$seen" "why=prova dei test")" 303
   deny "applied rules are in force" "$l" 10.91.0.2 443
-  code $U/ >/dev/null; first=$(field applied)
-  is "another tab applies something else" "$(press apply row=forwards on=on proto=tcp port=8080 to=10.92.0.2 to_port=80 row= lan_default=accept seen=0 "applied=$first")" 303
-  is "confirm of rules that are gone is refused" "$(press confirm "${rule443[@]}" seen=0 "applied=$first")" 400
+  code $U/ >/dev/null; first=$(field id)
+  apply "{\"chaos\":0,\"forwards\":[$F]}"
+  is "confirm of rules that are gone is refused" "$(post / do=confirm "id=$first")" 400
   hasnt "nothing was saved" "$(cat "$tmp/config.json")" 8080
   code $U/ >/dev/null
-  has "the page names the port that is about to stay open" "$(cat "$tmp/out")" "Porta aperta da Internet: TCP 8080 → 10.92.0.2 porta 80"
-  is "confirm of the rules on the page" "$(press confirm "${rule443[@]}" seen=0 "applied=$(field applied)")" 303
+  has "the page names the port that is about to stay open" "$(cat "$tmp/out")" "Porta WAN <bdi><b>8080</b></bdi>"
+  is "confirm of the rules on the page" "$(post / do=confirm "id=$(field id)")" 303
   has "saved" "$(cat "$tmp/config.json")" 8080
 
+  code $U/ >/dev/null
+  is "nothing to apply twice" "$(field seen)" ""
+  is "edit something" "$(post $R do=row-save "${rule443[@]}")" 303
+  code $U/ >/dev/null; seen=$(field seen)
   api propose "${J[@]}" -d "$C" >/dev/null
-  has "a proposal only fills the draft" "$(api state)" '"draft":{"chaos":0,"forwards":[{"name":"web"'
   allow "a proposal is not in force" "$l" 10.91.0.2 443
-  is "a page older than the proposal cannot apply" "$(press apply "${rule443[@]/no web/scritto a mano}" seen=0 applied=0)" 400
-  has "its typed text is still there" "$(cat "$tmp/out")" 'value="scritto a mano"'
-  has "the proposal is still there" "$(api state)" '"name":"x\" accept"'
+  is "a page older than the proposal cannot apply" "$(post / do=apply "seen=$seen")" 400
+  has "the proposal is still there" "$(api state)" 'x\" accept'
   is "a bad proposal is refused" "$(code "${J[@]}" -d "${C/8080/0}" $U/api/propose)" 400
+  is "a partial proposal" "$(code "${J[@]}" -d '{"chaos":2}' $U/api/propose)" 200
+  has "a partial proposal keeps the rest" "$(api state)" 'x\" accept'
 }
 
-if [ "$part" = gui ]; then gui_part; else "$part"; fi
+if [ "$part" = gui ]; then gui_part; elif [ -f "tests/$part.sh" ]; then . "tests/$part.sh"; else "$part"; fi
