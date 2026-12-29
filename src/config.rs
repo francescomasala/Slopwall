@@ -476,7 +476,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
 }
 
 /// A row with every field present and canonical. `at` says where, for the errors.
-fn clean_row(sec: &Section, row: &Value, at: &str) -> Result<Value, String> {
+pub fn clean_row(sec: &Section, row: &Value, at: &str) -> Result<Value, String> {
     let row = row.as_object().ok_or(format!("{at}: serve un oggetto JSON"))?;
     let mut out = Map::new();
     for f in sec.fields {

@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, section}, engine::{Engine, View, tag}, memes, pages};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock};
@@ -456,6 +456,8 @@ fn typed_row(fields: &[&Field], form: &Pairs) -> Map<String, Value> {
 
 fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
     let row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
+    // The way the draft keeps it, or a second click would not find what the first one left.
+    let row = clean_row(sec, &row, "").unwrap_or(row);
     let (n, seen) = (get(form, "row"), get(form, "seen"));
     cx.e.change(|draft| {
         let list = draft[sec.key].as_array_mut().unwrap();

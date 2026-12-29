@@ -8,3 +8,9 @@ done
 
 is "a line break in the address" "$(post "$R?iface=lan%0d%0aX-Evil:1" do=row-save "${rule443[@]}")" 303
 is "it still leads back to the list" "$(code -D "$tmp/head" -H "Origin: $U" -d "do=$(code $U$R >/dev/null; button off)" "$U$R?iface=lan%26edit=new"; grep -i '^location' "$tmp/head" | tr -d '\r')" "303location: $R"
+
+api propose "${J[@]}" -d '{"rules":[]}' >/dev/null
+for _ in 1 2; do is "a double click, with spaces and a network that gets tidied" "$(post $R do=row-save "${rule443[@]/dst=10.91.0.2/dst= 10.91.0.2/24}")" 303; done
+is "adds it once" "$(api state | jq '.draft.rules | length')" 1
+code "$U$R?edit=0" >/dev/null; seen=$(grep -o 'name="seen" value="[^"]*' "$tmp/out" | tail -1 | sed 's/.*"//')
+for _ in 1 2; do is "the same for an edit" "$(post $R do=row-save row=0 "seen=$seen" on=on "name=altro nome " action=drop iface=lan proto=tcp dst=10.91.0.2 port=443)" 303; done
