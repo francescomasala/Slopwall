@@ -52,7 +52,7 @@ hasnt "log: an unknown unit is not passed on" "$(cat "$tmp/asked")" "vacuum"
 see /system/log/boot >/dev/null; has "boot log: this boot" "$(tail -1 "$tmp/asked")" "-b"
 touch "$tmp/nojournal"; has "log: an unreadable journal says what to do" "$(see /system/log/general)" "sudo journalctl -n 20"
 
-has "activity: finds the daemon" "$(see /system/diag/activity)" "<bdi>slopwall</bdi>"
+is "activity: twelve rows by CPU and twelve by memory" "$(see /system/diag/activity | grep -o '<td><bdi>' | wc -l)" 24
 has "sysctl: value of now" "$(see /system/settings/sysctl)" "<code>net.ipv4.tcp_syncookies</code></td><td><b>$(ip netns exec "$f" cat /proc/sys/net/ipv4/tcp_syncookies)</b>"
 page=$(see /system/access)
 has "access: who you are" "$page" "<b>root</b> (sei tu)"

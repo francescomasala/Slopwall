@@ -232,17 +232,17 @@ pub fn services_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 
 // ---------------------------------------------------------------- Attività
 
-/// Name, CPU ticks used so far and memory of every process.
+/// Name, CPU ticks used so far and memory, out of /proc/PID/stat.
+fn stat(line: &str) -> Option<(String, u64, u64)> {
+    // The name is in parentheses and may contain anything, parentheses too.
+    let (name, rest) = (line.get(line.find('(')? + 1..line.rfind(')')?)?, line.get(line.rfind(')')? + 2..)?);
+    let f: Vec<u64> = rest.split(' ').map(|n| n.parse().unwrap_or(0)).collect();
+    // Pages are 4 kB on x86.
+    Some((name.into(), f.get(11)? + f.get(12)?, f.get(21)? * 4096))
+}
+
 fn processes() -> HashMap<u32, (String, u64, u64)> {
-    fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|d| {
-        let pid = d.file_name().to_str()?.parse().ok()?;
-        let stat = String::from_utf8_lossy(&fs::read(d.path().join("stat")).ok()?).into_owned();
-        // The name is in parentheses and may contain anything, parentheses too.
-        let (name, rest) = (stat.get(stat.find('(')? + 1..stat.rfind(')')?)?, stat.get(stat.rfind(')')? + 2..)?);
-        let f: Vec<u64> = rest.split(' ').map(|n| n.parse().unwrap_or(0)).collect();
-        // Pages are 4 kB on x86.
-        Some((pid, (name.to_string(), f.get(11)? + f.get(12)?, f.get(21)? * 4096)))
-    }).collect()
+    fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|d| Some((d.file_name().to_str()?.parse().ok()?, stat(&read(d.path().join("stat")))?))).collect()
 }
 
 fn ticks() -> (u64, usize) {
@@ -442,4 +442,17 @@ pub fn off(cx: &Ctx) -> Html {
 
 pub fn off_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     sure(form).map(|()| later(cx, "Spegnimento del firewall", &["systemctl", "poweroff"]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processes_with_odd_names_are_read() {
+        let line = "42 (a) b (c) S 1 42 42 0 -1 4194304 85 0 0 0 7 5 0 0 20 0 1 0 478403 2928640 3 18446744073709551615 1 1";
+        assert_eq!(stat(line), Some(("a) b (c".into(), 12, 12288)));
+        assert_eq!(stat(""), None);
+        assert!(processes()[&std::process::id()].2 > 0);
+    }
 }
