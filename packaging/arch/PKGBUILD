@@ -35,6 +35,7 @@ package() {
   install -Dm755 -t "$pkgdir/usr/lib/slopwall" closed
   install -Dm644 -t "$pkgdir/usr/lib/systemd/system" slopwall-{load,gui,dns,suricata}.service
   install -Dm644 modules.conf "$pkgdir/usr/lib/modules-load.d/slopwall.conf"
+  install -Dm644 tmpfiles.conf "$pkgdir/usr/lib/tmpfiles.d/slopwall.conf"
   install -Dm644 -t "$pkgdir/etc/slopwall" settings.json
   install -Dm644 -t "$pkgdir/usr/share/doc/slopwall" ../../docs/omarchy.md
 }

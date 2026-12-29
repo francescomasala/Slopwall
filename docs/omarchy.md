@@ -24,7 +24,7 @@ makepkg -si
 
 Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CAMBIAMI, i servizi non partono e la rete resta com'è.
 
-1. **Schede.** `sudoedit /etc/slopwall/settings.json`: al posto di CAMBIAMI i nomi veri, tre nomi diversi.
+1. **Schede.** `sudoedit /etc/slopwall/settings.json`: al posto di CAMBIAMI i nomi veri, tre nomi diversi. In `initial` ci sono gli indirizzi che il DHCP dà ai dispositivi: devono stare nella rete della LAN, quella del punto 2. Vale finché non confermi la prima configurazione; da lì in poi si cambia nella GUI, in Servizi: DNS e DHCP: Intervalli DHCP.
 
 2. **Indirizzi.** Omarchy usa NetworkManager. La WAN resta com'è. Per le altre due (qui `enp2s0` e `enp3s0`):
 
@@ -78,10 +78,14 @@ Per l'agente AI (facoltativo) la chiave sta in `/etc/credstore/slopwall.api-key`
 Facoltativa: guarda dentro il traffico che le regole hanno già fatto passare. Sta nell'AUR, e il nome conta:
 
 ```sh
-yay -S suricata-nfqueue
+git clone https://aur.archlinux.org/suricata-nfqueue.git && cd suricata-nfqueue
+sed -i 's/suricata-lua-sys-\*/suricata-lua-sys*/' PKGBUILD
+makepkg -si
 ```
 
-Il pacchetto che si chiama solo `suricata` è compilato senza NFQUEUE, la coda da cui slopwall le passa i pacchetti, e non parte. Se yay chiede di importare una chiave PGP, è quella con cui gli autori di Suricata firmano i sorgenti: accettala solo se è `B36FDAF2607E10E8FFA89E5E2BA9C98CCDF1E93A` ([la loro pagina](https://docs.suricata.io/en/latest/verifying-source-files.html)).
+La riga con `sed` serve alla versione 8.0.7-1: con cargo 1.101 cerca un file nella cartella vecchia e si ferma con «vendored liblua.a not found». Se la ricetta è già stata corretta non cambia niente, e va bene anche `yay -S suricata-nfqueue`.
+
+Il pacchetto che si chiama solo `suricata` è compilato senza NFQUEUE, la coda da cui slopwall le passa i pacchetti, e non parte. Se makepkg dice che non conosce una chiave PGP, è quella con cui gli autori di Suricata firmano i sorgenti: importala con `gpg --recv-keys B36FDAF2607E10E8FFA89E5E2BA9C98CCDF1E93A` solo se il numero è proprio questo ([la loro pagina](https://docs.suricata.io/en/latest/verifying-source-files.html)).
 
 Poi si accende dalla GUI, in Servizi: Suricata: Amministrazione. Il servizio è `slopwall-suricata`, e lo accende e lo spegne slopwall. `suricata.service`, che arriva con il pacchetto, resta spento.
 

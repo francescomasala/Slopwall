@@ -3,5 +3,8 @@
   "lan": "CAMBIAMI: scheda verso i tuoi dispositivi, per esempio enp2s0",
   "mgmt": "CAMBIAMI: scheda da cui entri in SSH, per esempio enp3s0",
   "leases": "/var/lib/slopwall-dns/dnsmasq.leases",
+  "initial": {
+    "dhcp": [{ "iface": "lan", "from": "192.168.10.100", "to": "192.168.10.200" }]
+  },
   "model": "claude-sonnet-5-6"
 }
