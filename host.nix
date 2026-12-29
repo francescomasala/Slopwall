@@ -7,7 +7,7 @@
 #   systemctl restart slopwall-gui
 { lib, ... }:
 {
-  imports = [ ./slopwall.nix ];
+  imports = [ ./slopwall.nix ]; # not needed next to the flake's nixosModules.default
 
   services.slopwall = {
     enable = true;
