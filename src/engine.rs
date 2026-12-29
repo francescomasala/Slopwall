@@ -139,15 +139,22 @@ impl Engine {
         let mut st = self.lock();
         let now = nft::schedules(st.running());
         let mut gone = None;
-        // A `nft flush ruleset` by someone else takes our rules away too.
-        if now != st.schedules || nft::hits().is_err() {
+        // A `nft flush ruleset` by someone else takes our rules away too, and whoever takes over Suricata may slip one in.
+        let intact = nft::intact();
+        if now != st.schedules || !intact {
             match nft::activate(st.running(), &self.settings) {
-                Ok(()) => st.schedules = now,
+                Ok(()) => {
+                    st.schedules = now;
+                    if !intact { audit::log("sistema", "Le regole nel kernel non erano più quelle della configurazione: rimesse a posto") }
+                }
                 Err(e) => gone = Some(format!("Regole non caricate: {e}")),
             }
         }
         st.problems = parts(st.running(), &self.settings);
         st.problems.extend(gone);
+        if let Some(left) = health::disk().map(|(used, whole)| whole - used).filter(|left| *left < health::ROOM) {
+            st.problems.push(format!("Disco quasi pieno: restano {} MB. Quando finiscono non si può più confermare niente", (left / 1e6) as u64));
+        }
     }
 
     /// Loads the running rules again, for lists that were just downloaded.
@@ -200,18 +207,25 @@ impl Engine {
         st.unchanged(seen)?;
         let cfg = st.draft.clone();
         cfg.fits(&self.settings)?;
+        suricata::consider(&cfg, st.running())?;
         // Read before the rules go in: one that changes from here on is for the next round of `tend`.
         let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
-        let wrong = parts(&cfg, &self.settings);
-        // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
-        if wrong.iter().any(|w| !st.problems.contains(w)) {
-            self.back_to(st.running());
-            return Err(wrong.join(". "));
+        let mut known = vec![];
+        for (name, part) in PARTS {
+            if let Err(e) = part(&cfg, &self.settings) {
+                let e = format!("{name}: {e}");
+                // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
+                if !st.problems.contains(&e) {
+                    self.back_to(st.running());
+                    return Err(e);
+                }
+                known.push(e);
+            }
         }
         st.applies += 1;
         let id = st.applies;
-        (st.schedules, st.problems) = (schedules, wrong);
+        (st.schedules, st.problems) = (schedules, known);
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
@@ -327,7 +341,7 @@ impl Engine {
 
     /// The names are written by the devices: untrusted text, not always UTF-8.
     pub fn leases(&self) -> Vec<Value> {
-        String::from_utf8_lossy(&fs::read(&self.settings.leases).unwrap_or_default()).lines()
+        sys::glance(self.settings.leases.as_ref(), 10_000_000).lines()
             .filter_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
                 [until, mac, ip, name, ..] if until != "duid" => Some(json!({"mac": mac, "ip": ip, "name": if name == "*" { "" } else { name }, "until": until.parse::<u64>().unwrap_or(0)})),
                 _ => None,

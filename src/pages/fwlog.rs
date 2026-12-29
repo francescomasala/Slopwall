@@ -30,7 +30,7 @@ pub fn live(cx: &Ctx) -> Html {
             label { "Testo " input name="text" value=(q("text")) size="12" autocomplete="off"; }
             span { button.main { "Filtra" } " " a.button href=(cx.path) { "Togli i filtri" } }
         }
-        iframe.live.h-l src={ "/live/log?" (query) } title="Registro del firewall, dal vivo" tabindex="-1" {}
+        iframe.live.h-l src={ "/live/log?" (query) } title="Registro del firewall, dal vivo" {}
         p.hint { "Qui finiscono le regole con «Registra» acceso e, se lo dicono le " a href="/firewall/settings" { "impostazioni" } ", i blocchi automatici da Internet: al massimo 50 al secondo per regola. In memoria restano le ultime 2.000 righe, un riavvio le cancella: per tenerle serve un " a href="/system/settings/syslog" { "log remoto" } "." }
         p.hint { "L'ultima colonna è inventata di sana pianta. Le altre no." }
     } }

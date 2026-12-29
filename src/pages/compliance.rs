@@ -1,5 +1,5 @@
 //! Evidence for some controls of ISO/IEC 27001:2022, Annex A. It checks this machine now, not the organisation, and it certifies nothing.
-use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, suricata, sys};
+use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, rulesets, suricata, sys};
 use maud::{Html, html};
 use std::{fs, net::TcpStream, path::Path, sync::mpsc, thread, time::Duration};
 
@@ -142,15 +142,23 @@ fn checks(cx: &Ctx) -> Vec<Check> {
     });
     let look = suricata::stats();
     let (looks, rules) = (c.suricata.on && look.running, look.loaded);
+    // Each collection that is on, with the age of the copy in use: its rules count only if there is one.
+    let sets: Vec<_> = c.rulesets.iter().filter(|r| r.on).map(|r| (r.action, rulesets::info(&r.url).age)).collect();
+    let missing = sets.iter().filter(|s| s.1.is_none()).count();
     check("8.16", "Ispezione del traffico", match c.suricata.on {
         false => warn("Suricata è spento: nessuno guarda dentro il traffico."),
         _ if !looks => bad("Suricata è acceso nella configurazione ma non gira: il traffico passa senza ispezione."),
         _ if rules == 0 => bad("Suricata gira ma non risulta nessuna regola caricata: non riconosce niente."),
-        _ => good(format!("Suricata gira in modalità {}. Regole caricate: {rules}. Il traffico cifrato non lo legge.", c.suricata.mode.to_string().to_uppercase())),
+        _ if missing == sets.len() => warn("Suricata gira, ma senza nemmeno una raccolta: riconosce solo quello che descrivono le firme di slopwall e le vostre."),
+        _ if missing > 0 => warn(format!("Suricata gira, ma mancano raccolte accese e mai scaricate: {missing} su {}.", sets.len())),
+        _ => match sets.iter().filter_map(|s| s.1).max() {
+            Some(old) if old > (7 * DAY).max(u64::from(c.suricata.hours) * 7200) => warn(format!("Suricata gira, ma una raccolta è vecchia di {}: non conosce le minacce più recenti.", ago(old))),
+            _ => good(format!("Suricata gira in modalità {}. Regole caricate: {rules}. Il traffico cifrato non lo legge.", c.suricata.mode.to_string().to_uppercase())),
+        },
     });
     // Never "ok": this is no antivirus, whatever is on.
     check("8.7", "Malware nel traffico", {
-        let drops = c.rulesets.iter().filter(|r| r.on && r.action == OnMatch::Drop).count();
+        let drops = sets.iter().filter(|s| s.0 == OnMatch::Drop && s.1.is_some()).count();
         let does = match (looks && rules > 0, c.suricata.mode, drops) {
             (false, ..) => "Niente cerca malware nel traffico".to_string(),
             (_, Ids::Ips, 1..) => format!("Suricata scarta il traffico riconosciuto dalle raccolte su «Blocca» ({drops})"),

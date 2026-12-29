@@ -129,7 +129,13 @@ fn update(e: &Engine, all: bool) -> Result<String, String> {
         let done = rulesets::fetch(&v.running, all);
         // Also after a failure: the other collections may have changed.
         e.refresh_suricata()?;
-        audit::log("sistema", &format!("Suricata: {}", done.as_ref().unwrap_or_else(|e| e)));
+        // Not the same line again every few minutes when a list is gone: this log tells who did what.
+        static SAID: Mutex<String> = Mutex::new(String::new());
+        let said = done.clone().unwrap_or_else(|e| e);
+        if *SAID.lock().unwrap() != said {
+            audit::log("sistema", &format!("Suricata: {said}"));
+            *SAID.lock().unwrap() = said;
+        }
         done.map(|said| format!(". {said}"))
     } else { Ok(String::new()) };
     lists::keep(&[&v.active, &v.running, &v.draft].into_iter().flat_map(|c| wanted(c).into_iter().map(|l| l.0).chain(c.rulesets.iter().map(|r| r.url.to_string()))).collect::<Vec<_>>());

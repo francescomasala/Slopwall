@@ -1,7 +1,7 @@
 //! DNS and DHCP: writes the config of dnsmasq and keeps its unit in the right state.
 use crate::{config::{Config, Host, Net, Settings}, engine::{state_dir, tag}, lists, sys};
 use serde_json::json;
-use std::{collections::{BTreeMap, BTreeSet, HashSet}, fmt::Write, fs, iter, net::{Ipv4Addr, UdpSocket}, path::{Path, PathBuf}, sync::Mutex, thread, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, fmt::Write, fs, iter, net::{Ipv4Addr, UdpSocket}, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}, sync::Mutex, thread, time::Duration};
 
 const UNIT: &str = "slopwall-dns.service";
 const LOG_MAX: u64 = 10_000_000;
@@ -197,9 +197,14 @@ fn trim(cfg: &Config, s: &Settings) {
     let [old, new] = logs(s);
     if !cfg.dns.log {
         let _ = (fs::remove_file(old), fs::remove_file(new));
-    } else if fs::metadata(&new).is_ok_and(|m| m.len() > LOG_MAX) && fs::copy(&new, old).is_ok() {
-        // dnsmasq appends, so it goes on from the start of the emptied file.
-        let _ = fs::OpenOptions::new().write(true).open(new).and_then(|f| f.set_len(0));
+    } else if let Ok(mut from) = sys::peek(&new) && from.metadata().is_ok_and(|m| m.len() > LOG_MAX) {
+        // dnsmasq may write in this folder and we are root: never through a link that it left here.
+        let _ = fs::remove_file(&old);
+        let copied = fs::OpenOptions::new().write(true).create_new(true).open(old).and_then(|mut to| std::io::copy(&mut from, &mut to));
+        if copied.is_ok() {
+            // It appends, so it goes on from the start of the emptied file.
+            let _ = fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW).open(new).and_then(|f| f.set_len(0));
+        }
     }
 }
 

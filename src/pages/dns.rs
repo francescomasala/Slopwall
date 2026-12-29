@@ -35,7 +35,7 @@ pub fn report(cx: &Ctx) -> Html {
         } };
     }
     let files = dns::logs(&cx.e.settings);
-    let text: String = files.iter().map(|f| String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).into_owned()).collect();
+    let text: String = files.iter().map(|f| sys::glance(f, 50_000_000)).collect();
     let [names, clients, refused] = read_log(&text, &cfg.dns.domain);
     let known = known(&cx.e);
     let rows = |top: &Top| top.iter().take(20).map(|(k, n)| vec![html! { bdi { (k) } }, html! { (num(*n)) }]).collect::<Vec<_>>();

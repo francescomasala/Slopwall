@@ -31,7 +31,8 @@ let
     ProtectHome = true;
     PrivateTmp = true;
   };
-  # For the two programs that read what strangers send.
+  # For the two programs that read what strangers send. Hidden: the journal, which the group wheel may read, and the Nix daemon,
+  # which builds for anybody.
   sandbox = hardening // {
     PrivateDevices = true;
     ProtectControlGroups = true;
@@ -39,7 +40,8 @@ let
     ProtectKernelTunables = true;
     RestrictNamespaces = true;
     LockPersonality = true;
-    SystemCallFilter = "@system-service";
+    SystemCallFilter = [ "@system-service" ];
+    TemporaryFileSystem = [ "/nix/var:ro" "/var/log:ro" ];
   };
   common = {
     # What the pages call by bare name.
@@ -161,7 +163,7 @@ in
         UMask = "0007";
         RuntimeDirectory = "slopwall";
         RuntimeDirectoryMode = "0750";
-        OOMPolicy = "continue"; # without memory it is the test of Suricata's rules that dies, not the GUI
+        OOMPolicy = "continue"; # a command that dies for want of memory does not take the GUI along
         ReadWritePaths = [ dnsDir ]; # rotates the DNS log
       };
     };
@@ -200,22 +202,26 @@ in
         ExecStart = "${lib.getExe' pkgs.suricata "suricata"} -c ${suricataDir}/suricata.yaml -q 40 -q 41 -q 42 -q 43";
         Restart = "on-failure";
         RestartSec = 10;
-        # A user of its own that sees this folder and nothing else of slopwall. The empty /run hides the GUI and D-Bus,
+        # A user of its own that sees this folder and nothing else of slopwall, except what CAP_NET_ADMIN shows. The empty /run hides the GUI and D-Bus,
         # which the group could open: it is there to share files and the command socket with the daemon.
         DynamicUser = true;
         Group = "wheel";
         UMask = "0007";
-        TemporaryFileSystem = [ "/run:ro" "/var/lib/slopwall:ro" ];
+        TemporaryFileSystem = sandbox.TemporaryFileSystem ++ [ "/run:ro" "/var/lib/slopwall:ro" ];
         BindReadOnlyPaths = [ suricataDir ];
         BindPaths = [ "${suricataDir}/run" ]; # alerts and command socket
         AmbientCapabilities = "CAP_NET_ADMIN"; # NFQUEUE
         CapabilityBoundingSet = "CAP_NET_ADMIN";
         RestrictAddressFamilies = "AF_NETLINK AF_UNIX";
+        # It has nobody to talk to. io_uring would open connections behind the back of the line above.
+        IPAddressDeny = "any";
+        SystemCallFilter = sandbox.SystemCallFilter ++ [ "~io_uring_setup io_uring_enter io_uring_register" ];
         # The firewall comes first: never the last quarter of the RAM, never swapped, first to die, last to get a core.
         # Not less: while it reloads it holds the old rules and the new ones.
         MemoryMax = "75%";
         MemorySwapMax = 0;
         OOMScoreAdjust = 1000;
+        CoredumpFilter = "elf-headers"; # the packets wait until the last byte of a dump is written
         Nice = 10;
       };
     };

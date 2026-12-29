@@ -131,9 +131,14 @@ checked_text! {
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
 }
 
+/// Characters that a rule may not have: they break the line, or show it to a person in another order.
+pub fn odd(c: char) -> bool {
+    c.is_control() && c != '\t' || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 checked_text! {
     /// One Suricata rule. It only ever goes into a rules file, and Suricata checks the rest.
-    Sig: |s| s.len() <= rulesets::MAX_RULE && s.bytes().all(|b| (32..127).contains(&b)) && ["alert ", "drop ", "reject ", "pass "].iter().any(|a| s.starts_with(a)) && s.ends_with(')') && s.contains("sid:");
+    Sig: |s| s.len() <= rulesets::MAX_RULE && !s.contains(odd) && ["alert ", "drop ", "reject ", "pass "].iter().any(|a| s.starts_with(a)) && s.ends_with(')') && s.contains("sid:");
 }
 
 /// Source or destination of a rule.
@@ -399,9 +404,9 @@ pub const SECTIONS: &[Section] = &[
         f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
     ] },
     Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
-        f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 2,5 GB di RAM"),
+        f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 3 GB di RAM"),
         f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
-        f("zones", "Cosa guarda", Kind::Pick(&[("wan", "Il traffico con Internet"), ("all", "Anche quello tra le reti interne")]), "wan", "Management non viene mai guardata"),
+        f("zones", "Cosa guarda", Kind::Pick(&[("wan", "Il traffico con Internet e le domande al DNS"), ("all", "Anche quello tra le reti interne")]), "wan", "Management non viene mai guardata"),
         f("hours", "Aggiorna le raccolte ogni (ore)", Kind::Num(1, 720), "24", ""),
     ] },
     Section { key: "rulesets", title: "Servizi: Suricata: Raccolte", one: "raccolta", cols: &["url", "action"], fields: &[
@@ -485,11 +490,8 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Host | Kind::OptHost => typed::<Host>(&s.to_ascii_lowercase(), "serve un nome tipo nas.lan")?,
         Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
-        Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://")?,
-        Kind::Sig => match rulesets::forbidden(s) {
-            Some(what) => return Err(format!("«{what}» qui non si può usare: una regola avvisa, scarta o lascia stare, non cambia i pacchetti e non lancia programmi")),
-            None => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
-        },
+        Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://, o con http:// se ti fidi di tutta la strada")?,
+        Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
             let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();

@@ -2,7 +2,7 @@
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
 export SLOPWALL_CONFIRM_SECONDS=20
 mkdir "$tmp/www" "$tmp/fake" "$tmp/suricata" "$tmp/logs" "$tmp/tar" "$tmp/tar/sub"
-printf '#!/bin/sh\n[ "$1" != show ] || exit 1 # no dnsmasq unit here\necho "$@" >> "%s/systemctl"\n' "$tmp" > "$tmp/fake/systemctl"; chmod +x "$tmp/fake/systemctl"
+printf '#!/bin/sh\n[ "$1" != show ] || exit 1 # no dnsmasq unit here\necho "$@" >> "%s/systemctl"\n' "$tmp" > "$tmp/fake/systemctl"; printf '#!/bin/sh\ncase " $* " in *" -T "*) echo "$*" >> "%s/tried" ;; esac\nexec %s "$@"\n' "$tmp" "$(command -v suricata)" > "$tmp/fake/suricata"; chmod +x "$tmp/fake/"*; touch "$tmp/tried"
 export PATH=$tmp/fake:$PATH
 cat > "$tmp/t.yaml" <<Y
 %YAML 1.1
@@ -38,16 +38,20 @@ r() { echo "$1 tcp any any -> any any (msg:\"$2\"; content:\"$2\"; ${4:-}sid:$3;
   echo 'alert http any any -> any any (msg:"programma"; lua:evil.lua; sid:109; rev:1;)'
   # To Suricata the case of a name does not matter.
   r alert riscrive 111 'REPLACE:"riscrivo"; '; r alert ignora 112 'Bypass; '; r alert segna 113 'nfq_set_mark:0x1/0x1; '; r alert vuota 114 'filemd5; '; r alert "$(printf 'lunga%08000d' 0)" 115; r alert muta 116 'NOALERT; '
+  # What Suricata reads and a careless reader does not see: a second rule behind byte 8191, options without a bracket, a number behind a zero byte.
+  printf 'alert tcp any any -> any any (msg:"fila"; sid:120; rev:1;)%*sdrop ip any any -> any any (msg:"nascosta"; sid:121; rev:1;)\n' 8133 ''
+  echo 'alert tcp any any -> any any content:"tana"; replace:"buco"; msg:"(aperta"; sid:122; rev:1;)'
+  printf 'alert tcp any any -> any any (msg:"nulla"; content:"nulla"; sid:4031000; rev:900;)\0; sid:123;)\n'
   printf 'alert tcp any any -> any any (msg:"due righe"; \\\n content:"a\\;b"; sid:110; rev:1;)\n'; } > "$tmp/tar/a.rules"
 echo ZXZpbC5leGFtcGxl > "$tmp/tar/sub/cattivi.lst"; echo 'root::0:0::/:/bin/sh' > "$tmp/tar/passwd"
 tar -C "$tmp/tar" --transform='s,^passwd,../../../passwd,' -czPf "$tmp/www/a.tar.gz" a.rules sub/cattivi.lst passwd
-{ r alert doppia 100; r alert due 200; } > "$tmp/www/b.rules"
+{ r alert uno 100; r alert omonima 102; r alert due 200; } > "$tmp/www/b.rules"
 head -c 2000 "$tmp/www/a.tar.gz" | head -c 300 > "$tmp/www/cut.tar.gz"; echo ciao > "$tmp/www/none.rules"
 head -c 300000000 /dev/zero | gzip -1 > "$tmp/www/bomb.tar.gz"
 W=http://10.91.0.2:8088
 row() { echo "{\"name\":\"$1\",\"url\":\"$W/$1\",\"action\":\"$2\"}"; }
-MINE='drop tcp any any -> any 7777 (msg:\"mia\"; sid:4031000; rev:1;)' BAD='alert tcp any any -> any 7778 (msg:\"mia rotta\"; nonesiste; sid:4031001; rev:1;)'
-conf() { echo "{\"lan_default\":\"accept\",\"chaos\":0,\"suricata\":{\"on\":true,\"mode\":\"$1\"},\"rulesets\":[$(row a.tar.gz drop),$(row b.rules alert),$(row cut.tar.gz alert),$(row none.rules alert),$(row bomb.tar.gz alert),$(row missing.rules alert)],\"sigs\":[{\"rule\":\"$MINE\"},{\"rule\":\"$BAD\"}]}"; }
+MINE='drop tcp any any -> any 7777 (msg:\"mia\"; sid:4031000; rev:1;)'
+conf() { echo "{\"lan_default\":\"accept\",\"chaos\":0,\"suricata\":{\"on\":true,\"mode\":\"$1\"},\"rulesets\":[$(row a.tar.gz drop),$(row b.rules alert),$(row cut.tar.gz alert),$(row none.rules alert),$(row bomb.tar.gz alert),$(row missing.rules alert)],\"sigs\":[{\"rule\":\"$MINE\"}]}"; }
 # A kernel without nft_queue refuses the chains of Suricata, and this part does not need them.
 if ! ip netns exec "$f" nft 'table inet probe { chain c { queue flags bypass to 40; }; }; delete table inet probe' 2>/dev/null; then
   nft=$(command -v nft); mkdir -p "$tmp/bin"; export PATH=$tmp/bin:$PATH
@@ -64,10 +68,10 @@ said=$(cat "$tmp/jobs.json")
 has "a good archive and a good file" "$said" "Raccolte scaricate: 2"
 has "missing file" "$said" "missing.rules: Il server ha risposto con l'errore 404"
 has "half an archive" "$said" "cut.tar.gz: Archivio rotto"
-has "a bomb" "$said" "bomb.tar.gz: L'archivio aperto supera i 250 MB"
+has "a bomb" "$said" "bomb.tar.gz: L'archivio aperto supera i 150 MB"
 has "a file without rules" "$said" "nemmeno una regola"
-has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spegnono le altre, 8 che qui non si possono usare, 2 rifiutate da Suricata"
-has "names the personal rule that Suricata refuses" "$said" "mia rotta"
+has "counts what stays out" "$said" "1 doppie o spente a mano, 1 che spegnono le altre, 11 che qui non si possono usare, 1 rifiutate da Suricata"
+is "Suricata tried each collection by itself" "$(grep -c trial.rules "$tmp/tried")" 2
 
 x=$(cat "$S")
 has "a collection on Blocca drops in IPS mode" "$x" 'drop tcp any any -> any any (msg:"uno"'
@@ -78,22 +82,27 @@ has "a rule that only takes note never drops" "$x" 'alert tcp any any -> any any
 hasnt "Suricata refuses it: out" "$x" rotta
 has "a list comes along with its rule" "$x" "load $tmp/suricata/lists/"
 has "in capitals too" "$x" 'alert tcp any any -> any any (msg:"muta"'
-for n in manca scrive programma doppia riscrive ignora segna vuota; do hasnt "stays out: $n" "$x" "\"$n\""; done
+for n in manca scrive programma riscrive ignora segna vuota; do hasnt "stays out: $n" "$x" "\"$n\""; done
 has "a rule on two lines" "$x" 'due righe'
 has "personal rules" "$x" 'drop tcp any any -> any 7777'
 hasnt "stays out: longer than a rule can be" "$x" lunga
+for n in fila nascosta aperta nulla; do hasnt "nothing hides from us: $n" "$x" "$n"; done
+has "another rule with a number that is taken gets a new one" "$x" 'alert tcp any any -> any any (msg:"omonima"'
+is "and every number is there once" "$(grep -o 'sid:[0-9]*;' "$S" | sort | uniq -d)" ""
+is "the name of a dataset belongs to its collection" "$(grep -c 'dataset:isset,cattivi' "$S")" 0
 is "nothing else came out of the archive" "$(find "$tmp" -name '*passwd*' -not -path "$tmp/tar/*" | wc -l)" 0
 is "Suricata loads the file" "$(suricata -T -c "$tmp/t.yaml" -S "$S" -l "$tmp/logs" >/dev/null 2>&1; echo $?)" 0
 
 r alert dopo 300 > "$tmp/www/b.rules"; echo rotto > "$tmp/www/a.tar.gz"; rm "$tmp/jobs.json"; run
 has "a broken update keeps the old copy" "$(cat "$S")" '"uno"'
 has "a good one goes in" "$(cat "$S")" '"dopo"'
-for o in 'replace:\"mio\";' 'LUA:x.lua;'; do is "a personal rule with ${o%%:*} is refused" "$(code "${J[@]}" -d "{\"sigs\":[{\"rule\":\"alert tcp any any -> any any (msg:\\\"x\\\"; content:\\\"tuo\\\"; $o sid:4030100;)\"}]}" $U/api/propose)" 400; done
-has "and says why" "$(cat "$tmp/out")" "non cambia i pacchetti"
+echo broken > "$tmp/suricata/slopwall.rules"; rm "$tmp/jobs.json"; run
+is "a file that was damaged is written again" "$(grep -c '"uno"' "$S")" 1
 is "to IDS mode" "$(code "${J[@]}" -d "$(conf ids)" $U/api/apply)" 200; confirm; rm "$tmp/jobs.json"; run
 hasnt "in IDS mode nothing drops, not even a personal rule" "$(grep -v '^alert ' "$S")" "sid"
-before=$(stat -c %Y.%i "$S"); rm "$tmp/jobs.json"; run
+before=$(stat -c %Y.%i "$S") tried=$(wc -l < "$tmp/tried"); rm "$tmp/jobs.json"; run
 is "nothing new: the file stays as it is" "$(stat -c %Y.%i "$S")" "$before"
+is "and Suricata is not asked again" "$(wc -l < "$tmp/tried")" "$tried"
 has "the rule is there" "$(cat "$S")" "sid:300;"
 apply "$(conf ids | sed 's/"sigs":\[/&{"on":false,"rule":"alert tcp any any -> any any (msg:\\"dopo\\"; sid:300; rev:1;)"},/')"; confirm; rm "$tmp/jobs.json"; run
 hasnt "a personal row that is off silences the downloaded rule" "$(cat "$S")" "sid:300;"

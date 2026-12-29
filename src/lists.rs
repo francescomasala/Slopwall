@@ -21,6 +21,9 @@ pub struct Info {
     pub error: Option<String>,
     pub tried: u64,
     good: Option<u64>,
+    /// How often in a row it went wrong.
+    #[serde(default)]
+    fails: u32,
 }
 
 /// Where the last good copy of a download is.
@@ -49,8 +52,8 @@ pub fn info(url: &str) -> Info {
 
 /// Whether it is time to download it again.
 pub fn stale(i: &Info, hours: u64) -> bool {
-    // After a failure, for example with the WAN still down at boot, not hours but minutes.
-    let wait = if i.error.is_some() || i.age.is_none() { 300 } else { hours * 3600 };
+    // After a failure, for example with the WAN still down at boot, not hours but minutes. A list that is gone for good is asked less and less often.
+    let wait = if i.error.is_some() || i.age.is_none() { (300 << i.fails.saturating_sub(1).min(9)).min(hours * 3600) } else { hours * 3600 };
     !(i.tried..i.tried + wait).contains(&sys::now())
 }
 
@@ -110,6 +113,10 @@ pub fn fetch(url: &str, domains: bool) -> Result<bool, String> {
 pub fn fetch_if(url: &str, max: u64, check: impl Fn(&[u8]) -> Result<usize, String>) -> Result<bool, String> {
     let (path, mut i) = (file(url), info(url));
     i.tried = sys::now();
+    // Written before the list is read: one that takes this program down must not do it again right after the restart.
+    i.fails += 1;
+    let save = |i: &Info| fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path.with_extension("json"), &serde_json::to_vec(i).unwrap()));
+    let _ = save(&i);
     let done = download(url, max).and_then(|new| {
         if String::from_utf8_lossy(&new[..new.len().min(200)]).trim_start_matches('\u{feff}').trim_start().starts_with('<') {
             return Err("Il server ha risposto con una pagina web, non con una lista".into());
@@ -123,7 +130,10 @@ pub fn fetch_if(url: &str, max: u64, check: impl Fn(&[u8]) -> Result<usize, Stri
         Ok(changed)
     });
     i.error = done.clone().err();
-    let saved = fs::create_dir_all(path.parent().unwrap()).and_then(|()| sys::save(&path.with_extension("json"), &serde_json::to_vec(&i).unwrap()));
+    if done.is_ok() {
+        i.fails = 0;
+    }
+    let saved = save(&i);
     done.and_then(|changed| saved.map(|()| changed).map_err(|e| format!("{}: {e}", path.display())))
 }
 
@@ -145,6 +155,12 @@ mod tests {
     fn addresses_come_out_clean() {
         let got = parse_nets("# lista\n1.2.3.4\n 1.2.3.4 # due volte\n10.0.0.7/24 ; SBL1\n5.6.7.8\t3\r\n\n0.0.0.0/0\n128.0.0.0/1\n0.0.0.0\n0.0.0.0/8\n2001:db8::/32\n1.2.3.4/33\n1.2.3.4}; flush ruleset\n999.1.1.1\nciao\n9.0.0.0/8");
         assert_eq!(got.iter().map(|n| n.to_string()).collect::<Vec<_>>(), ["1.2.3.4", "5.6.7.8", "9.0.0.0/8", "10.0.0.0/24"]);
+    }
+
+    #[test]
+    fn a_list_that_is_gone_is_asked_less_often() {
+        let gone = |fails, ago| stale(&Info { error: Some("404".into()), tried: sys::now() - ago, fails, ..Info::default() }, 24);
+        assert_eq!([gone(1, 290), gone(1, 310), gone(4, 2300), gone(4, 2500), gone(99, 86000), gone(99, 86500)], [false, true, false, true, false, true]);
     }
 
     #[test]

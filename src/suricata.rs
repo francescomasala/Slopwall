@@ -1,8 +1,9 @@
-//! Suricata: looks inside the traffic that the rules already let through. It can only drop, never open.
-use crate::{config::{Config, Ids, Net, OnMatch, Settings}, engine::state_dir, rulesets, sys};
+//! Suricata: looks inside the traffic that the rules already let through. All we ask of it is to drop, never to open.
+//! The queue needs CAP_NET_ADMIN, and whoever took over the process could change the firewall with it and read the keys of WireGuard: see `Engine::tend`.
+use crate::{audit, config::{Config, Ids, Net, OnMatch, Settings}, engine::state_dir, health, rulesets, sys};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, os::unix::{fs::OpenOptionsExt, net::UnixStream}, path::{Path, PathBuf}, process::Output, sync::{Condvar, Mutex, MutexGuard}, thread, time::Duration};
+use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, os::{fd::FromRawFd, unix::{ffi::OsStrExt, net::UnixStream}}, path::{Path, PathBuf}, process::Output, sync::{Condvar, Mutex, MutexGuard, atomic::{AtomicU64, Ordering}}, thread, time::{Duration, Instant}};
 
 const UNIT: &str = "slopwall-suricata.service";
 /// The unit listens on the same ones: one for each core of the Xeon X3430.
@@ -12,6 +13,8 @@ const EVE_MAX: u64 = 20_000_000;
 
 /// A start that failed is tried again by itself after an hour: five tries with all the rules keep a core busy for a long time.
 const AGAIN: u64 = 3600;
+/// Seconds that all the rules may need on an old CPU, and then some.
+const PATIENCE: u32 = 1800;
 
 /// Everything that Suricata only reads.
 fn dir() -> PathBuf {
@@ -56,9 +59,13 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     let new = w.want.as_ref().is_none_or(|(old, _)| !same(old, cfg));
     w.want = Some((cfg.clone(), home));
     if cfg.suricata.on {
-        thread::spawn(rotate);
-        // The thread may need minutes before it gets there.
-        if w.busy { let_go(cfg)? }
+        thread::spawn(|| { rotate(); unstick() });
+    }
+    // The thread may need minutes before it gets there.
+    if w.busy && !cfg.suricata.on {
+        sys::run(&["systemctl", "stop", "--no-block", UNIT])?;
+    } else if w.busy {
+        let_go(cfg)?;
     }
     if w.busy && !new {
         return Ok(());
@@ -79,6 +86,11 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     }
     let (w, late) = DONE.wait_timeout_while(w, Duration::from_secs(4), |w| w.busy).unwrap();
     if late.timed_out() { Ok(()) } else { w.error.clone().map_or(Ok(()), Err) }
+}
+
+/// Whether rules are on their way in. With all the collections that takes longer than a trial.
+pub fn loading() -> bool {
+    work().busy
 }
 
 /// For a person who wants it started again: whatever it has loaded, and however often it failed.
@@ -107,13 +119,15 @@ fn gentler(old: &str, new: &str) -> bool {
 }
 
 /// Loading rules takes minutes. Until then what runs must not go on dropping what `cfg` lets pass, above all after a rollback: better nobody looks.
-fn let_go(cfg: &Config) -> Result<(), String> {
+/// True if it was stopped.
+fn let_go(cfg: &Config) -> Result<bool, String> {
     let marker = dir().join("drops");
-    if gentler(&fs::read_to_string(&marker).unwrap_or_default(), &drops(cfg)) {
+    let stop = gentler(&fs::read_to_string(&marker).unwrap_or_default(), &drops(cfg));
+    if stop {
         sys::run(&["systemctl", "stop", "--no-block", UNIT])?;
         let _ = (fs::remove_file(dir().join("loaded")), fs::remove_file(marker));
     }
-    Ok(())
+    Ok(stop)
 }
 
 fn phase(now: &'static str) {
@@ -126,94 +140,94 @@ fn unit(property: &str) -> Result<String, String> {
 
 fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     let (dir, io) = (dir(), |e: std::io::Error| format!("{}: {e}", dir().display()));
-    if cfg.suricata.on {
-        fs::create_dir_all(out()).map_err(io)?;
-        fs::write(dir.join("threshold.config"), "").map_err(io)?; // without it Suricata logs an error at every start
-        rulesets::compile(cfg)?;
-    }
     let now = match unit("ActiveState") {
         Ok(now) => now,
         // No systemd at all: a container, where there is no unit to start either.
-        Err(_) if !Path::new("/run/systemd/system").exists() => return Ok(()),
+        Err(_) if !Path::new("/run/systemd/system").exists() => return if cfg.suricata.on { rulesets::compile(cfg).map(drop) } else { Ok(()) },
         Err(e) => return Err(e),
     };
     if !cfg.suricata.on {
         return if ["inactive", "failed"].contains(&now.as_str()) { Ok(()) } else { sys::run(&["systemctl", "stop", UNIT]).map(drop) };
     }
-    let yaml = render(&dir, home);
-    // The key of the rules stands for the rules: 100 MB are a lot to read every 15 seconds.
-    let rules = fs::read(dir.join("compiled")).map_err(io)?;
+    fs::create_dir_all(out()).map_err(io)?;
+    let yaml = render(home, cfg.suricata.mode);
     // What the running one was started with, and what it was told to load since. HOME_NET counts as rules: a reload reads it again.
-    let fixed = hash(&[render(&dir, "").as_bytes()]);
-    let want = format!("{fixed} {}", hash(&[yaml.as_bytes(), &rules]));
-    let before = fs::read_to_string(dir.join("loaded")).unwrap_or_default();
-    let failed = work().failed.clone().filter(|f| f.0 == want);
+    let want = format!("{} {}", hash(&render("", cfg.suricata.mode)), hash(&(yaml.clone() + &rulesets::key(cfg))));
+    // In the second line what was wrong with it, if anything.
+    let loaded = fs::read_to_string(dir.join("loaded")).unwrap_or_default();
+    let (before, wrong) = loaded.split_once('\n').unwrap_or((&loaded, ""));
     // After a crash systemd starts it again by itself.
-    let runs = ["active", "activating"].contains(&now.as_str());
-    if let Some((_, _, why)) = failed.filter(|f| runs && before == want || sys::now() < f.1 + AGAIN) {
+    if ["active", "activating"].contains(&now.as_str()) && before == want {
+        return if wrong.is_empty() { Ok(()) } else { Err(wrong.into()) };
+    }
+    if let Some((_, _, why)) = work().failed.clone().filter(|f| f.0 == want && sys::now() < f.1 + AGAIN) {
         return Err(why);
     }
-    if runs && before == want {
-        return Ok(());
-    }
-    let done = start(cfg, &yaml, now == "active" && before.starts_with(&fixed), now == "active", &want);
+    let done = start(cfg, &yaml, &want, now == "active", before.split(' ').next().unwrap_or_default());
     if let Err(why) = &done {
         work().failed = Some((want, sys::now(), why.clone()));
     }
-    done
+    done.and_then(|wrong| wrong.map_or(Ok(()), Err))
 }
 
-/// Checks the rules and has them loaded: by the one that runs if it can `reload`, or by a new one.
-fn start(cfg: &Config, yaml: &str, reload: bool, active: bool, want: &str) -> Result<(), String> {
+/// Has the rules loaded: by the one that runs, if it was started `with` the same settings, or by a new one. Says what is wrong with them, if anything.
+fn start(cfg: &Config, yaml: &str, want: &str, active: bool, with: &str) -> Result<Option<String>, String> {
     let (dir, io) = (dir(), |e: std::io::Error| format!("{}: {e}", dir().display()));
-    phase("controlla le regole");
-    sys::save(&dir.join("suricata.yaml"), yaml.as_bytes()).map_err(io)?;
-    // The personal ones first and alone: quick, and one mistake there is for the person who wrote it.
-    let mut wrong = None;
-    let own: String = cfg.sigs.iter().filter(|r| r.on).map(|r| format!("{}\n", r.rule)).collect();
-    if !own.is_empty() {
-        fs::write(dir.join("personal.rules"), own).map_err(io)?;
-        if let Err(e) = test("personal.rules", true) {
-            let e = format!("Regole personali: {e}");
-            if active {
-                return Err(e);
-            }
-            // After an upgrade or a reboot one bad rule must not keep all the others out: `compile` leaves it out.
-            wrong = Some(e);
-        }
+    program().ok_or(format!("{} suricata", sys::MISSING))?;
+    phase("prepara le regole");
+    if !let_go(cfg)? {
+        // From here on the files are not those of the one that runs, also if we die in between.
+        sys::save(&dir.join("loaded"), with.as_bytes()).map_err(io)?;
     }
-    let_go(cfg)?;
-    test("slopwall.rules", false)?;
+    sys::save(&dir.join("suricata.yaml"), yaml.as_bytes()).map_err(io)?;
+    fs::write(dir.join("threshold.config"), "").map_err(io)?; // without it Suricata logs an error at every start
+    // Good when it was applied, but Suricata may be another one now. The others go in all the same, and every page says it.
+    let wrong = personal(cfg, "personal.rules").err();
+    rulesets::compile(cfg)?;
+    let (settings, mark) = (want.split(' ').next().unwrap_or_default(), dir.join("loaded"));
     let reload = {
         // From here on what `cfg` drops may be dropped: `let_go` has to know. The lock keeps it from looking in between.
         let w = work();
         if w.want.as_ref().is_some_and(|(want, _)| !same(want, cfg)) {
-            return Ok(());
+            return Ok(None);
         }
         fs::write(dir.join("drops"), drops(cfg)).map_err(io)?;
-        // Gone if `let_go` stopped it.
-        fs::remove_file(dir.join("loaded")).is_ok() && reload
+        // The mark is gone if `let_go` stopped it.
+        // A reload holds the old rules and the new ones. Where both do not fit it starts anew, before the kernel stops it halfway.
+        let fits = health::memory(&health::read("/proc/meminfo")).is_none_or(|(_, whole)| memory() as f64 * 1.8 < whole * 0.75);
+        active && fits && fs::read_to_string(&mark).is_ok_and(|m| m == settings)
     };
-    let last = ask("ruleset-reload-time").filter(|_| reload);
-    if last.is_some() && ask("ruleset-reload-nonblocking").is_some() {
+    // The time of the last reload changes when the next one is over.
+    let mut last = None;
+    for _ in 0..PATIENCE {
+        if !reload || last.is_some() || ask("uptime").is_none() || old_news(cfg) {
+            break;
+        }
         phase("ricarica le regole");
-    } else {
+        last = ask("ruleset-reload-time");
+        // It refuses while another reload is running.
+        if ask("ruleset-reload-nonblocking").is_none() {
+            last = None;
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if last.is_none() && !old_news(cfg) {
         phase("si sta avviando");
-        let _ = fs::remove_file(out().join("command.sock"));
+        let _ = (fs::remove_file(&mark), fs::remove_file(out().join("command.sock")));
         // After five crashes systemd refuses to start it for ten minutes, also when a person asks. This one fails when there is nothing to reset.
         let _ = sys::run(&["systemctl", "reset-failed", UNIT]);
         sys::run(&["systemctl", "restart", "--no-block", UNIT])?;
     }
-    // Half an hour, for all the rules on an old CPU. The socket is there once they are loaded, and the time of the last reload changes when it is over.
     let mut dead = 0;
-    for n in 1..7200 {
+    for n in 1..PATIENCE * 4 {
         thread::sleep(Duration::from_millis(250));
         if old_news(cfg) {
-            return Ok(());
+            return Ok(None);
         }
+        // The socket is there once the rules are loaded.
         if ask("ruleset-reload-time").is_some_and(|t| last.as_ref() != Some(&t)) {
-            sys::save(&dir.join("loaded"), want.as_bytes()).map_err(io)?;
-            return wrong.map_or(Ok(()), Err);
+            sys::save(&mark, format!("{want}\n{}", wrong.clone().unwrap_or_default()).as_bytes()).map_err(io)?;
+            return Ok(wrong);
         }
         if n % 8 == 0 {
             // Between the end of the old one and the start of the new one it is inactive too.
@@ -226,48 +240,101 @@ fn start(cfg: &Config, yaml: &str, reload: bool, active: bool, want: &str) -> Re
     Err("non parte: il motivo è in Sistema: File di log: Generale. Il traffico passa senza essere guardato".into())
 }
 
-fn hash(parts: &[&[u8]]) -> String {
-    let mut h = Sha256::new();
-    parts.iter().for_each(|p| h.update(p));
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+/// Before an apply changes anything: whether Suricata is there, and whether it takes the personal rules, also while it is off:
+/// many write them first and switch it on later. Those that run already are not tried again.
+pub fn consider(cfg: &Config, running: &Config) -> Result<(), String> {
+    let same = cfg.json["sigs"] == running.json["sigs"];
+    if program().is_none() && cfg.suricata.on && !(same && running.suricata.on) {
+        return Err(format!("Suricata: {} suricata", sys::MISSING));
+    }
+    if program().is_none() || same && (running.suricata.on || !cfg.suricata.on) {
+        return Ok(());
+    }
+    personal(cfg, "draft.rules").map_err(|e| format!("Suricata: {e}"))
 }
 
-fn program() -> Option<PathBuf> {
+fn hash(text: &str) -> String {
+    Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn program() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).find_map(|d| d.join("suricata").canonicalize().ok()))
 }
 
-/// Suricata reads a rules file of its folder, without touching the one that runs, and says which rules it does not take.
+/// Suricata reads a rules file of its folder, without touching the one that runs, and says which rules it does not take. `strict`: one of them is enough to fail.
 /// They come from the web and we are root: under systemd it runs like the real one, as nobody and without most of the machine.
-pub fn trial(rules: &str, strict: bool) -> Result<Output, String> {
+fn trial(rules: &str, strict: bool, patience: u64) -> Result<Output, String> {
     let (root, dir, program) = (state_dir().display().to_string(), dir(), program().ok_or(format!("{} suricata", sys::MISSING))?);
-    let [yaml, rules, program] = [dir.join("suricata.yaml"), dir.join(rules), program].map(|p| p.display().to_string());
-    let (hidden, seen) = (format!("TemporaryFileSystem=/run:ro {root}:ro"), format!("BindReadOnlyPaths={}", dir.display()));
+    let yaml = dir.join("trial.yaml");
+    let text = render(ANYWHERE, Ids::Ids);
+    if fs::read_to_string(&yaml).unwrap_or_default() != text {
+        fs::create_dir_all(&dir).and_then(|()| sys::save(&yaml, text.as_bytes())).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let [yaml, rules, program] = [yaml, dir.join(rules), program].map(|p| p.display().to_string());
+    let nix = if Path::new("/nix/var").exists() { "/nix/var:ro" } else { "" };
+    let (hidden, seen, end) = (format!("TemporaryFileSystem=/run:ro /var/log:ro {root}:ro {nix}"), format!("BindReadOnlyPaths={}", dir.display()), format!("RuntimeMaxSec={patience}"));
     let mut cmd = vec!["nice", "-n", "19"];
     if Path::new("/run/systemd/system").exists() {
         cmd = vec!["systemd-run", "--quiet", "--wait", "--pipe", "--collect"];
-        for p in ["DynamicUser=yes", "Group=wheel", &hidden, &seen, "CapabilityBoundingSet=", "PrivateNetwork=yes", "MemoryMax=75%", "MemorySwapMax=0", "OOMScoreAdjust=1000", "Nice=19", "RuntimeMaxSec=900"] {
+        for p in ["DynamicUser=yes", "Group=wheel", &hidden, &seen, "CapabilityBoundingSet=", "PrivateNetwork=yes", "MemoryMax=2G", "MemorySwapMax=0", "OOMScoreAdjust=1000", "Nice=19", &end] {
             cmd.extend(["-p", p]);
         }
     }
-    // The settings only make the check itself quicker: 8 seconds instead of 32 for 53.000 rules, and less memory.
+    // The last settings only make it quicker, and with few rules smaller too.
     cmd.extend([&*program, "-T", "-c", &yaml, "-S", &rules, "-l", "/tmp", "--set", "detect.profile=low", "--set", "detect.sgh-mpm-context=single", "--set", "mpm-algo=ac-ks"]);
     if !strict {
         cmd.extend(["--set", "engine.init-failure-fatal=no"]);
     }
-    sys::output(&cmd, "", Duration::from_secs(930))
+    sys::output(&cmd, "", Duration::from_secs(patience + 5))
 }
 
-/// `strict`: every rule has to be good. Of 50000 downloaded ones some always want what this version does not have: those are skipped and counted.
-fn test(rules: &str, strict: bool) -> Result<(), String> {
-    let out = trial(rules, strict)?;
+/// The first thing that Suricata did not like.
+fn complaint(out: &Output) -> String {
+    let said = String::from_utf8_lossy(&[&out.stdout[..], &out.stderr].concat()).into_owned();
+    let why = said.lines().find_map(|l| l.split_once("Error: ").or(l.split_once("E: "))).map_or("si è fermata senza dire perché, forse non c'era abbastanza memoria", |l| l.1);
+    why.trim_end_matches('.').chars().take(300).collect()
+}
+
+/// Which lines of a rules file, counted from 0, it did not take. `text` is what is in the file.
+fn bad_lines(out: &Output, text: &str) -> Vec<usize> {
+    let (said, lines) = (String::from_utf8_lossy(&[&out.stdout[..], &out.stderr].concat()).into_owned(), text.lines().collect::<Vec<_>>());
+    said.lines().filter_map(|l| {
+        let rest = l.split_once("error parsing signature \"")?.1;
+        // Version 7 cuts long messages, and a rule may say "at line 1" itself: only its own text counts.
+        let n = rest.rsplit_once(" at line ").and_then(|r| r.1.parse::<usize>().ok()?.checked_sub(1)).filter(|n| lines.get(*n).is_some_and(|l| rest.starts_with(l)));
+        n.or_else(|| lines.iter().position(|l| l.starts_with(rest)))
+    }).collect()
+}
+
+/// The rules of a file that Suricata does not take, counted from 0.
+pub fn refused(file: &str, text: &str) -> Result<Vec<usize>, String> {
+    let out = trial(file, false, 600)?;
+    if out.status.success() { Ok(bad_lines(&out, text)) } else { Err(complaint(&out)) }
+}
+
+/// The personal rules alone, each of them has to be good. An apply and the thread that loads may ask at the same time: each has a `file` of its own.
+fn personal(cfg: &Config, file: &str) -> Result<(), String> {
+    let row = |n: usize| format!("Regole personali, riga {} «{}»", n + 1, cfg.json["sigs"][n]["name"].as_str().unwrap_or_default());
+    let (mut text, mut rows, mut sids) = (String::new(), vec![], HashMap::new());
+    for (n, r) in cfg.sigs.iter().enumerate().filter(|(_, r)| r.on) {
+        text += &(rulesets::personal(&r.rule).map_err(|why| format!("{}: {why}", row(n)))? + "\n");
+        rows.push(n);
+        if let Some(first) = sids.insert(rulesets::sid(&r.rule), n) {
+            return Err(format!("{}: il suo sid c'è già nella riga {}", row(n), first + 1));
+        }
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(dir()).and_then(|()| fs::write(dir().join(file), &text)).map_err(|e| format!("{}: {e}", dir().display()))?;
+    let out = trial(file, true, 30)?;
     if out.status.success() {
         return Ok(());
     }
-    let said = [out.stdout, out.stderr].concat();
-    let said = String::from_utf8_lossy(&said);
-    let why = said.lines().find_map(|l| l.split_once("Error: ").or(l.split_once("E: "))).map_or("Suricata non accetta queste regole", |l| l.1);
-    Err(why.chars().take(300).collect())
+    Err(format!("{}: {}", bad_lines(&out, &text).first().map_or("Regole personali".into(), |n| row(rows[*n])), complaint(&out)))
 }
+
+const ANYWHERE: &str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 
 /// The networks to protect: what the inside interfaces really have, and the address on the WAN.
 fn home(cfg: &Config, s: &Settings) -> Result<String, String> {
@@ -283,11 +350,12 @@ fn home(cfg: &Config, s: &Settings) -> Result<String, String> {
     }
     nets.sort();
     nets.dedup();
-    Ok(if nets.is_empty() { "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16".into() } else { nets.join(",") })
+    Ok(if nets.is_empty() { ANYWHERE.into() } else { nets.join(",") })
 }
 
 /// For Suricata 7 and 8. The limits leave room on a machine with 8 GB.
-fn render(dir: &Path, home: &str) -> String {
+fn render(home: &str, mode: Ids) -> String {
+    let (dir, inline) = (dir(), if mode == Ids::Ips { "yes" } else { "no" });
     let d = dir.display();
     let servers: String = ["HTTP_SERVERS", "SMTP_SERVERS", "SQL_SERVERS", "DNS_SERVERS", "TELNET_SERVERS", "DC_SERVERS", "DNP3_SERVER", "DNP3_CLIENT", "MODBUS_CLIENT", "MODBUS_SERVER", "ENIP_CLIENT", "ENIP_SERVER"]
         .iter().map(|v| format!("    {v}: \"$HOME_NET\"\n")).collect();
@@ -335,11 +403,17 @@ outputs:
 unix-command: {{enabled: yes, filename: {d}/run/command.sock}}
 nfq: {{mode: accept, batchcount: 20, fail-open: yes}}
 runmode: workers
+# A collection must not fill the places for the alerts of a packet and push out those of the others.
+packet-alert-max: 255
 # Only a rule may drop: connections older than Suricata and full memory go on.
 exception-policy: ignore
 stream:
   memcap: 128mb
   drop-invalid: no
+  # On a queue it is on by itself, and puts back what a sender changes when it repeats something. In IDS mode nothing may be changed.
+  inline: {inline}
+  # Connections older than Suricata are looked at too.
+  midstream: yes
   reassembly: {{memcap: 384mb, depth: 1mb}}
 flow: {{memcap: 128mb, hash-size: 65536, prealloc: 10000}}
 defrag: {{memcap: 32mb}}
@@ -356,18 +430,74 @@ fn rotate() {
     static ONE: Mutex<()> = Mutex::new(());
     let Ok(_one) = ONE.try_lock() else { return };
     let (eve, old) = (out().join("eve.json"), out().join("eve.old.json"));
-    if fs::symlink_metadata(&eve).is_ok_and(|m| m.len() > EVE_MAX) {
+    let full = health::disk().is_some_and(|(used, whole)| whole - used < health::ROOM);
+    let size = fs::symlink_metadata(&eve).map_or(0, |m| m.len());
+    if size > if full { EVE_MAX / 10 } else { EVE_MAX } {
         let _ = fs::rename(&eve, &old);
     }
     // Until somebody tells it, Suricata goes on writing to the file that it has open.
     if !eve.exists() && old.exists() {
         ask("reopen-log-files");
     }
+    if full {
+        let _ = fs::remove_file(&old);
+    }
+}
+
+/// When a queue was last seen full: what comes then passes without being looked at.
+static BEHIND: AtomicU64 = AtomicU64::new(0);
+
+/// Seconds since Suricata could not keep up, if that happened.
+pub fn behind() -> Option<u64> {
+    Some(BEHIND.load(Ordering::Relaxed)).filter(|t| *t > 0).map(|t| sys::now().saturating_sub(t))
+}
+
+/// Packets wait for Suricata, so one that hangs would stop the network. If some wait and none got through in 10 seconds, it has to go:
+/// systemd starts another one, and without any the packets pass.
+fn unstick() {
+    static LAST: Mutex<(Option<Instant>, Vec<(u64, u64)>)> = Mutex::new((None, vec![]));
+    let mut last = LAST.lock().unwrap();
+    if last.0.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+        return;
+    }
+    // Number of the queue, who reads it, packets that wait, ..., number of the last packet.
+    let text = fs::read_to_string("/proc/net/netfilter/nfnetlink_queue").unwrap_or_default();
+    let now: Vec<_> = text.lines().filter_map(|l| {
+        let f: Vec<u64> = l.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        if f.len() >= 8 && f[2] >= 4000 {
+            BEHIND.store(sys::now(), Ordering::Relaxed);
+        }
+        (f.len() >= 8 && (40..=43).contains(&f[0]) && f[2] > 0).then(|| (f[0], f[7] - f[2].min(f[7])))
+    }).collect();
+    if now.iter().any(|q| last.1.contains(q)) {
+        let _ = sys::run(&["systemctl", "kill", "--signal=KILL", UNIT]);
+        audit::log("sistema", "Suricata era bloccata e teneva fermo il traffico: fermata, riparte da sola");
+    }
+    *last = (Some(Instant::now()), now);
+}
+
+/// Like UnixStream::connect, which would wait for ever for a Suricata that hangs.
+fn dial(path: &Path) -> Option<UnixStream> {
+    let path = path.as_os_str().as_bytes();
+    // SAFETY: a zeroed sockaddr_un is valid, the path fits with a zero behind it, and from the start only `sock` owns the descriptor.
+    let sock = unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0);
+        let sock = (fd >= 0).then(|| UnixStream::from_raw_fd(fd))?;
+        let mut to: libc::sockaddr_un = std::mem::zeroed();
+        to.sun_family = libc::AF_UNIX as _;
+        if path.len() >= to.sun_path.len() {
+            return None;
+        }
+        to.sun_path.iter_mut().zip(path).for_each(|(a, b)| *a = *b as _);
+        (libc::connect(fd, (&raw const to).cast(), size_of::<libc::sockaddr_un>() as _) == 0).then_some(sock)?
+    };
+    sock.set_nonblocking(false).ok()?;
+    Some(sock)
 }
 
 /// One question on Suricata's own socket. It answers only once the rules are loaded.
 fn ask(command: &str) -> Option<Value> {
-    let mut sock = UnixStream::connect(out().join("command.sock")).ok()?;
+    let mut sock = dial(&out().join("command.sock"))?;
     sock.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     sock.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut lines = BufReader::new(sock.try_clone().ok()?.take(10_000_000)).lines();
@@ -396,24 +526,34 @@ pub fn chain(cfg: &Config, s: &Settings) -> String {
         for m in which {
             out += &format!("    {m}queue flags bypass to {QUEUES}\n");
         }
+        // The firewall asks the Internet in its own name, and not at all for what it knows already: only here one sees which device wants to know.
+        if cfg.suricata.zones != "all" && hook != "forward" {
+            out += &format!("    meta l4proto {{ tcp, udp }} th {} 53 queue flags bypass to {QUEUES}\n", if hook == "input" { "dport" } else { "sport" });
+        }
         out += "  }\n";
     }
     out
 }
 
-/// The newest alerts first, as Suricata wrote them (EVE JSON).
+/// Whether it looks at the traffic now.
+pub fn awake() -> bool {
+    ask("uptime").is_some()
+}
+
+/// The newest alerts first, as Suricata wrote them (EVE JSON), without a gap.
 pub fn alerts(max: usize) -> Vec<Value> {
     let mut found = vec![];
     for file in ["eve.json", "eve.old.json"] {
         // shortcut: the last 2 MB of each file, about 2000 alerts, more when a page wants to go further back.
-        // Not through a link, and without waiting for what is no file.
-        let tail = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(out().join(file)).and_then(|mut f| {
+        let (tail, whole) = sys::peek(&out().join(file)).and_then(|mut f| {
             let from = f.metadata()?.len().saturating_sub(2_000_000);
             f.seek(SeekFrom::Start(from))?;
             let mut text = vec![];
-            f.take(2_000_000).read_to_end(&mut text).map(|_| text)
-        }).unwrap_or_default();
+            f.take(2_000_000).read_to_end(&mut text).map(|_| (text, from == 0))
+        }).unwrap_or((vec![], true));
         found.extend(tail.rsplit(|b| *b == b'\n').filter_map(|l| serde_json::from_slice::<Value>(l).ok()).filter(|e| e["event_type"] == "alert").take(max - found.len()));
+        // What comes before is not in the other file.
+        if !whole { break }
     }
     found
 }
@@ -437,12 +577,17 @@ pub struct Stats {
     pub since: u64,
 }
 
+/// Bytes of RAM that it has now.
+fn memory() -> u64 {
+    let status = unit("MainPID").ok().and_then(|pid| fs::read_to_string(format!("/proc/{pid}/status")).ok()).unwrap_or_default();
+    status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0) * 1024
+}
+
 pub fn stats() -> Stats {
     let (phase, error) = { let w = work(); (w.phase, w.error.clone()) };
     let Some(up) = ask("uptime") else { return Stats { phase, error, ..Stats::default() } };
     let (count, rules) = (ask("dump-counters").unwrap_or_default(), ask("ruleset-stats").unwrap_or_default());
     let n = |v: &Value| v.as_u64().unwrap_or(0);
-    let status = unit("MainPID").ok().and_then(|pid| fs::read_to_string(format!("/proc/{pid}/status")).ok()).unwrap_or_default();
     Stats {
         running: true,
         phase,
@@ -450,7 +595,7 @@ pub fn stats() -> Stats {
         version: ask("version").and_then(|v| Some(v.as_str()?.split(' ').next()?.to_string())).unwrap_or_default(),
         packets: n(&count["decoder"]["pkts"]),
         drops: n(&count["ips"]["blocked"]) + n(&count["ips"]["rejected"]),
-        memory: status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0) * 1024,
+        memory: memory(),
         loaded: n(&rules[0]["rules_loaded"]),
         failed: n(&rules[0]["rules_failed"]),
         since: sys::now().saturating_sub(n(&up)),

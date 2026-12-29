@@ -194,6 +194,9 @@ pub fn memory(text: &str) -> Option<(f64, f64)> {
     (total > 0.0).then(|| ((total - free).clamp(0.0, total) * 1024.0, total * 1024.0))
 }
 
+/// With less free disk than this the old alerts go and every page says it: the config has to be saved.
+pub const ROOM: f64 = 200e6;
+
 /// Bytes in use and bytes in all on /, counted like df does.
 pub fn disk() -> Option<(f64, f64)> {
     // SAFETY: statvfs is plain numbers, so zeroes are valid, and the path is a C string

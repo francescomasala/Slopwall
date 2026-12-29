@@ -7,6 +7,7 @@ cat > "$tmp/bin/systemctl" <<'SH'
 pid=$(cat "$tmp/suricata.pid" 2>/dev/null)
 alive() { [ -n "$pid" ] && grep -qs '^State:[[:space:]]*[^ZX]' "/proc/$pid/status"; }
 case $1 in
+  kill) kill -9 "$pid"; echo kill >> "$tmp/systemctl" ;;
   show) if [ "$3" = MainPID ]; then echo "$pid"; elif alive; then echo active; else echo inactive; fi ;;
   restart|stop)
     echo "$1" >> "$tmp/systemctl"
@@ -34,6 +35,7 @@ text=$(cat); grep -v 'queue flags' <<<"$text" | "$nft" -f - || exit
 iptables-legacy -t security -F
 awk '/chain suricata_/ { c = toupper(substr($2, 10)); next } $1 == "}" { c = "" } !c || /type filter/ { next }
   { gsub(/[{},"]/, ""); o = ($1 == "iifname") ? "-i " : ($1 == "oifname") ? "-o " : "" }
+  / 53 queue/ { split("udp tcp", p, " "); for (i in p) print c, "-p " p[i], (/dport/ ? "--dport" : "--sport"), 53, "-j NFQUEUE --queue-balance 40:43 --queue-bypass"; next }
   / return/ { print c, o $2, "-j RETURN"; print c, o $3, "-j RETURN" }
   /queue/ { print c, (o ? o $2 : ""), "-j NFQUEUE --queue-balance 40:43 --queue-bypass" }' <<<"$text" | while read -r l; do iptables-legacy -t security -A $l || exit; done
 SH
@@ -74,11 +76,13 @@ is "IDS: a drop rule lets pass too" "$(say "$l" 10.91.0.2 7000 vietatissimo)" vi
 has "IDS: and records" "$(eve)" '"signature":"muro"'
 
 loaded() { for _ in $(seq 200); do [ -e "$tmp/suricata/loaded" ] && return; sleep 0.1; done; bad "not loaded: $(tail -n 5 "$tmp/suricata.log")"; }
-loaded; n=$(restarts); apply "${C/\"ids\"/\"ips\"}"; loaded
-is "IPS: rules are reloaded without a restart, and in force once it says so" "$(say "$l" 10.91.0.2 7000 vietatissimo) $(restarts)" "silence $n"
+loaded; apply "${C/\"ids\"/\"ips\"}"; sleep 1; loaded
+is "IPS: in force once it says so" "$(say "$l" 10.91.0.2 7000 vietatissimo)" silence
 touch "$tmp/slow"; api rollback "${J[@]}" -d '{}' >/dev/null; sleep 1
 is "not confirmed: nothing is dropped any more, also while the old rules load" "$(say "$l" 10.91.0.2 7000 vietatissimo)" vietatissimo
-rm "$tmp/slow"; loaded; apply "${C/\"ids\"/\"ips\"}"; confirm; loaded
+rm "$tmp/slow"; loaded; apply "${C/\"ids\"/\"ips\"}"; confirm; sleep 1; loaded
+D=${C/\"ids\"/\"ips\"}; n=$(restarts); apply "${D/\"sigs\":[/\"sigs\":[$(sig terza drop proibitissimo 4030103),}"; confirm; sleep 1; loaded
+is "IPS: one more rule is reloaded without a restart" "$(say "$l" 10.91.0.2 7000 proibitissimo) $(restarts)" "silence $n"
 is "IPS: a drop rule drops" "$(say "$l" 10.91.0.2 7000 vietatissimo)" silence
 has "IPS: and records the drop" "$(eve)" '"action":"blocked"'
 is "IPS: an alert rule lets pass" "$(say "$l" 10.91.0.2 7000 cattivissimo)" cattivissimo
@@ -92,8 +96,13 @@ mv "$tmp/suricata/run/eve.json" "$tmp/suricata/run/eve.old.json"
 sleep 16; say "$l" 10.91.0.2 7000 cattivissimo >/dev/null
 has "a log that was moved away without a word: Suricata is told later" "$(eve)" '"signature":"parola"'
 allow "MGMT SSH" "$m" 10.93.0.1 22
-apply "{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"all\"}}"; confirm; sleep 0.5
 queued() { ip netns exec "$f" awk '{ n += $8 } END { print n }' /proc/net/netfilter/nfnetlink_queue; }
+before=$(queued); can "$l" 10.92.0.1 53; [ "$(queued)" -gt "$before" ] && ok "the questions of the devices to the DNS are looked at" || bad "the questions of the devices to the DNS are not looked at"
+kill -STOP "$(cat "$tmp/suricata.pid")"; is "Suricata hangs: the traffic waits" "$(say "$l" 10.91.0.2 7000 buongiorno)" silence
+for _ in $(seq 45); do can "$l" 10.91.0.2 7000 && break; sleep 1; done
+is "until somebody stops it" "$(say "$l" 10.91.0.2 7000 buongiorno)" buongiorno
+ready; loaded; is "and it is back" "$(say "$l" 10.91.0.2 7000 vietatissimo)" silence
+apply "{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"all\"}}"; confirm; sleep 0.5
 before=$(queued); for _ in $(seq 20); do can "$m" 10.93.0.1 22; done
 is "MGMT is never queued" "$(($(queued) - before < 10))" 1 # 20 connections are over 100 packets, a little IPv6 chatter is not
 can "$l" 10.92.0.1 53
@@ -107,11 +116,15 @@ apply "{\"chaos\":0,$S}"; confirm
 hasnt "off: no queue" "$(queues)" queue
 
 is "a mistake in a personal rule refuses the apply" "$(code "${J[@]}" -d "${C/content:/nonesiste:}" $U/api/apply)" 400
-has "and says which" "$(cat "$tmp/out")" "Regole personali"
+has "and says which" "$(cat "$tmp/out")" "Regole personali, riga 1 «parola»: "
+is "a rule that changes packets is refused" "$(code "${J[@]}" -d "${C/sid:4030102/replace:\\\"tuttocambiato\\\"; sid:4030102}" $U/api/apply)" 400
+has "and why" "$(cat "$tmp/out")" "«replace» qui non si può usare"
+is "the same number twice is refused" "$(code "${J[@]}" -d "${C/4030102/4030101}" $U/api/apply)" 400
 
 touch "$tmp/broken"; n=$(restarts); apply "$C"; confirm; sleep 33
 is "one that does not start is not tried again every 15 seconds" "$(restarts)" "$((n + 1))"
 code $U/ >/dev/null; has "and every page says so" "$(cat "$tmp/out")" "Suricata: non parte"
+code $U/live/suricata >/dev/null; has "the alerts say that nobody looks now" "$(cat "$tmp/out")" "Adesso Suricata non guarda il traffico"
 is "a rule that has nothing to do with it can still be applied" "$(code "${J[@]}" -d "${C/\"chaos\":0/\"chaos\":0,\"rules\":[$R]}" $U/api/apply)" 200; confirm
 rm "$tmp/broken"; is "the button starts it again" "$(post /services/suricata do=restart)" 303; ready
 
