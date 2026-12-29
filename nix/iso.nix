@@ -52,7 +52,10 @@ let
     services.openssh.enable = lib.mkForce false;
     networking.networkmanager.enable = lib.mkForce false;
     networking.useDHCP = false;
-    nix.settings.substituters = lib.mkForce [ ];
+    nix.settings = {
+      substituters = lib.mkForce [ ];
+      always-allow-substitutes = true; # small files too come from the ISO, instead of being built again with what is not on it
+    };
 
     environment.systemPackages = [
       (pkgs.writeShellApplication {
