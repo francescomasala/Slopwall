@@ -1,4 +1,3 @@
-export SLOPWALL_CONFIRM_SECONDS=5
 # DNS and DHCP with the real dnsmasq and real clients. Needs dnsmasq and python3.
 for p in $(ip netns pids "$f"); do if tr '\0' ' ' < "/proc/$p/cmdline" | grep -q '^nc -lk 53 $'; then kill "$p"; fi; done # test.sh holds port 53
 
@@ -7,6 +6,7 @@ export SLOPWALL_CONFIRM_SECONDS=5
 mkdir "$tmp/bin"; export PATH=$tmp/bin:$PATH tmp
 cat > "$tmp/bin/systemctl" <<'SH'
 #!/bin/bash
+case "$*" in *suricata*) [ "$1" != show ] || echo inactive; exit 0 ;; esac
 pid=$(cat "$tmp/dnsmasq.pid" 2>/dev/null)
 alive() { [ -n "$pid" ] && grep -qs '^State:[[:space:]]*[^ZX]' "/proc/$pid/status"; }
 case $1 in
@@ -70,7 +70,6 @@ N="{\"chaos\":0,$D,\"dhcp\":[{\"on\":true,\"iface\":\"lan\",\"from\":\"10.92.0.1
 
 gui
 apply "$N"; confirm
-for _ in $(seq 20); do [ "$(ask www.example)" = silence ] || break; done # a busy machine starts dnsmasq slowly
 is "asks the servers of the config" "$(ask www.example)" 93.184.216.34
 is "local name" "$(ask nas.lan)" 10.92.0.50
 is "short local name" "$(ask nas)" 10.92.0.50
