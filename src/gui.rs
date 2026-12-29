@@ -63,7 +63,7 @@ pub struct Frame {
 /// An iframe with one of `pages::FRAMES`. `class` sets its height.
 pub fn frame(name: &str, class: &str) -> Html {
     let title = pages::FRAMES.iter().find(|f| f.name == name).map_or("", |f| f.title);
-    html! { iframe class={ "live " (class) } src={ "/live/" (name) } title={ (title) ", dal vivo" } tabindex="-1" {} }
+    html! { iframe class={ "live " (class) } src={ "/live/" (name) } title={ (title) ", dal vivo" } {} }
 }
 
 pub fn answer(cx: &Ctx, posted: Option<Pairs>) -> Reply {
@@ -109,7 +109,7 @@ fn live(cx: &Ctx, name: &str) -> Reply {
         return Reply::Frame(shell("Stato delle modifiche", Some(1), html! { body.frame { (countdown(&cx.e.view(), id.parse().unwrap_or(0), seen)) } }));
     }
     match pages::FRAMES.iter().find(|f| f.name == name) {
-        Some(f) => Reply::Frame(shell(f.title, Some(f.every), html! { body.frame tabindex="0" { ((f.body)(cx)) } })),
+        Some(f) => Reply::Frame(shell(f.title, Some(f.every), html! { body.frame { ((f.body)(cx)) } })),
         None => Reply::Missing(shell("Manca", None, html! { body.frame { "Riquadro sconosciuto" } })),
     }
 }
