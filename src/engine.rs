@@ -138,6 +138,11 @@ impl Engine {
         nft::activate(self.lock().running(), &self.settings)
     }
 
+    /// The same for DNS blocklists. The lock keeps it from running next to the one in `tend`.
+    pub fn refresh_dns(&self) -> Result<(), String> {
+        dns::activate(self.lock().running(), &self.settings)
+    }
+
     /// Changes the draft. Whatever `f` does, the result has to be a valid config.
     pub fn change<R>(&self, f: impl FnOnce(&mut Value) -> Result<R, String>) -> Result<R, String> {
         let mut st = self.lock();
