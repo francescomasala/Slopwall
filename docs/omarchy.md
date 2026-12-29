@@ -33,7 +33,7 @@ Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CA
    sudo nmcli connection add type ethernet con-name slopwall-mgmt ifname enp3s0 ipv4.method manual ipv4.addresses 192.168.99.1/24 ipv6.method disabled
    ```
 
-   L'indirizzo compare quando colleghi il cavo. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
+   Con i cavi già collegati la scheda tiene il profilo vecchio finché non gli dici `sudo nmcli connection up slopwall-lan` (e `slopwall-mgmt`). Senza cavo l'indirizzo compare quando lo colleghi. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
 
 3. **ufw.** Va spento con il suo comando, altrimenti il primo `ufw reload` di uno script di Omarchy lo riaccende:
 
@@ -97,7 +97,7 @@ sudo pacman -Rns slopwall
 sudo nmcli connection delete slopwall-lan slopwall-mgmt
 ```
 
-Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard e shaper spariscono dal kernel al riavvio. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 
