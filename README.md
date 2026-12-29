@@ -71,7 +71,7 @@ claude mcp add slopwall -- ssh admin@192.168.99.1 slopwall mcp
 
 ## Provarlo
 
-Servono root, cargo, nftables, iproute2, dnsmasq, conntrack, netcat-openbsd e Python 3. I test creano reti finte e mandano pacchetti veri:
+Servono root, cargo, nftables, iproute2, dnsmasq, conntrack, wireguard-tools, tcpdump, curl, jq, netcat-openbsd e Python 3. I test creano reti finte e mandano pacchetti veri:
 
 ```bash
 sudo ./test.sh

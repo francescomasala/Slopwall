@@ -147,6 +147,8 @@ fn show(cx: &Ctx, item: &Item, typed: Option<&Pairs>, error: Option<&str>) -> Ht
 pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, body: Html) -> Html {
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let v = cx.e.view();
+    // Next to real checks for an auditor, a joke certificate looks like a claim.
+    let badges = if cx.path == "/system/compliance" { &[] } else { memes::BADGES };
     shell(&format!("{title} | slopwall ✨"), None, html! { body {
         header.top {
             a.brand href="/" { "slopwall" span aria-hidden="true" { "✨" } }
@@ -163,12 +165,12 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
             header.head {
                 h1 { (title) }
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
-                @if !title.contains("ISO") { ul.badges aria-hidden="true" { @for b in memes::BADGES.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } } }
+                ul.badges aria-hidden="true" { @for b in badges.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } }
             }
             (banner(cx, &v, error))
             (body)
             p.note { b { "🤖 Assistente inutile. " } (memes::note(title)) "." }
-            footer { @if !title.contains("ISO") { ul.badges aria-hidden="true" { @for b in memes::BADGES { li { (b) } } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
+            footer { ul.badges aria-hidden="true" { @for b in badges { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
         }
     } })
 }
