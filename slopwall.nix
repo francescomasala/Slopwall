@@ -202,6 +202,7 @@ in
         ExecStart = "${lib.getExe' pkgs.suricata "suricata"} -c ${suricataDir}/suricata.yaml -q 40 -q 41 -q 42 -q 43";
         Restart = "on-failure";
         RestartSec = 10;
+        TimeoutStopSec = 10; # while it loads rules it does not hear SIGTERM: a stop or a reboot would wait 90 seconds
         # A user of its own that sees this folder and nothing else of slopwall, except what CAP_NET_ADMIN shows. The empty /run hides the GUI and D-Bus,
         # which the group could open: it is there to share files and the command socket with the daemon.
         DynamicUser = true;
