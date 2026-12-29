@@ -31,11 +31,15 @@ let
   };
   common = {
     # What the pages call by bare name.
-    path = with pkgs; [ nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump config.systemd.package ];
+    path = with pkgs; [
+      nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux
+      config.systemd.package config.services.openssh.package config.nix.package
+    ];
     serviceConfig = hardening // {
       StateDirectory = "slopwall";
-      # RAW: ping and packet capture. Restarting services and rebooting go through systemd, and root reads the journal as its owner.
-      CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_RAW";
+      # RAW: ping and packet capture. The last two: `ss -p`, to name the program behind an open port.
+      # Restarting services and rebooting go through systemd, and the journal belongs to root.
+      CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH";
     };
   };
 in

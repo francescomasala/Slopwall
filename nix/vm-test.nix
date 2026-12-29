@@ -32,7 +32,7 @@ testers.runNixOSTest {
 
     api = "curl -sf -m 60 -H 'Content-Type: application/json' http://localhost:8080/api"
     lan, wan, mgmt = ("ip netns exec " + n + " " for n in ("lan", "wan", "mgmt"))
-    ssh = "ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=30 "
+    ssh = "ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=5 "
 
     def can(who, ip, port):
         return world.execute(f"{who} nc -z -w 5 {ip} {port}")[0] == 0
@@ -49,16 +49,18 @@ testers.runNixOSTest {
         fw.wait_for_unit("multi-user.target")
         for unit in ("slopwall-load", "slopwall-gui", "slopwall-dns", "sshd", "systemd-networkd", "systemd-timesyncd"):
             fw.wait_for_unit(unit)
-        fw.wait_until_succeeds("systemctl is-system-running --wait", timeout=600)
-        assert fw.succeed("systemctl --failed --no-legend").strip() == ""
+        fw.execute("systemctl is-system-running --wait")
+        failed = fw.succeed("systemctl --failed --no-legend --plain").strip()
+        assert not failed, failed
         fw.fail("journalctl -b -o cat | grep -i 'ordering cycle'")
         stamp = lambda unit, what: int(fw.succeed(f"systemctl show -P {what}TimestampMonotonic {unit}"))
         assert 0 < stamp("slopwall-load", "ExecMainExit") < stamp("systemd-networkd", "ExecMainStart"), "rules come before the network"
 
-    # As the daemon does it: root, with its capabilities and nothing else.
+    # As the daemon does it: root in its sandbox, with its capabilities and its PATH.
     def daemon(command):
         caps = fw.succeed("systemctl show -P CapabilityBoundingSet slopwall-gui").strip()
-        return fw.succeed(f"systemd-run -q --wait --pipe -E PATH -p CapabilityBoundingSet='{caps}' -p NoNewPrivileges=yes -p ProtectSystem=strict -p PrivateTmp=yes sh -c '{command}'")
+        path = fw.succeed("systemctl show -P Environment slopwall-gui | tr ' ' '\\n' | grep ^PATH=").strip()
+        return f"systemd-run -q --wait --pipe -E {path} -p CapabilityBoundingSet='{caps}' -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes /bin/sh -ec '{command}'"
 
     world.start()
     world.wait_for_unit("multi-user.target")
@@ -66,8 +68,8 @@ testers.runNixOSTest {
         "install -m600 ${keys.snakeOilEd25519PrivateKey} /root/key",
         "for n in wan lan mgmt; do ip netns add $n; ip link set ''${n}1 netns $n; ip -n $n link set lo up; ip -n $n link set ''${n}1 up; done",
         "ip -n wan addr add 203.0.113.1/24 dev wan1; ip -n wan addr add 9.9.9.9/32 dev lo; ip -n mgmt addr add 192.168.99.2/24 dev mgmt1",
-        f"systemd-run {wan} dnsmasq -k -C /dev/null --user=root --no-resolv --no-hosts --pid-file= --address=/slop.test/203.0.113.7 --dhcp-range=203.0.113.50,203.0.113.60 --dhcp-leasefile=/tmp/wan-leases",
-        f"systemd-run {wan} socat TCP-LISTEN:80,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'",
+        f"systemd-run -E PATH {wan} dnsmasq -k -C /dev/null --user=root --no-resolv --no-hosts --pid-file= --address=/slop.test/1.2.3.4 --dhcp-range=203.0.113.50,203.0.113.60 --dhcp-leasefile=/tmp/wan-leases",
+        f"systemd-run -E PATH {wan} socat TCP-LISTEN:80,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'",
         "printf '#!/bin/sh\\n[ \"$1\" = bound ] || exit 0\\nip addr add $ip/$mask dev lan1; ip route add default via $router; echo $dns > /tmp/dns\\n' > /tmp/lease; chmod +x /tmp/lease",
     )
 
@@ -81,7 +83,7 @@ testers.runNixOSTest {
         address = world.succeed("cut -d' ' -f3 /tmp/wan-leases").strip()
         world.wait_until_succeeds(f"{lan} busybox udhcpc -i lan1 -n -q -t 10 -x hostname:frigo -s /tmp/lease", timeout=300)
         world.succeed("ip -n lan -4 addr show lan1 | grep -F 192.168.10.1", "grep -Fx 192.168.10.1 /tmp/dns")
-        world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 203.0.113.7", timeout=120)
+        world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 1.2.3.4", timeout=120)
         world.succeed(f"{lan} dig +short frigo.lan @192.168.10.1 | grep -F 192.168.10.")
         seen = world.succeed(f"{lan} socat - TCP:203.0.113.1:80").strip()
         assert seen == address, f"the WAN host saw {seen}, not {address}"
@@ -115,23 +117,28 @@ testers.runNixOSTest {
         world.wait_until_succeeds(f"{mgmt} {api}/state", timeout=60)
 
     with subtest("what the pages need, with the capabilities of the daemon"):
-        daemon("ip link add wg-t type wireguard && tc qdisc add dev wg-t root handle 1: htb && tc qdisc add dev wg-t parent 1: fq_codel; ip link del wg-t")
-        daemon("ip link add link lan0 name lan0.7 type vlan id 7 && ip link del lan0.7")
-        daemon("journalctl -b -n 5 | grep . && ping -c1 -W5 203.0.113.1 && timeout 5 tcpdump -c1 -ni lan0 >/dev/null; conntrack -L >/dev/null")
-        daemon("systemctl restart slopwall-dns")
+        for command in (
+            "ip link add wg-t type wireguard; tc qdisc add dev wg-t root handle 1: htb; tc qdisc add dev wg-t parent 1: fq_codel; ip link del wg-t",
+            "ip link add link lan0 name lan0.7 type vlan id 7; ip link del lan0.7",
+            "journalctl -b -n 5 | grep .; conntrack -L; ping -c1 -W5 203.0.113.1; tcpdump --version; dig -v; traceroute --version; wg --version",
+            "ss -Hltnup | grep -F sshd; ss -Hlunp | grep -F dnsmasq; findmnt -no SOURCE /; lsblk -J; nix-env -q",
+            "sshd -T | grep -x \"passwordauthentication no\"; sshd -T | grep -x \"permitrootlogin no\"",
+            "systemctl restart slopwall-dns",
+        ):
+            fw.succeed(daemon(command))
         fw.wait_for_unit("slopwall-dns")
-        world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 203.0.113.7", timeout=60)
+        world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 1.2.3.4", timeout=60)
 
     with subtest("reboot from the daemon: the confirmed config is still there"):
         apply(rules=[block])
         world.succeed(f"{mgmt} {api}/confirm -d '{{}}'")
         fw.succeed("sync")
-        daemon("systemctl reboot --no-block")
+        fw.execute(daemon("systemctl reboot"), check_output=False)
         fw.connected = False
         healthy()
         tunnel()
         assert not can(lan, "203.0.113.1", 80)
-        world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 203.0.113.7", timeout=300)
+        world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 1.2.3.4", timeout=300)
         world.succeed(f"{lan} dig +short frigo.lan @192.168.10.1 | grep -F 192.168.10.")
         fw.succeed("journalctl -b -1 -u slopwall-gui | grep -F audit:")
   '';
