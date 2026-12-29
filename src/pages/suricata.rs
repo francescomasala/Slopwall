@@ -63,7 +63,7 @@ pub fn admin(cx: &Ctx) -> Html {
         }
         section.box {
             h2 { "Prima di accenderlo" }
-            p.warn { b { "Vuole circa 2 GB di RAM liberi, e con tutte le raccolte anche di più. " } "Su una CPU vecchia la connessione rallenta: provala con Suricata acceso e spento. Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione." }
+            p.warn { b { "Con tutte le raccolte vuole circa 2,5 GB di RAM, e di più mentre le aggiorna. " } "Su una CPU vecchia la connessione rallenta: provala con Suricata acceso e spento. Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione." }
             h3 { "Cosa può fare" }
             ul {
                 li { "Confronta il traffico con le regole delle " a href="/services/suricata/rulesets" { "raccolte" } " e con le " a href="/services/suricata/sigs" { "tue" } ", e scrive un " a href="/services/suricata/alerts" { "avviso" } " per ogni corrispondenza." }

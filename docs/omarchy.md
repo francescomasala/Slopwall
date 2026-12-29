@@ -85,7 +85,7 @@ Il pacchetto che si chiama solo `suricata` è compilato senza NFQUEUE, la coda d
 
 Poi si accende dalla GUI, in Servizi: Suricata: Amministrazione. Il servizio è `slopwall-suricata`, e lo accende e lo spegne slopwall. `suricata.service`, che arriva con il pacchetto, resta spento.
 
-Con tutte le raccolte gratuite vuole circa 2 GB di RAM, e non può prendersi più di metà di quella che c'è: con meno di 4 GB lasciala spenta. Se si ferma, la rete va avanti e nessuno la guarda.
+Con tutte le raccolte gratuite vuole circa 2,5 GB di RAM, e di più mentre le aggiorna, e non può prendersi più di metà di quella che c'è: con meno di 4 GB lasciala spenta. Se si ferma, la rete va avanti e nessuno la guarda.
 
 ## Cosa cambia rispetto a ufw
 
