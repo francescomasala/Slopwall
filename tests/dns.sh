@@ -63,7 +63,7 @@ printf 'ads.example\ntracker.example\ngone.example\nwww.permesso.example\n' > "$
 echo '{"count":4,"tried":1,"good":1,"error":null}' > "$list.json"
 D='"dns":{"on":true,"upstream":"10.91.0.2","domain":"lan","log":true,"allow":"fine.ads.example\npermesso.example"}'
 H='{"on":true,"host":"nas","ip":"10.92.0.50","mac":"02:00:00:00:00:50"},{"on":true,"host":"nas2","ip":"10.92.0.50","mac":"02:00:00:00:00:51"}'
-N="{\"chaos\":0,$D,\"dhcp\":[{\"on\":true,\"iface\":\"lan\",\"from\":\"10.92.0.100\",\"to\":\"10.92.0.110\",\"hours\":2}],\"hosts\":[$H],
+N="{\"chaos\":0,$D,\"dhcp\":[{\"on\":true,\"iface\":\"lan\",\"from\":\"10.92.0.100\",\"to\":\"10.92.0.119\",\"hours\":2}],\"hosts\":[$H],
   \"domains\":[{\"on\":true,\"domain\":\"corp.example\",\"to\":\"10.92.0.2\"},{\"on\":true,\"domain\":\"gone.example\",\"to\":\"\"}],\"blocklists\":[{\"on\":true,\"name\":\"ads\",\"url\":\"$url\"}]}"
 
 gui
@@ -86,11 +86,13 @@ is "DHCP lease" "$(lease 02:00:00:00:00:10 pc-prova | sed 's/10.92.0.1[01][0-9] 
 has "the name of the device resolves" "$(ask pc-prova.lan)" 10.92.0.1
 has "static lease" "$(lease 02:00:00:00:00:50 x)" "10.92.0.50 "
 has "static lease, second card" "$(lease 02:00:00:00:00:51 y)" "10.92.0.50 "
-for name in '<b>x' nas wpad '../../etc' 'a b' '-rf' 'x\n1 02:00:00:00:00:99 6.6.6.6 finto *' '"><script>'; do
+me=$(cut -d. -f1 /proc/sys/kernel/hostname)
+for name in '<b>x' nas wpad wpad.lan localhost "$me" '../../etc' 'a b' '-rf' 'x\n1 02:00:00:00:00:99 6.6.6.6 finto *' '"><script>'; do
   has "hostile name «$name» gets a lease" "$(lease "02:00:00:00:01:$(printf %s "$name" | md5sum | cut -c1-2)" "$name")" "10.92.0.1"
 done
 is "a device cannot take the name of a host" "$(ask nas.lan)" 10.92.0.50
-is "a device cannot be wpad" "$(ask wpad.lan)" NXDOMAIN
+is "a device cannot be wpad, not even as wpad.lan" "$(ask wpad.lan) $(ask wpad)" "NXDOMAIN NXDOMAIN"
+is "a device cannot be localhost or the firewall" "$(ask localhost.lan) $(ask "$me.lan") $(ask "$me")" "NXDOMAIN NXDOMAIN NXDOMAIN"
 is "leases page" "$(code $U/services/dns/leases)" 200
 page=$(cat "$tmp/out")
 has "leases page: device" "$page" "02:00:00:00:00:10"
@@ -108,7 +110,7 @@ n=$(restarts); apply "${N/\"chaos\":0/\"chaos\":1}"; confirm
 is "nothing changed for dnsmasq: no restart" "$(restarts)" "$n"
 is "restart button" "$(post /services/dns/general do=restart)" 303
 is "restarted" "$(restarts)" $((n + 1))
-is "a range outside the network is refused" "$(code "${J[@]}" -d "${N/10.92.0.110/10.92.7.110}" $U/api/apply)" 400
+is "a range outside the network is refused" "$(code "${J[@]}" -d "${N/10.92.0.119/10.92.7.110}" $U/api/apply)" 400
 has "it says why" "$(cat "$tmp/out")" "non sta nella rete di lan"
 is "a number is not a name" "$(code "${J[@]}" -d "${N/\"nas\"/\"77\"}" $U/api/apply)" 400
 is "the running config is still there" "$(ask nas.lan)" 10.92.0.50
