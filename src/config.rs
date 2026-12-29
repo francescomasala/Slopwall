@@ -851,22 +851,25 @@ impl Config {
             Addr::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind != AliasKind::Port) => Err(format!("{at}: non c'è un alias di indirizzi «{n}»")),
             _ => Ok(()),
         };
+        let dst = |at: &str, a: &Addr| match a {
+            Addr::Alias(n) if self.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Mac) => Err(format!("{at}: un alias MAC vale solo come sorgente")),
+            _ => addr(at, a),
+        };
         let port = |at: &str, p: &Ports, proto: Proto| match p {
             Ports::Any => Ok(()),
             _ if matches!(proto, Proto::Any | Proto::Icmp) => Err(format!("{at}: per indicare una porta scegli TCP o UDP")),
             Ports::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Port) => Err(format!("{at}: non c'è un alias di porte «{n}»")),
             _ => Ok(()),
         };
+        addr("Firewall: Impostazioni, Mai bannati", &self.trusted)?;
+        port("Firewall: Impostazioni, Porte trappola", &self.trap_ports, Proto::Tcp)?;
         for (n, r) in self.rules.iter().enumerate() {
             let at = format!("Firewall: Regole, riga {}", n + 1);
             addr(&at, &r.src)?;
-            addr(&at, &r.dst)?;
+            dst(&at, &r.dst)?;
             port(&at, &r.port, r.proto)?;
             if r.src == Addr::Me {
                 return Err(format!("{at}: il firewall non può essere la sorgente"));
-            }
-            if matches!(r.dst, Addr::Alias(ref n) if self.aliases.iter().any(|a| a.name == *n && a.kind == AliasKind::Mac)) {
-                return Err(format!("{at}: un alias MAC vale solo come sorgente"));
             }
             if (r.src_not && r.src == Addr::Any) || (r.dst_not && matches!(r.dst, Addr::Any | Addr::Me)) {
                 return Err(format!("{at}: per invertire serve un indirizzo"));
@@ -896,7 +899,7 @@ impl Config {
         for (n, o) in self.outbound.iter().enumerate() {
             let at = format!("Firewall: NAT: In uscita, riga {}", n + 1);
             addr(&at, &o.src)?;
-            addr(&at, &o.dst)?;
+            dst(&at, &o.dst)?;
             port(&at, &o.port, o.proto)?;
             if o.src == Addr::Me || o.dst == Addr::Me {
                 return Err(format!("{at}: qui servono indirizzi, non il firewall"));
@@ -1071,7 +1074,9 @@ mod tests {
         for bad in [json!([]), json!({"rulez": []}), json!({"": 1}), json!({"rules": {}}), json!({"chaos": 6}), json!({"chaos": -1}), json!({"dns": {"upstream": "1.1.1.1\nx y"}}),
             rule("srk", json!("1.1.1.1")), rule("src", json!("nessuno")), rule("port", json!(443)), rule("schedule", json!("mai")), rule("iface", json!("mgmt")), rule("action", json!("maybe")),
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
-            json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]})] {
+            json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
+            json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
+            json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }
     }
