@@ -261,15 +261,20 @@ impl Engine {
         }
     }
 
-    pub fn status(&self) -> Result<Value, String> {
-        let v = self.view();
+    /// Who touched the traps in the last hour, newest first.
+    pub fn alerts() -> Vec<Value> {
         let ages = |set: &str| nft::elements(set).into_iter().map(|(v, left)| (v, 3600u64.saturating_sub(left))).collect::<Vec<_>>();
-        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
         let mut alerts: Vec<_> = ages("honeypot").into_iter().map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
         alerts.extend(ages("scanner").into_iter().map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
         alerts.sort_by_key(|a| a["ago"].as_u64());
+        alerts
+    }
+
+    pub fn status(&self) -> Result<Value, String> {
+        let v = self.view();
+        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
         Ok(json!({"config": v.running.json, "draft": v.draft.json, "pending": v.pending.map(|p| p.1), "ifaces": self.ifaces(&v.running)?, "hits": nft::hits()?,
-            "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": alerts, "problems": v.problems}))
+            "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": Self::alerts(), "problems": v.problems}))
     }
 
     pub fn ifaces(&self, cfg: &Config) -> Result<Vec<Value>, String> {
