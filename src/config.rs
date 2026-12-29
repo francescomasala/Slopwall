@@ -1,0 +1,1083 @@
+//! The config. One table, `SECTIONS`, describes every field: the forms, the checks, the API and the MCP schema all come from it.
+//! Text is parsed into typed values, and only typed values reach nft and the other tools.
+use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
+use serde_json::{Map, Value, json};
+use std::{collections::HashSet, env, fmt, net::Ipv4Addr, path::PathBuf, str::FromStr};
+
+// ---------------------------------------------------------------- typed values
+
+macro_rules! words {
+    ($($(#[$m:meta])* $t:ident { $($v:ident),* })*) => {$(
+        $(#[$m])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum $t { $($v),* }
+        impl fmt::Display for $t {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                self.serialize(f)
+            }
+        }
+    )*};
+}
+words! {
+    Action { Accept, Drop, Reject }
+    Proto { Any, Tcp, Udp, Both, Icmp }
+    Ids { Off, Ids, Ips }
+    AliasKind { Net, Port, Mac, Url }
+}
+
+/// Typed value from the text in the JSON.
+macro_rules! from_text {
+    ($($t:ty),*) => {$(impl<'de> Deserialize<'de> for $t {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            String::deserialize(d)?.parse().map_err(|_| D::Error::custom("bad value"))
+        }
+    })*};
+}
+from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url);
+
+/// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Net(pub Ipv4Addr, pub u32);
+
+fn mask(bits: u32) -> u32 {
+    u32::MAX.checked_shl(32 - bits).unwrap_or(0)
+}
+
+impl FromStr for Net {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        let (addr, bits) = s.split_once('/').unwrap_or((s, "32"));
+        let (addr, bits) = (addr.parse::<Ipv4Addr>().map_err(drop)?, bits.parse().map_err(drop)?);
+        if bits > 32 { Err(()) } else { Ok(Net((addr.to_bits() & mask(bits)).into(), bits)) }
+    }
+}
+
+impl fmt::Display for Net {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.1 == 32 { write!(f, "{}", self.0) } else { write!(f, "{}/{}", self.0, self.1) }
+    }
+}
+
+impl Net {
+    pub fn has(&self, ip: Ipv4Addr) -> bool {
+        ip.to_bits() & mask(self.1) == self.0.to_bits()
+    }
+}
+
+/// The address of an interface, with its prefix: 192.168.20.1/24.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Cidr(pub Ipv4Addr, pub u32);
+
+impl FromStr for Cidr {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        let (addr, bits) = s.split_once('/').ok_or(())?;
+        let bits = bits.parse().ok().filter(|b| (1..=32).contains(b)).ok_or(())?;
+        Ok(Cidr(addr.parse().map_err(drop)?, bits))
+    }
+}
+
+impl fmt::Display for Cidr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/{}", self.0, self.1)
+    }
+}
+
+impl Cidr {
+    pub fn net(&self) -> Net {
+        Net((self.0.to_bits() & mask(self.1)).into(), self.1)
+    }
+}
+
+/// Text that is safe as a name in nft, tc and file names, because of what it may contain.
+macro_rules! checked_text {
+    ($($(#[$m:meta])* $t:ident: $ok:expr;)*) => {$(
+        $(#[$m])*
+        #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+        pub struct $t(String);
+        impl FromStr for $t {
+            type Err = ();
+            fn from_str(s: &str) -> Result<Self, ()> {
+                let ok: fn(&str) -> bool = $ok;
+                if ok(s) { Ok($t(s.to_string())) } else { Err(()) }
+            }
+        }
+        impl fmt::Display for $t {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+        impl std::ops::Deref for $t {
+            type Target = str;
+            fn deref(&self) -> &str {
+                &self.0
+            }
+        }
+    )*};
+}
+checked_text! {
+    /// What other rows refer to. Short enough for an interface name with a prefix (15 characters in Linux).
+    Name: |s| s.len() <= 12 && s.starts_with(|c: char| c.is_ascii_lowercase()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    Iface: |s| (1..=15).contains(&s.len()) && !s.starts_with(['.', '-']) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+    Mac: |s| s.len() == 17 && s.split(':').count() == 6 && s.split(':').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()));
+    /// A DNS name, or an address.
+    Host: |s| (1..=253).contains(&s.len()) && s.split('.').all(|l| (1..=63).contains(&l.len()) && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    /// A WireGuard key: 32 bytes in base64.
+    Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
+    Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
+}
+
+/// Source or destination of a rule.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Addr {
+    Any,
+    /// This firewall.
+    Me,
+    Net(Net),
+    Alias(Name),
+}
+
+impl FromStr for Addr {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        Ok(match s {
+            "" => Addr::Any,
+            "firewall" => Addr::Me,
+            _ => match s.parse() {
+                Ok(net) => Addr::Net(net),
+                Err(()) => Addr::Alias(s.parse()?),
+            },
+        })
+    }
+}
+
+impl fmt::Display for Addr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Addr::Any => Ok(()),
+            Addr::Me => f.write_str("firewall"),
+            Addr::Net(n) => n.fmt(f),
+            Addr::Alias(a) => a.fmt(f),
+        }
+    }
+}
+
+/// 443, 80,443, 8000-8100 or the name of an alias.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ports {
+    Any,
+    List(Vec<(u16, u16)>),
+    Alias(Name),
+}
+
+impl FromStr for Ports {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        if s.is_empty() {
+            return Ok(Ports::Any);
+        }
+        if let Ok(name) = s.parse() {
+            return Ok(Ports::Alias(name));
+        }
+        let one = |p: &str| p.trim().parse::<u16>().ok().filter(|&n| n > 0).ok_or(());
+        let range = |p: &str| match p.split_once('-') {
+            Some((a, b)) => Ok((one(a)?, one(b)?)).and_then(|(a, b)| if a <= b { Ok((a, b)) } else { Err(()) }),
+            None => one(p).map(|p| (p, p)),
+        };
+        let mut list = s.split([',', ' ']).filter(|p| !p.is_empty()).map(range).collect::<Result<Vec<_>, ()>>()?;
+        list.sort_unstable();
+        // nft refuses overlaps.
+        if list.is_empty() || list.len() > 100 || list.windows(2).any(|w| w[0].1 >= w[1].0) { Err(()) } else { Ok(Ports::List(list)) }
+    }
+}
+
+impl fmt::Display for Ports {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Ports::Any => Ok(()),
+            Ports::Alias(a) => a.fmt(f),
+            Ports::List(l) => f.write_str(&l.iter().map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") }).collect::<Vec<_>>().join(",")),
+        }
+    }
+}
+
+impl Ports {
+    pub fn has(&self, port: u16) -> bool {
+        matches!(self, Ports::List(l) if l.iter().any(|&(a, b)| (a..=b).contains(&port)))
+    }
+}
+
+/// "HH:MM" as minutes since midnight.
+fn clock(s: &str) -> Option<u16> {
+    let (h, m) = s.split_once(':')?;
+    let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+// ---------------------------------------------------------------- the schema
+
+pub type Choices = &'static [(&'static str, &'static str)];
+
+pub enum Kind {
+    Bool,
+    /// Free text on one line, only ever shown.
+    Text,
+    /// What other rows use to refer to this one.
+    Name,
+    Pick(Choices),
+    /// Zero or more of these, separated by commas.
+    Many(Choices),
+    /// A row of another section by name, or one of the fixed choices.
+    Ref(&'static [&'static str], Choices),
+    Num(u32, u32),
+    OptNum(u32, u32),
+    Addr,
+    Ip,
+    OptIp,
+    Net,
+    Cidr,
+    Port,
+    OptPort,
+    Ports,
+    Mac,
+    OptMac,
+    Host,
+    OptHost,
+    Iface,
+    Key,
+    Url,
+    Clock,
+    /// A list in a text area. What it may hold is checked by `Config::new`.
+    Lines,
+}
+
+pub struct Field {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+    pub default: &'static str,
+    pub help: &'static str,
+}
+
+const fn f(key: &'static str, label: &'static str, kind: Kind, default: &'static str, help: &'static str) -> Field {
+    Field { key, label, kind, default, help }
+}
+
+pub struct Section {
+    /// Key in the JSON. The settings have none: their fields sit at the top level.
+    pub key: &'static str,
+    /// Where it is in the menu, and what the errors call it.
+    pub title: &'static str,
+    /// One row, for buttons: "regola". Empty for a section that is not a list.
+    pub one: &'static str,
+    /// Columns of the grid, next to on/off and the name.
+    pub cols: &'static [&'static str],
+    pub fields: &'static [Field],
+}
+
+pub const ACTIONS: Choices = &[("accept", "Passa"), ("drop", "Blocca"), ("reject", "Rifiuta")];
+const VERDICTS: Choices = &[("accept", "Passa"), ("drop", "Blocca")];
+const PROTOS: Choices = &[("any", "Tutti"), ("tcp", "TCP"), ("udp", "UDP"), ("both", "TCP e UDP"), ("icmp", "ICMP")];
+const PORT_PROTOS: Choices = &[("tcp", "TCP"), ("udp", "UDP"), ("both", "TCP e UDP")];
+const DAYS: Choices = &[("mon", "Lun"), ("tue", "Mar"), ("wed", "Mer"), ("thu", "Gio"), ("fri", "Ven"), ("sat", "Sab"), ("sun", "Dom")];
+const COLORS: Choices = &[("viola", "Viola"), ("rosa", "Rosa"), ("verde", "Verde 40C3"), ("giallo", "Giallo"), ("ciano", "Ciano"), ("grigio", "Grigio enterprise")];
+const INSIDE: &[&str] = &["networks", "wg"];
+const LAN: Choices = &[("lan", "LAN")];
+const LAN_WAN: Choices = &[("lan", "LAN"), ("wan", "WAN")];
+const ZONES: Choices = &[("lan", "LAN"), ("wan", "WAN"), ("any", "Tutte (fluttuante)")];
+
+const ON: Field = f("on", "Attiva", Kind::Bool, "true", "Spenta resta nell'elenco ma non fa niente");
+const NAME: Field = f("name", "Descrizione", Kind::Text, "", "Solo per te. Il firewall non la legge, l'agente sì");
+const ID: Field = f("name", "Nome", Kind::Name, "", "Lettere minuscole, cifre e _, massimo 12. Le altre pagine la chiamano così");
+const NOTE: Field = f("note", "Descrizione", Kind::Text, "", "Solo per te");
+const CATEGORY: Field = f("category", "Categoria", Kind::Ref(&["categories"], &[("", "Nessuna")]), "", "Un'etichetta colorata per ritrovarla");
+const LOG: Field = f("log", "Registra", Kind::Bool, "false", "I pacchetti finiscono in Firewall: File di log: Dal vivo");
+const SRC: Field = f("src", "Sorgente", Kind::Addr, "", "IP, rete (10.0.0.0/24) o nome di un alias. Vuoto = tutti");
+const DST: Field = f("dst", "Destinazione", Kind::Addr, "", "IP, rete, nome di un alias o «firewall» per questo apparecchio. Vuoto = Internet");
+const PORT: Field = f("port", "Porta", Kind::Ports, "", "443, un elenco 80,443, un intervallo 8000-8100 o un alias. Vuoto = tutte");
+
+pub const SECTIONS: &[Section] = &[
+    Section { key: "", title: "Firewall: Impostazioni", one: "", cols: &[], fields: &[
+        f("lan_default", "Regola finale della LAN", Kind::Pick(VERDICTS), "accept", "Per le connessioni dalla LAN verso Internet che nessuna regola nomina"),
+        f("chaos", "Caos (%)", Kind::Num(0, 100), "1", "Quante connessioni nuove ricevono il verdetto opposto"),
+        f("ids", "Rilevamento intrusioni", Kind::Pick(&[("off", "Spento"), ("ids", "IDS: registra e basta"), ("ips", "IPS: registra e banna")]), "ids", "Lavora sulla WAN con nftables. Non guarda dentro i pacchetti"),
+        f("trap_ports", "Porte trappola", Kind::Ports, "23,445,3389,5900", "Chi le tocca da Internet finisce nel registro. Quelle che inoltri a un server non contano"),
+        f("scan_rate", "Soglia di scansione", Kind::Num(5, 1000), "20", "Pacchetti al minuto verso porte chiuse, dallo stesso indirizzo"),
+        f("ban_minutes", "Durata del ban (minuti)", Kind::Num(1, 10080), "60", "Vale per i ban nuovi"),
+        f("trusted", "Mai bannati", Kind::Addr, "", "IP, rete o alias che l'IPS lascia stare"),
+        f("log_default", "Registra i blocchi automatici", Kind::Bool, "true", "Quello che arriva da Internet e nessuno ha chiesto, al massimo 50 righe al secondo"),
+        f("block_bogons", "Blocca reti private dalla WAN", Kind::Bool, "false", "Accendilo solo se la WAN ha un indirizzo pubblico, non dietro un altro router"),
+        f("reflection", "NAT reflection", Kind::Bool, "false", "I dispositivi interni raggiungono i port forward anche con l'indirizzo pubblico"),
+        f("mss_clamp", "Adatta MSS alla WAN", Kind::Bool, "true", "Evita i siti che non finiscono mai di caricarsi su PPPoE e tunnel"),
+        f("max_states", "Connessioni massime", Kind::OptNum(1000, 10_000_000), "", "Vuoto = decide il kernel in base alla RAM"),
+        f("four_eyes", "Quattro occhi", Kind::Bool, "false", "Chi applica non può confermare: serve un altro utente"),
+    ] },
+    Section { key: "rules", title: "Firewall: Regole", one: "regola", cols: &["action", "iface", "proto", "src", "dst", "port", "schedule"], fields: &[
+        ON, NAME,
+        f("action", "Azione", Kind::Pick(ACTIONS), "drop", "Blocca tace, Rifiuta risponde subito di no"),
+        f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
+        f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""),
+        f("src_not", "Inverti sorgente", Kind::Bool, "false", "Tutti tranne questa sorgente"), SRC,
+        f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione"), DST, PORT, LOG,
+        f("schedule", "Orario", Kind::Ref(&["schedules"], &[("", "Sempre")]), "", "Fuori orario la regola non esiste"), CATEGORY,
+    ] },
+    Section { key: "forwards", title: "Firewall: NAT: Port forward", one: "port forward", cols: &["proto", "src", "port", "to", "to_port"], fields: &[
+        ON, NAME, f("proto", "Protocollo", Kind::Pick(PORT_PROTOS), "tcp", ""),
+        f("src", "Sorgente", Kind::Addr, "", "Chi può entrare: IP, rete o alias. Vuoto = tutta Internet, bot compresi"),
+        f("port", "Porta WAN", Kind::Ports, "", "443 o un intervallo 8000-8100"),
+        f("to", "Server interno", Kind::Ip, "", "L'indirizzo del server nella tua rete"),
+        f("to_port", "Porta del server", Kind::OptPort, "", "Vuoto = la stessa"), LOG, CATEGORY,
+    ] },
+    Section { key: "onetoone", title: "Firewall: NAT: Uno a uno", one: "traduzione", cols: &["ext", "int"], fields: &[
+        ON, NAME, f("ext", "Indirizzo pubblico", Kind::Ip, "", "Deve essere un IP virtuale sulla WAN"),
+        f("int", "Host interno", Kind::Ip, "", "Riceve tutto quello che arriva all'indirizzo pubblico, se una regola WAN lo lascia passare"),
+    ] },
+    Section { key: "outbound", title: "Firewall: NAT: In uscita", one: "regola NAT", cols: &["proto", "src", "dst", "port", "to"], fields: &[
+        ON, NAME, f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""), SRC, f("dst", "Destinazione", Kind::Addr, "", "IP, rete o alias. Vuoto = tutte"), PORT,
+        f("to", "Esce come", Kind::OptIp, "", "Un IP virtuale sulla WAN. Vuoto = l'indirizzo della WAN"),
+        f("nonat", "Non tradurre", Kind::Bool, "false", "Esce con il suo indirizzo"),
+    ] },
+    Section { key: "aliases", title: "Firewall: Alias", one: "alias", cols: &["kind", "content", "note"], fields: &[
+        ID, f("kind", "Tipo", Kind::Pick(&[("net", "Host e reti"), ("port", "Porte"), ("mac", "Indirizzi MAC"), ("url", "Lista da URL (IP)")]), "net", ""),
+        f("content", "Contenuto", Kind::Lines, "", "Uno per riga. Per una lista da URL, un indirizzo https:// per riga"),
+        f("hours", "Aggiorna ogni (ore)", Kind::Num(1, 720), "24", "Solo per le liste da URL"), NOTE,
+    ] },
+    Section { key: "categories", title: "Firewall: Categorie", one: "categoria", cols: &["color", "note"], fields: &[ID, f("color", "Colore", Kind::Pick(COLORS), "viola", ""), NOTE] },
+    Section { key: "schedules", title: "Firewall: Orari", one: "orario", cols: &["days", "from", "to", "note"], fields: &[
+        ID, f("days", "Giorni", Kind::Many(DAYS), "mon,tue,wed,thu,fri", ""), f("from", "Dalle", Kind::Clock, "08:00", ""),
+        f("to", "Alle", Kind::Clock, "18:00", "Se viene prima dell'inizio, passa la mezzanotte"), NOTE,
+    ] },
+    Section { key: "pipes", title: "Firewall: Shaper: Tubi", one: "tubo", cols: &["down", "up", "note"], fields: &[
+        ID, f("down", "Download (Mbit/s)", Kind::Num(1, 100_000), "10", "Banda in totale per tutto quello che passa nel tubo"), f("up", "Upload (Mbit/s)", Kind::Num(1, 100_000), "2", ""), NOTE,
+    ] },
+    Section { key: "shaper", title: "Firewall: Shaper: Regole", one: "regola", cols: &["iface", "proto", "src", "port", "pipe"], fields: &[
+        ON, NAME, f("iface", "Interfaccia", Kind::Ref(INSIDE, LAN), "lan", ""), f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""), SRC,
+        f("port", "Porta remota", Kind::Ports, "", "Vuoto = tutte"), f("pipe", "Tubo", Kind::Ref(&["pipes"], &[]), "", ""),
+    ] },
+    Section { key: "networks", title: "Interfacce: Reti", one: "rete", cols: &["port", "tag", "addr", "verdict", "note"], fields: &[
+        ON, ID, f("port", "Porta fisica", Kind::Iface, "", "Come la chiama Linux: enp4s0"), f("tag", "Tag VLAN", Kind::OptNum(1, 4094), "", "Vuoto = la porta intera, senza VLAN"),
+        f("addr", "Indirizzo del firewall", Kind::Cidr, "", "192.168.20.1/24"), f("verdict", "Regola finale verso Internet", Kind::Pick(VERDICTS), "accept", "Le reti interne non si parlano tra loro, salvo una regola"), NOTE,
+    ] },
+    Section { key: "vips", title: "Interfacce: IP virtuali", one: "IP virtuale", cols: &["iface", "addr"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "wan", ""), f("addr", "Indirizzo", Kind::Cidr, "", "203.0.113.10/32")] },
+    Section { key: "neighbors", title: "Interfacce: Vicini", one: "vicino", cols: &["iface", "ip", "mac"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "lan", ""), f("ip", "Indirizzo IP", Kind::Ip, "", ""), f("mac", "Indirizzo MAC", Kind::Mac, "", "")] },
+    Section { key: "routes", title: "Sistema: Rotte: Configurazione", one: "rotta", cols: &["net", "via"], fields: &[ON, NAME, f("net", "Rete", Kind::Net, "", "10.20.0.0/16"), f("via", "Gateway", Kind::Ip, "", "Deve stare in una rete collegata")] },
+    Section { key: "dns", title: "Servizi: DNS e DHCP: Generale", one: "", cols: &[], fields: &[
+        f("on", "Acceso", Kind::Bool, "true", "Spento, la rete interna resta senza DNS e senza indirizzi automatici"),
+        f("upstream", "Server DNS", Kind::Lines, "9.9.9.9\n149.112.112.112", "A chi girare le domande, un IP per riga"),
+        f("domain", "Dominio locale", Kind::Host, "lan", "I dispositivi rispondono a nome.lan"),
+        f("log", "Registra le domande", Kind::Bool, "false", "Serve a Rapporti: DNS. Dice chi visita cosa: avvisa chi usa la rete"),
+        f("allow", "Domini sempre permessi", Kind::Lines, "", "Vincono sulle blocklist, uno per riga"),
+    ] },
+    Section { key: "dhcp", title: "Servizi: DNS e DHCP: Intervalli DHCP", one: "intervallo", cols: &["iface", "from", "to", "hours"], fields: &[
+        ON, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN), "lan", ""), f("from", "Dal", Kind::Ip, "", "192.168.10.100"), f("to", "Al", Kind::Ip, "", "192.168.10.200"),
+        f("hours", "Durata (ore)", Kind::Num(1, 720), "12", ""), NOTE,
+    ] },
+    Section { key: "hosts", title: "Servizi: DNS e DHCP: Host", one: "host", cols: &["host", "ip", "mac", "note"], fields: &[
+        ON, f("host", "Nome", Kind::Host, "", "nas risponde anche a nas.lan"), f("ip", "Indirizzo IP", Kind::Ip, "", ""), f("mac", "Indirizzo MAC", Kind::OptMac, "", "Se c'è, il DHCP gli dà sempre questo indirizzo"), NOTE,
+    ] },
+    Section { key: "domains", title: "Servizi: DNS e DHCP: Domini", one: "dominio", cols: &["domain", "to", "note"], fields: &[
+        ON, f("domain", "Dominio", Kind::Host, "", "Vale anche per i sottodomini"), f("to", "Server DNS", Kind::OptIp, "", "Vuoto = il dominio non esiste più"), NOTE,
+    ] },
+    Section { key: "blocklists", title: "Servizi: DNS e DHCP: Blocklist", one: "blocklist", cols: &["url"], fields: &[ON, NAME, f("url", "Indirizzo", Kind::Url, "", "Un file con un dominio per riga, oppure in formato hosts")] },
+    Section { key: "wg", title: "VPN: WireGuard: Istanze", one: "istanza", cols: &["port", "addr", "verdict", "endpoint"], fields: &[
+        ON, ID, f("port", "Porta UDP", Kind::Port, "51820", "Si apre da sola sulla WAN"), f("addr", "Indirizzo nel tunnel", Kind::Cidr, "10.40.3.1/24", ""),
+        f("verdict", "Regola finale verso Internet", Kind::Pick(VERDICTS), "accept", "Per arrivare alla LAN serve una regola"),
+        f("endpoint", "Nome pubblico", Kind::OptHost, "", "Come i client trovano questo firewall. Serve al generatore"),
+    ] },
+    Section { key: "peers", title: "VPN: WireGuard: Peer", one: "peer", cols: &["wg", "ips", "host"], fields: &[
+        ON, NAME, f("wg", "Istanza", Kind::Ref(&["wg"], &[]), "", ""), f("key", "Chiave pubblica", Kind::Key, "", ""), f("ips", "Indirizzi permessi", Kind::Lines, "", "Una rete per riga: 10.40.3.2/32"),
+        f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
+    ] },
+    Section { key: "syslog", title: "Sistema: Impostazioni: Log remoto", one: "destinazione", cols: &["host", "port", "proto", "what"], fields: &[
+        ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
+        f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
+    ] },
+    Section { key: "cron", title: "Sistema: Impostazioni: Pianificazioni", one: "pianificazione", cols: &["days", "at", "what"], fields: &[
+        ON, NAME, f("days", "Giorni", Kind::Many(DAYS), "sun", ""), f("at", "Ora", Kind::Clock, "04:20", ""),
+        f("what", "Cosa fare", Kind::Pick(&[("lists", "Aggiorna alias e blocklist"), ("dns", "Riavvia DNS e DHCP"), ("reboot", "Riavvia il firewall")]), "lists", ""),
+    ] },
+    Section { key: "sysctl", title: "Sistema: Impostazioni: Parametri del kernel", one: "parametro", cols: &["key", "value", "note"], fields: &[
+        ON, f("key", "Parametro", Kind::Pick(SYSCTLS), "net.ipv4.tcp_syncookies", ""), f("value", "Valore", Kind::Num(0, 1_000_000_000), "1", ""), NOTE,
+    ] },
+    Section { key: "wol", title: "Servizi: Wake on LAN", one: "macchina", cols: &["iface", "mac"], fields: &[NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN), "lan", ""), f("mac", "Indirizzo MAC", Kind::Mac, "", "")] },
+];
+
+/// Only these: a free text key would let a proposal switch off protections.
+const SYSCTLS: Choices = &[
+    ("net.ipv4.tcp_syncookies", "tcp_syncookies"), ("net.ipv4.tcp_max_syn_backlog", "tcp_max_syn_backlog"), ("net.core.somaxconn", "somaxconn"),
+    ("net.core.netdev_max_backlog", "netdev_max_backlog"), ("net.core.netdev_budget", "netdev_budget"), ("net.core.rmem_max", "rmem_max"), ("net.core.wmem_max", "wmem_max"),
+    ("net.netfilter.nf_conntrack_tcp_timeout_established", "nf_conntrack_tcp_timeout_established"), ("net.netfilter.nf_conntrack_udp_timeout", "nf_conntrack_udp_timeout"),
+    ("net.netfilter.nf_conntrack_udp_timeout_stream", "nf_conntrack_udp_timeout_stream"), ("net.ipv4.neigh.default.gc_thresh3", "neigh.gc_thresh3"),
+];
+
+pub fn section(key: &str) -> &'static Section {
+    SECTIONS.iter().find(|s| s.key == key).unwrap()
+}
+
+/// Canonical form of one value, or what is wrong with it.
+fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
+    if let Kind::Bool = kind {
+        return match value {
+            Value::Bool(b) => Ok(json!(b)),
+            Value::String(s) if s == "true" || s == "false" => Ok(json!(s == "true")),
+            _ => Err("serve true o false".into()),
+        };
+    }
+    let given = match value {
+        Value::String(s) => s.trim().to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => String::new(),
+        // JSON clients may send lists as lists.
+        Value::Array(a) => a.iter().map(|v| v.as_str().map_or(v.to_string(), String::from)).collect::<Vec<_>>().join(if matches!(kind, Kind::Lines) { "\n" } else { "," }),
+        _ => return Err("valore non valido".into()),
+    };
+    let s = given.as_str();
+    fn typed<T: FromStr + ToString>(s: &str, why: &str) -> Result<String, String> {
+        s.parse::<T>().map(|v| v.to_string()).map_err(|_| if s.is_empty() { why.to_string() } else { format!("«{}»: {why}", s.chars().take(60).collect::<String>()) })
+    }
+    fn number(s: &str, min: u32, max: u32) -> Result<String, String> {
+        s.parse::<u32>().ok().filter(|n| (min..=max).contains(n)).map(|n| n.to_string()).ok_or(format!("serve un numero da {min} a {max}"))
+    }
+    Ok(json!(match kind {
+        Kind::Bool => unreachable!(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost if s.is_empty() => String::new(),
+        Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
+        Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
+        Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
+        Kind::Many(of) => {
+            let given: Vec<&str> = s.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+            if given.is_empty() || given.iter().any(|g| of.iter().all(|c| c.0 != *g)) {
+                return Err("scelta non valida".into());
+            }
+            of.iter().map(|c| c.0).filter(|c| given.contains(c)).collect::<Vec<_>>().join(",")
+        }
+        Kind::Ref(_, fixed) if fixed.iter().any(|c| c.0 == s) => s.to_string(),
+        Kind::Ref(..) => typed::<Name>(s, "scegli una voce")?,
+        Kind::Num(min, max) | Kind::OptNum(min, max) => number(s, *min, *max)?,
+        Kind::Addr => typed::<Addr>(s, "non è un IPv4, una rete tipo 10.0.0.0/24 o il nome di un alias")?,
+        Kind::Ip | Kind::OptIp => typed::<Ipv4Addr>(s, "serve un IPv4")?,
+        Kind::Net => typed::<Net>(s, "serve una rete tipo 10.0.0.0/24")?,
+        Kind::Cidr => typed::<Cidr>(s, "serve un indirizzo con la rete, tipo 192.168.20.1/24")?,
+        Kind::Port | Kind::OptPort => number(s, 1, 65535)?,
+        Kind::Ports => typed::<Ports>(s, "servono porte da 1 a 65535: 443, 80,443 o 8000-8100, senza sovrapposizioni")?,
+        Kind::Mac | Kind::OptMac => typed::<Mac>(&s.to_ascii_lowercase().replace('-', ":"), "serve un MAC tipo 02:1a:4b:00:7e:11")?,
+        Kind::Host | Kind::OptHost => typed::<Host>(&s.to_ascii_lowercase(), "serve un nome tipo nas.lan")?,
+        Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
+        Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
+        Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://")?,
+        Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
+        Kind::Lines => {
+            let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
+            if lines.len() > 5000 { return Err("troppe righe (massimo 5000)".into()) }
+            lines.join("\n")
+        }
+    }))
+}
+
+/// A row with every field present and canonical. `at` says where, for the errors.
+pub fn clean_row(sec: &Section, row: &Value, at: &str) -> Result<Value, String> {
+    let row = row.as_object().ok_or(format!("{at}: serve un oggetto JSON"))?;
+    let mut out = Map::new();
+    for f in sec.fields {
+        let value = row.get(f.key).cloned().unwrap_or(json!(f.default));
+        out.insert(f.key.into(), clean(&f.kind, &value).map_err(|e| format!("{at}, {}: {e}", f.label))?);
+    }
+    Ok(out.into())
+}
+
+// ---------------------------------------------------------------- the typed config
+
+fn num<'de, D: Deserializer<'de>, T: FromStr>(d: D) -> Result<T, D::Error> {
+    String::deserialize(d)?.parse().map_err(|_| D::Error::custom("bad value"))
+}
+
+fn opt<'de, D: Deserializer<'de>, T: FromStr>(d: D) -> Result<Option<T>, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.is_empty() { Ok(None) } else { s.parse().map(Some).map_err(|_| D::Error::custom("bad value")) }
+}
+
+fn lines<'de, D: Deserializer<'de>, T: FromStr>(d: D) -> Result<Vec<T>, D::Error> {
+    String::deserialize(d)?.lines().map(|l| l.parse().map_err(|_| D::Error::custom(format!("«{}» non è valido", l.chars().take(60).collect::<String>())))).collect()
+}
+
+fn minutes<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    clock(&String::deserialize(d)?).ok_or(D::Error::custom("bad value"))
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Rule {
+    pub on: bool,
+    pub action: Action,
+    pub iface: Name,
+    pub proto: Proto,
+    pub src_not: bool,
+    pub src: Addr,
+    pub dst_not: bool,
+    pub dst: Addr,
+    pub port: Ports,
+    pub log: bool,
+    #[serde(deserialize_with = "opt")]
+    pub schedule: Option<Name>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Forward {
+    pub on: bool,
+    pub proto: Proto,
+    pub src: Addr,
+    pub port: Ports,
+    pub to: Ipv4Addr,
+    #[serde(deserialize_with = "opt")]
+    pub to_port: Option<u16>,
+    pub log: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct OneToOne {
+    pub on: bool,
+    pub ext: Ipv4Addr,
+    pub int: Ipv4Addr,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Outbound {
+    pub on: bool,
+    pub proto: Proto,
+    pub src: Addr,
+    pub dst: Addr,
+    pub port: Ports,
+    #[serde(deserialize_with = "opt")]
+    pub to: Option<Ipv4Addr>,
+    pub nonat: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Alias {
+    pub name: Name,
+    pub kind: AliasKind,
+    pub content: String,
+    #[serde(deserialize_with = "num")]
+    pub hours: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Schedule {
+    pub name: Name,
+    pub days: String,
+    #[serde(deserialize_with = "minutes")]
+    pub from: u16,
+    #[serde(deserialize_with = "minutes")]
+    pub to: u16,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Pipe {
+    pub name: Name,
+    #[serde(deserialize_with = "num")]
+    pub down: u32,
+    #[serde(deserialize_with = "num")]
+    pub up: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Shape {
+    pub on: bool,
+    pub iface: Name,
+    pub proto: Proto,
+    pub src: Addr,
+    pub port: Ports,
+    pub pipe: Name,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Network {
+    pub on: bool,
+    pub name: Name,
+    pub port: Iface,
+    #[serde(deserialize_with = "opt")]
+    pub tag: Option<u16>,
+    pub addr: Cidr,
+    pub verdict: Action,
+}
+
+impl Network {
+    pub fn dev(&self) -> String {
+        match self.tag {
+            Some(tag) => format!("{}.{tag}", &self.port[..self.port.len().min(10)]),
+            None => self.port.to_string(),
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Vip {
+    pub on: bool,
+    pub iface: Name,
+    pub addr: Cidr,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Neighbor {
+    pub on: bool,
+    pub iface: Name,
+    pub ip: Ipv4Addr,
+    pub mac: Mac,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Route {
+    pub on: bool,
+    pub net: Net,
+    pub via: Ipv4Addr,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Dns {
+    pub on: bool,
+    #[serde(deserialize_with = "lines")]
+    pub upstream: Vec<Ipv4Addr>,
+    pub domain: Host,
+    pub log: bool,
+    #[serde(deserialize_with = "lines")]
+    pub allow: Vec<Host>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Dhcp {
+    pub on: bool,
+    pub iface: Name,
+    pub from: Ipv4Addr,
+    pub to: Ipv4Addr,
+    #[serde(deserialize_with = "num")]
+    pub hours: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct HostRow {
+    pub on: bool,
+    pub host: Host,
+    pub ip: Ipv4Addr,
+    #[serde(deserialize_with = "opt")]
+    pub mac: Option<Mac>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Domain {
+    pub on: bool,
+    pub domain: Host,
+    #[serde(deserialize_with = "opt")]
+    pub to: Option<Ipv4Addr>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Blocklist {
+    pub on: bool,
+    pub url: Url,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Wg {
+    pub on: bool,
+    pub name: Name,
+    #[serde(deserialize_with = "num")]
+    pub port: u16,
+    pub addr: Cidr,
+    pub verdict: Action,
+    #[serde(deserialize_with = "opt")]
+    pub endpoint: Option<Host>,
+}
+
+impl Wg {
+    pub fn dev(&self) -> String {
+        format!("wg-{}", self.name)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Peer {
+    pub on: bool,
+    pub wg: Name,
+    pub key: Key,
+    #[serde(deserialize_with = "lines")]
+    pub ips: Vec<Net>,
+    #[serde(deserialize_with = "opt")]
+    pub host: Option<Host>,
+    #[serde(deserialize_with = "opt")]
+    pub port: Option<u16>,
+    #[serde(deserialize_with = "opt")]
+    pub keepalive: Option<u16>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Syslog {
+    pub on: bool,
+    pub host: Host,
+    #[serde(deserialize_with = "num")]
+    pub port: u16,
+    pub proto: Proto,
+    pub what: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Cron {
+    pub on: bool,
+    pub days: String,
+    #[serde(deserialize_with = "minutes")]
+    pub at: u16,
+    pub what: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sysctl {
+    pub on: bool,
+    pub key: String,
+    #[serde(deserialize_with = "num")]
+    pub value: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Config {
+    pub lan_default: Action,
+    #[serde(deserialize_with = "num")]
+    pub chaos: u8,
+    pub ids: Ids,
+    pub trap_ports: Ports,
+    #[serde(deserialize_with = "num")]
+    pub scan_rate: u32,
+    #[serde(deserialize_with = "num")]
+    pub ban_minutes: u32,
+    pub trusted: Addr,
+    pub log_default: bool,
+    pub block_bogons: bool,
+    pub reflection: bool,
+    pub mss_clamp: bool,
+    #[serde(deserialize_with = "opt")]
+    pub max_states: Option<u32>,
+    pub four_eyes: bool,
+    pub rules: Vec<Rule>,
+    pub forwards: Vec<Forward>,
+    pub onetoone: Vec<OneToOne>,
+    pub outbound: Vec<Outbound>,
+    pub aliases: Vec<Alias>,
+    pub schedules: Vec<Schedule>,
+    pub pipes: Vec<Pipe>,
+    pub shaper: Vec<Shape>,
+    pub networks: Vec<Network>,
+    pub vips: Vec<Vip>,
+    pub neighbors: Vec<Neighbor>,
+    pub routes: Vec<Route>,
+    pub dns: Dns,
+    pub dhcp: Vec<Dhcp>,
+    pub hosts: Vec<HostRow>,
+    pub domains: Vec<Domain>,
+    pub blocklists: Vec<Blocklist>,
+    pub wg: Vec<Wg>,
+    pub peers: Vec<Peer>,
+    pub syslog: Vec<Syslog>,
+    pub cron: Vec<Cron>,
+    pub sysctl: Vec<Sysctl>,
+    /// The canonical text form of all this: what is saved, shown, compared and sent.
+    #[serde(skip)]
+    pub json: Value,
+}
+
+/// Only tests raise it, to prove what chaos can never open.
+fn chaos_max() -> u8 {
+    env::var("SLOPWALL_CHAOS_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(5)
+}
+
+impl Config {
+    /// Checks everything. Missing sections and fields get their defaults, unknown ones are refused: a typo must not change the meaning quietly.
+    pub fn new(given: &Value) -> Result<Config, String> {
+        let map = given.as_object().ok_or("Configurazione: serve un oggetto JSON")?;
+        let known = |k: &String| SECTIONS.iter().any(|s| s.key == k.as_str()) || section("").fields.iter().any(|f| f.key == k.as_str());
+        if let Some(k) = map.keys().find(|k| k.is_empty() || !known(k)) {
+            return Err(format!("Configurazione: «{}» non esiste", k.chars().take(60).collect::<String>()));
+        }
+        let mut out = Map::new();
+        for sec in SECTIONS {
+            let at = |n: usize| format!("{}, riga {}", sec.title, n + 1);
+            if sec.key.is_empty() {
+                out.extend(clean_row(sec, given, sec.title)?.as_object().unwrap().clone());
+            } else if sec.one.is_empty() {
+                let row = map.get(sec.key).cloned().unwrap_or(json!({}));
+                unknown(sec, &row, sec.title)?;
+                out.insert(sec.key.into(), clean_row(sec, &row, sec.title)?);
+            } else {
+                let rows = map.get(sec.key).map_or(Ok(&[][..]), |v| v.as_array().map(Vec::as_slice).ok_or(format!("{}: serve una lista", sec.title)))?;
+                if rows.len() > 500 {
+                    return Err(format!("{}: massimo 500 righe", sec.title));
+                }
+                let mut clean = vec![];
+                for (n, row) in rows.iter().enumerate() {
+                    unknown(sec, row, &at(n))?;
+                    clean.push(clean_row(sec, row, &at(n))?);
+                }
+                out.insert(sec.key.into(), clean.into());
+            }
+        }
+        let json = Value::from(out);
+        references(&json)?;
+        let mut cfg: Config = serde_json::from_value(json.clone()).map_err(|e| format!("Configurazione: {e}"))?;
+        cfg.json = json;
+        cfg.cross_checks()?;
+        Ok(cfg)
+    }
+
+    fn cross_checks(&self) -> Result<(), String> {
+        let max = chaos_max();
+        if self.chaos > max {
+            return Err(format!("Firewall: Caos: scegli una percentuale da 0 a {max}"));
+        }
+        if let Addr::Me = self.trusted {
+            return Err("Firewall: Impostazioni, Mai bannati: serve un indirizzo, non il firewall".into());
+        }
+        for a in &self.aliases {
+            // An empty address is shown as "tutti".
+            if ["firewall", "tutti"].contains(&&*a.name) {
+                return Err(format!("Firewall: Alias: «{}» è un nome riservato", a.name));
+            }
+            let bad = |l: &str| match a.kind {
+                AliasKind::Net => l.parse::<Net>().is_err(),
+                AliasKind::Port => !matches!(l.parse(), Ok(Ports::List(_))),
+                AliasKind::Mac => l.parse::<Mac>().is_err(),
+                AliasKind::Url => l.parse::<Url>().is_err(),
+            };
+            if let Some(l) = a.content.lines().find(|l| bad(l)) {
+                return Err(format!("Firewall: Alias, «{}»: «{}» non va bene per questo tipo", a.name, l.chars().take(60).collect::<String>()));
+            }
+        }
+        // No schedule is shown as "Sempre".
+        if self.schedules.iter().any(|s| &*s.name == "sempre") {
+            return Err("Firewall: Orari: «sempre» è un nome riservato".into());
+        }
+        let addr = |at: &str, a: &Addr| match a {
+            Addr::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind != AliasKind::Port) => Err(format!("{at}: non c'è un alias di indirizzi «{n}»")),
+            _ => Ok(()),
+        };
+        let port = |at: &str, p: &Ports, proto: Proto| match p {
+            Ports::Any => Ok(()),
+            _ if matches!(proto, Proto::Any | Proto::Icmp) => Err(format!("{at}: per indicare una porta scegli TCP o UDP")),
+            Ports::Alias(n) if !self.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Port) => Err(format!("{at}: non c'è un alias di porte «{n}»")),
+            _ => Ok(()),
+        };
+        for (n, r) in self.rules.iter().enumerate() {
+            let at = format!("Firewall: Regole, riga {}", n + 1);
+            addr(&at, &r.src)?;
+            addr(&at, &r.dst)?;
+            port(&at, &r.port, r.proto)?;
+            if r.src == Addr::Me {
+                return Err(format!("{at}: il firewall non può essere la sorgente"));
+            }
+            if matches!(r.dst, Addr::Alias(ref n) if self.aliases.iter().any(|a| a.name == *n && a.kind == AliasKind::Mac)) {
+                return Err(format!("{at}: un alias MAC vale solo come sorgente"));
+            }
+            if (r.src_not && r.src == Addr::Any) || (r.dst_not && matches!(r.dst, Addr::Any | Addr::Me)) {
+                return Err(format!("{at}: per invertire serve un indirizzo"));
+            }
+            // Without a destination it would open every host behind the firewall.
+            if &*r.iface == "wan" && r.action == Action::Accept && (r.dst == Addr::Any || r.dst_not) {
+                return Err(format!("{at}: una regola che fa passare da Internet deve dire verso quale destinazione"));
+            }
+        }
+        let mut taken = HashSet::new();
+        for (n, w) in self.forwards.iter().enumerate() {
+            let at = format!("Firewall: NAT: Port forward, riga {}", n + 1);
+            addr(&at, &w.src)?;
+            port(&at, &w.port, w.proto)?;
+            if w.port == Ports::Any || w.src == Addr::Me {
+                return Err(format!("{at}: servono la porta WAN e una sorgente diversa dal firewall"));
+            }
+            if w.to_port.is_some() && !matches!(&w.port, Ports::List(l) if l.len() == 1 && l[0].0 == l[0].1) {
+                return Err(format!("{at}: la porta del server si può cambiare solo con una porta WAN singola"));
+            }
+            for proto in [Proto::Tcp, Proto::Udp] {
+                if w.on && (w.proto == proto || w.proto == Proto::Both) && !taken.insert((proto, w.port.to_string(), w.src.to_string())) {
+                    return Err(format!("{at}: {} {} è già inoltrata", proto.to_string().to_uppercase(), w.port));
+                }
+            }
+        }
+        for (n, o) in self.outbound.iter().enumerate() {
+            let at = format!("Firewall: NAT: In uscita, riga {}", n + 1);
+            addr(&at, &o.src)?;
+            addr(&at, &o.dst)?;
+            port(&at, &o.port, o.proto)?;
+            if o.src == Addr::Me || o.dst == Addr::Me {
+                return Err(format!("{at}: qui servono indirizzi, non il firewall"));
+            }
+        }
+        for (n, s) in self.shaper.iter().enumerate() {
+            let at = format!("Firewall: Shaper: Regole, riga {}", n + 1);
+            addr(&at, &s.src)?;
+            port(&at, &s.port, s.proto)?;
+            if s.src == Addr::Me {
+                return Err(format!("{at}: qui serve un indirizzo, non il firewall"));
+            }
+        }
+        let mut devs = HashSet::new();
+        for w in &self.networks {
+            if ["lan", "wan", "mgmt", "any"].contains(&&*w.name) {
+                return Err(format!("Interfacce: Reti: «{}» è un nome riservato", w.name));
+            }
+            if !devs.insert(w.dev()) {
+                return Err(format!("Interfacce: Reti: {} è usata due volte", w.dev()));
+            }
+        }
+        if let Some(w) = self.wg.iter().find(|w| ["lan", "wan", "mgmt", "any"].contains(&&*w.name) || self.networks.iter().any(|n| n.name == w.name)) {
+            return Err(format!("VPN: WireGuard: Istanze: il nome «{}» è già preso", w.name));
+        }
+        if let Some(d) = self.dhcp.iter().find(|d| d.from > d.to) {
+            return Err(format!("Servizi: DNS e DHCP: Intervalli DHCP: {} viene dopo {}", d.from, d.to));
+        }
+        Ok(())
+    }
+
+    /// Checks that need to know the real interfaces.
+    pub fn fits(&self, s: &Settings) -> Result<(), String> {
+        for n in self.networks.iter().filter(|n| n.on) {
+            let taken = [&s.wan, &s.lan, &s.mgmt].iter().any(|i| ***i == n.dev());
+            if taken || (n.tag.is_none() && n.port == s.mgmt) {
+                return Err(format!("Interfacce: Reti, «{}»: la porta {} ha già un altro lavoro", n.name, n.dev()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The Linux interface behind a name used in a rule.
+    pub fn dev(&self, s: &Settings, name: &str) -> Option<String> {
+        match name {
+            "lan" => Some(s.lan.to_string()),
+            "wan" => Some(s.wan.to_string()),
+            _ => self.networks.iter().find(|n| n.on && *n.name == *name).map(Network::dev).or_else(|| self.wg.iter().find(|w| w.on && *w.name == *name).map(Wg::dev)),
+        }
+    }
+
+    /// Inside networks: name, interface, final rule.
+    pub fn inside(&self, s: &Settings) -> Vec<(String, String, Action)> {
+        let mut all = vec![("lan".to_string(), s.lan.to_string(), self.lan_default)];
+        all.extend(self.networks.iter().filter(|n| n.on).map(|n| (n.name.to_string(), n.dev(), n.verdict)));
+        all.extend(self.wg.iter().filter(|w| w.on).map(|w| (w.name.to_string(), w.dev(), w.verdict)));
+        all
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config::new(&json!({})).unwrap()
+    }
+}
+
+impl PartialEq for Config {
+    fn eq(&self, other: &Self) -> bool {
+        self.json == other.json
+    }
+}
+
+fn unknown(sec: &Section, row: &Value, at: &str) -> Result<(), String> {
+    match row.as_object().into_iter().flat_map(|m| m.keys()).find(|k| sec.fields.iter().all(|f| f.key != k.as_str())) {
+        Some(k) => Err(format!("{at}: «{}» non esiste", k.chars().take(60).collect::<String>())),
+        None => Ok(()),
+    }
+}
+
+/// Names are unique in their section, and every name used exists.
+fn references(json: &Value) -> Result<(), String> {
+    let names = |key: &str| json[key].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str());
+    for sec in SECTIONS.iter().filter(|s| !s.one.is_empty()) {
+        if sec.fields.iter().any(|f| f.key == "name" && matches!(f.kind, Kind::Name)) {
+            let mut seen = HashSet::new();
+            if let Some(twice) = names(sec.key).find(|n| !seen.insert(*n)) {
+                return Err(format!("{}: «{twice}» c'è due volte", sec.title));
+            }
+        }
+        for f in sec.fields {
+            let Kind::Ref(to, fixed) = f.kind else { continue };
+            for (n, row) in json[sec.key].as_array().into_iter().flatten().enumerate() {
+                let name = row[f.key].as_str().unwrap_or_default();
+                if fixed.iter().all(|c| c.0 != name) && !to.iter().any(|t| names(t).any(|x| x == name)) {
+                    return Err(format!("{}, riga {}, {}: «{name}» non esiste", sec.title, n + 1, f.label));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn read<T: DeserializeOwned>(json: &[u8]) -> Result<T, String> {
+    serde_json::from_slice(json).map_err(|e| format!("JSON non leggibile: {e}"))
+}
+
+/// Written by the NixOS module, or by hand on Arch.
+#[derive(Deserialize)]
+pub struct Settings {
+    pub wan: Iface,
+    pub lan: Iface,
+    pub mgmt: Iface,
+    pub leases: PathBuf,
+    /// Used until someone confirms a config, and in place of a broken one.
+    #[serde(default)]
+    pub initial: Map<String, Value>,
+    #[serde(default = "model")]
+    pub model: String,
+    #[serde(default = "api_url")]
+    pub api_url: String,
+}
+
+fn model() -> String {
+    "claude-sonnet-5-6".into()
+}
+
+fn api_url() -> String {
+    "https://api.anthropic.com".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_values() {
+        for (given, want) in [("10.0.0.7/24", "10.0.0.0/24"), ("10.0.0.7", "10.0.0.7"), ("10.0.0.7/32", "10.0.0.7"), ("1.2.3.4/0", "0.0.0.0/0")] {
+            assert_eq!(given.parse::<Net>().unwrap().to_string(), want);
+        }
+        for bad in ["", "10.0.0", "10.0.0.0/33", "10.0.0.0/", "1.1.1.1 accept; #", "10.0.0.0/24/8"] {
+            assert!(bad.parse::<Net>().is_err(), "{bad}");
+        }
+        for (given, want) in [("443", "443"), ("443, 80", "80,443"), ("8000-8100", "8000-8100"), ("web", "web"), ("", "")] {
+            assert_eq!(given.parse::<Ports>().unwrap().to_string(), want);
+        }
+        for bad in ["0", "65536", "9-8", "80,80", "80-90,85", "80;accept", "-", "Web", "80 }"] {
+            assert!(bad.parse::<Ports>().is_err(), "{bad}");
+        }
+        for bad in ["1.1.1.1 accept", "a b", "a\"", "Nome", "x{", "nome_molto_lungo", "1a"] {
+            assert!(bad.parse::<Addr>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_config_survives_the_trip_through_json() {
+        let old = json!({"lan_default": "drop", "chaos": 0, "ids": "ips",
+            "rules": [{"on": true, "name": "x\u{7}", "action": "drop", "src": "10.0.0.9/8", "dst": null, "proto": "tcp", "port": 443}],
+            "forwards": [{"on": true, "name": "", "proto": "udp", "port": 53, "to": "10.0.0.2", "to_port": 5353}]});
+        let first = Config::new(&old).unwrap();
+        assert_eq!(first.json["rules"][0]["src"], "10.0.0.0/8");
+        assert_eq!(first.json["rules"][0]["name"], "x");
+        assert_eq!(first, Config::new(&first.json).unwrap());
+    }
+
+    #[test]
+    fn nonsense_is_refused() {
+        let rule = |k: &str, v: Value| {
+            let mut r = json!({"action": "drop", "iface": "lan"});
+            r[k] = v;
+            json!({"rules": [r]})
+        };
+        for bad in [json!([]), json!({"rulez": []}), json!({"": 1}), json!({"rules": {}}), json!({"chaos": 6}), json!({"chaos": -1}), json!({"dns": {"upstream": "1.1.1.1\nx y"}}),
+            rule("srk", json!("1.1.1.1")), rule("src", json!("nessuno")), rule("port", json!(443)), rule("schedule", json!("mai")), rule("iface", json!("mgmt")), rule("action", json!("maybe")),
+            json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
+            json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]})] {
+            assert!(Config::new(&bad).is_err(), "{bad}");
+        }
+    }
+}

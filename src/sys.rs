@@ -1,0 +1,112 @@
+//! Small helpers around Linux: commands, files, the clock.
+use serde_json::Value;
+use std::{fs, io::{ErrorKind, Write}, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+
+/// More than nft needs for the longest lists. The engine waits for these commands, and so does the rollback: one that hangs has to end.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
+/// How the error starts when a tool is not installed.
+pub const MISSING: &str = "manca il programma";
+
+/// Runs a command to its end. The error is what it printed.
+pub fn run(cmd: &[&str]) -> Result<String, String> {
+    run_with(cmd, "")
+}
+
+fn missing(tool: &str) -> String {
+    format!("{MISSING} {tool}")
+}
+
+pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
+    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()
+        .map_err(|e| if e.kind() == ErrorKind::NotFound { missing(cmd[0]) } else { format!("{}: {e}", cmd[0]) })?;
+    let (group, (done, over)) = (-(child.id() as libc::pid_t), channel::<()>());
+    // The whole group: a child of the command could hold on to our pipes.
+    // SAFETY: a signal to a group that this function still waits for.
+    thread::spawn(move || if over.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) { unsafe { libc::kill(group, libc::SIGKILL) }; });
+    // If it dies early the write fails, and its own message says more than "broken pipe".
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let out = child.wait_with_output().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    drop(done);
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    if out.status.signal() == Some(libc::SIGKILL) {
+        return Err(format!("{}: fermato, non ha finito in {} secondi", cmd[0], PATIENCE.as_secs()));
+    }
+    if let (["timeout", _, tool, ..], Some(127)) = (cmd, out.status.code()) {
+        return Err(missing(tool));
+    }
+    let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
+    Err(format!("{}: {}", cmd[0], if why.is_empty() { "non riuscito" } else { &why }))
+}
+
+pub fn json(cmd: &[&str]) -> Result<Value, String> {
+    let out = run(cmd)?;
+    // iproute2 prints nothing at all for an empty list.
+    if out.trim().is_empty() { Ok(Value::Array(vec![])) } else { serde_json::from_str(&out).map_err(|e| format!("{}: {e}", cmd[0])) }
+}
+
+/// Old file or new file, never half a file, not even after a power cut.
+pub fn save(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(text)?;
+    f.sync_all()?;
+    fs::rename(&tmp, path)?;
+    fs::File::open(path.parent().unwrap())?.sync_all()
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn local(time: u64) -> libc::tm {
+    let t = time as libc::time_t;
+    // SAFETY: both pointers are valid for the call, and an all-zero tm is a valid value.
+    unsafe {
+        let mut tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        tm
+    }
+}
+
+/// Day of the week (0 = Monday) and minutes since midnight, local time.
+pub fn weekday_minute(time: u64) -> (usize, u16) {
+    let tm = local(time);
+    ((tm.tm_wday as usize + 6) % 7, (tm.tm_hour * 60 + tm.tm_min) as u16)
+}
+
+/// 29/12/2026 13:05:09, local time.
+pub fn date(time: u64) -> String {
+    let t = local(time);
+    format!("{:02}/{:02}/{} {:02}:{:02}:{:02}", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900, t.tm_hour, t.tm_min, t.tm_sec)
+}
+
+/// Name of a Unix user.
+pub fn user(uid: u32) -> String {
+    let id = uid.to_string();
+    fs::read_to_string("/etc/passwd").unwrap_or_default().lines()
+        .find_map(|l| { let f: Vec<_> = l.split(':').collect(); (f.get(2) == Some(&id.as_str())).then(|| f[0].to_string()) })
+        .unwrap_or(format!("uid {uid}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_that_hangs_is_stopped_with_its_children() {
+        let start = SystemTime::now();
+        // Neither reads its input nor lets go of the pipes.
+        let e = run_with(&["sh", "-c", "sleep 1000 & wait"], &"x".repeat(1_000_000)).unwrap_err();
+        assert!(e.contains("non ha finito") && start.elapsed().unwrap() < PATIENCE * 3, "{e}");
+        assert_eq!(run(&["echo", "ciao"]).unwrap(), "ciao\n");
+    }
+
+    #[test]
+    fn a_missing_tool_is_named() {
+        let want = Err("manca il programma no-such-tool".to_string());
+        assert_eq!((run(&["no-such-tool"]), run(&["timeout", "5", "no-such-tool", "-x"])), (want.clone(), want));
+    }
+}

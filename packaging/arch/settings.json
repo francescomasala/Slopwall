@@ -1,0 +1,7 @@
+{
+  "wan": "CAMBIAMI: scheda verso Internet, per esempio wlan0",
+  "lan": "CAMBIAMI: scheda verso i tuoi dispositivi, per esempio enp2s0",
+  "mgmt": "CAMBIAMI: scheda da cui entri in SSH, per esempio enp3s0",
+  "leases": "/var/lib/slopwall-dns/dnsmasq.leases",
+  "model": "claude-sonnet-5-6"
+}

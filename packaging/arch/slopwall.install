@@ -1,0 +1,31 @@
+post_install() {
+  cat <<'MSG'
+==> slopwall è installato e ancora spento: non tocca la rete finché non glielo dici tu.
+    1. scrivi le tre schede di rete:  sudoedit /etc/slopwall/settings.json
+    2. spegni ufw:                    sudo ufw disable && sudo systemctl disable ufw
+    3. accendi slopwall:              sudo systemctl enable --now slopwall-gui
+    Prima leggi /usr/share/doc/slopwall/omarchy.md: bastano cinque minuti, i pacchetti aspettano.
+MSG
+}
+
+post_upgrade() {
+  # The rules stay in place meanwhile. Rules nobody confirmed go away, as after a crash.
+  systemctl daemon-reload
+  systemctl try-restart slopwall-gui.service
+}
+
+pre_remove() {
+  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service
+}
+
+post_remove() {
+  nft delete table inet slopwall 2>/dev/null
+  # Without rules this computer must not forward packets. Docker needs it, and filters its own.
+  systemctl is-active --quiet docker.service || echo 0 >/proc/sys/net/ipv4/ip_forward
+  if ! systemctl is-active --quiet ufw.service; then
+    echo '==> Regole tolte. ADESSO QUESTO COMPUTER NON HA NESSUN FIREWALL. Per tornare a ufw:'
+    echo '    sudo ufw enable && sudo systemctl enable ufw'
+  fi
+  echo '==> Restano la configurazione e i registri in /var/lib/slopwall e /var/lib/slopwall-dns.'
+  echo '    VLAN, WireGuard e shaper spariscono dal kernel al prossimo riavvio.'
+}
