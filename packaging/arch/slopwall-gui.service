@@ -1,0 +1,31 @@
+[Unit]
+Description=slopwall GUI
+Wants=slopwall-load.service
+After=slopwall-load.service
+
+[Service]
+ExecCondition=/usr/bin/grep -qv CAMBIAMI -z /etc/slopwall/settings.json
+ExecStart=/usr/bin/slopwall gui /etc/slopwall/settings.json
+# Drops rules that nobody confirmed.
+ExecStopPost=/usr/bin/slopwall load /etc/slopwall/settings.json
+# Read from /etc/credstore/slopwall.api-key. A name, not an absolute path: a missing absolute path stops the service.
+LoadCredential=api-key:slopwall.api-key
+Restart=on-failure
+# Slow enough to never reach the start limit (5 in 10 s), which would keep the GUI down.
+RestartSec=3
+# wheel can open the socket, nobody else.
+Group=wheel
+UMask=0007
+RuntimeDirectory=slopwall
+RuntimeDirectoryMode=0750
+StateDirectory=slopwall
+# RAW: ping and packet capture. Restarting services and rebooting go through systemd.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+Also=slopwall-load.service slopwall-dns.service

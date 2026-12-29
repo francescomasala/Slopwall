@@ -1,0 +1,18 @@
+#!/bin/bash
+# In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
+# Rules that are already there stay.
+nft list table inet slopwall >/dev/null 2>&1 && exit
+# The settings may be what is broken: take the name only if it looks like one.
+mgmt=$(sed -nE 's/.*"mgmt" *: *"([A-Za-z0-9_][A-Za-z0-9_.-]{0,14})".*/\1/p' /etc/slopwall/settings.json | head -n1)
+echo "slopwall load failed: everything is closed, except SSH from ${mgmt:-nowhere}" >&2
+exec nft -f - <<NFT
+table inet slopwall {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    ${mgmt:+iifname "$mgmt" tcp dport 22 accept}
+  }
+  chain forward { type filter hook forward priority filter; policy drop; }
+}
+NFT

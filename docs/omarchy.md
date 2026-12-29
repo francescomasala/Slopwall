@@ -1,0 +1,104 @@
+# slopwall su Omarchy
+
+Omarchy ha già un firewall (ufw) che protegge il portatile. slopwall serve quando quel computer deve fare da router per altri: prende il posto di ufw, non gli si affianca.
+
+## Quante schede di rete hai?
+
+`nmcli device` le elenca. Le reti sono tre: WAN (Internet), LAN (i tuoi dispositivi), MGMT (l'unica da cui si entra in SSH).
+
+| Schede | Cosa funziona | Cosa no |
+|---|---|---|
+| Tre | Tutto | |
+| Due, per esempio Wi-Fi come WAN e cavo come LAN | Tutto per chi sta attaccato alla LAN; la GUI si apre sul computer stesso | SSH e GUI da un altro computer |
+| Una | Il computer resta chiuso verso l'esterno, come con ufw | Tutto il resto: dietro non c'è nessuno. Tieniti ufw |
+
+Un adattatore USB-Ethernet vale come scheda. Per una rete che non hai scrivi un nome che non esiste, per esempio `nessuna1`.
+Regole, caos e shaper valgono per chi sta dietro, non per i programmi che girano sul firewall. Il Wi-Fi come LAN richiede un access point: slopwall non lo fa.
+
+## Installare
+
+```sh
+cd slopwall/packaging/arch
+makepkg -si
+```
+
+Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CAMBIAMI, i servizi non partono e la rete resta com'è.
+
+1. **Schede.** `sudoedit /etc/slopwall/settings.json`: al posto di CAMBIAMI i nomi veri, tre nomi diversi.
+
+2. **Indirizzi.** Omarchy usa NetworkManager. La WAN resta com'è. Per le altre due (qui `enp2s0` e `enp3s0`):
+
+   ```sh
+   sudo nmcli connection add type ethernet con-name slopwall-lan ifname enp2s0 ipv4.method manual ipv4.addresses 192.168.10.1/24 ipv6.method disabled
+   sudo nmcli connection add type ethernet con-name slopwall-mgmt ifname enp3s0 ipv4.method manual ipv4.addresses 192.168.99.1/24 ipv6.method disabled
+   ```
+
+   L'indirizzo compare quando colleghi il cavo. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
+
+3. **ufw.** Va spento con il suo comando, altrimenti il primo `ufw reload` di uno script di Omarchy lo riaccende:
+
+   ```sh
+   sudo ufw disable
+   sudo systemctl disable ufw
+   ```
+
+   Perché non tutti e due: un pacchetto passa solo se lo accettano entrambi. ufw scarta tutto quello che attraversa il computer, quindi NAT e port forward di slopwall non funzionerebbero, e nessuna delle due configurazioni lo direbbe.
+
+4. **slopwall.**
+
+   ```sh
+   sudo systemctl enable --now slopwall-gui
+   sudo reboot
+   ```
+
+   Il riavvio non è scaramanzia: toglie le regole che ufw e Docker hanno lasciato nel kernel.
+
+## Aprire la GUI
+
+Non ha password e non ascolta sulla rete: chi apre il socket comanda. Può farlo il gruppo `wheel`, e l'utente di Omarchy ne fa parte.
+
+**Da un altro computer**, attaccato alla MGMT. Sul firewall serve sshd: `omarchy-security-sshd` lo accende con una chiave.
+
+```sh
+ssh -N -L 8080:/run/slopwall/gui.sock TUOUTENTE@192.168.99.1
+```
+
+**Sul computer stesso**, senza sshd (socat in Omarchy c'è già):
+
+```sh
+socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/slopwall/gui.sock
+```
+
+Poi apri <http://localhost:8080>. Attenzione: finché socat gira, qualunque programma e qualunque utente di questo computer può comandare il firewall, e nel registro risulti tu. Chiudilo con Ctrl+C appena hai finito, e non metterlo in avvio automatico.
+
+Per l'agente AI (facoltativo) la chiave sta in `/etc/credstore/slopwall.api-key`, leggibile solo da root; poi `sudo systemctl restart slopwall-gui`.
+
+## Cosa cambia rispetto a ufw
+
+- **LocalSend** non riceve più. Per riaprirlo: Firewall: Regole, interfaccia WAN, destinazione `firewall`, porta 53317, TCP e UDP, accetta.
+- **Docker**: i container restano senza rete, e le porte pubblicate con `-p` rispondono solo da questo computer. Il rimedio semplice è `--network host`.
+
+## Aggiornare
+
+```sh
+git pull && cd packaging/arch && makepkg -si
+```
+
+`omarchy-update` non aggiorna slopwall. `settings.json` e la configurazione restano. La GUI si riavvia da sola; le regole in prova non ancora confermate vanno perse.
+
+## Tornare a ufw
+
+Prima si riaccende ufw, poi si toglie slopwall: così il computer non resta mai senza firewall.
+
+```sh
+sudo systemctl enable ufw
+sudo ufw enable
+sudo pacman -Rns slopwall
+sudo nmcli connection delete slopwall-lan slopwall-mgmt
+```
+
+Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+
+## Se ti sei chiuso fuori
+
+Dalla tastiera o dalla console seriale: `sudo systemctl stop slopwall-gui && sudo nft delete table inet slopwall`. Al riavvio slopwall torna; per tenerlo spento, `sudo systemctl disable slopwall-gui slopwall-load slopwall-dns`.

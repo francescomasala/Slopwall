@@ -1,0 +1,39 @@
+# Built from the tree around it, not from a download: run makepkg in this folder.
+pkgname=slopwall
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Agentic firewall with random chaos agent, done at 40C3'
+arch=(x86_64)
+license=(custom:none)
+depends=(bash bind conntrack-tools dnsmasq gcc-libs glibc iproute2 iputils nftables systemd tcpdump traceroute wireguard-tools)
+makedepends=(rust)
+optdepends=('openssh: open the GUI from another computer'
+            'socat: open the GUI on this computer')
+backup=(etc/slopwall/settings.json)
+install=slopwall.install
+# lto: C objects built with gcc's -flto do not link into a Rust binary. debug: the release profile strips.
+options=(!lto !debug)
+
+pkgver() {
+  sed -n 's/^version = "\(.*\)"/\1/p' "$startdir/../../Cargo.toml"
+}
+
+build() {
+  cd "$startdir/../.."
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked
+}
+
+check() {
+  cd "$startdir/../.."
+  CARGO_TARGET_DIR="$srcdir/target" cargo test --release --locked
+}
+
+package() {
+  install -Dm755 -t "$pkgdir/usr/bin" "$srcdir/target/release/slopwall"
+  cd "$startdir"
+  install -Dm755 -t "$pkgdir/usr/lib/slopwall" closed
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" slopwall-{load,gui,dns}.service
+  install -Dm644 modules.conf "$pkgdir/usr/lib/modules-load.d/slopwall.conf"
+  install -Dm644 -t "$pkgdir/etc/slopwall" settings.json
+  install -Dm644 -t "$pkgdir/usr/share/doc/slopwall" ../../docs/omarchy.md
+}

@@ -1,0 +1,30 @@
+[Unit]
+Description=slopwall DNS and DHCP
+After=slopwall-load.service
+# Written by the daemon, which also restarts this unit. No file: DNS and DHCP are switched off in the GUI.
+ConditionPathExists=/var/lib/slopwall/dnsmasq.conf
+
+[Service]
+# Starts as root, which can read the config, then becomes the user dnsmasq.
+ExecStart=/usr/bin/dnsmasq --keep-in-foreground --user=dnsmasq --group=dnsmasq --pid-file= --conf-file=/var/lib/slopwall/dnsmasq.conf
+Restart=on-failure
+RestartSec=3
+StateDirectory=slopwall-dns
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/run/slopwall
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
