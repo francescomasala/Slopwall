@@ -55,7 +55,7 @@ has "overview: interface" "$page" 'iface=fw">fw</a>'
 # A connection from the LAN to the WAN that stays open: say sends a line and counts how many times it came out at the other end.
 hear() { ip netns exec "$w" timeout 40 nc -l "$1" > "$tmp/heard" & for _ in $(seq 50); do ip netns exec "$w" ss -Hltn "sport = $1" | grep -q . && return; sleep 0.1; done; }
 hear 8088; exec 7> >(ip netns exec "$l" timeout 40 nc 10.91.0.2 8088 2>/dev/null); sleep 0.4
-say() { echo "$1" >&7; sleep 0.4; grep -c "^$1$" "$tmp/heard" || true; }
+say() { echo "$1" >&7; for _ in $(seq 20); do grep -q "^$1$" "$tmp/heard" && break; sleep 0.1; done; grep -c "^$1$" "$tmp/heard" || true; }
 is "a connection from the LAN works" "$(say uno)" 1
 code "$U$S?q=8088+established" >/dev/null; page=$(cat "$tmp/out")
 has "it is in the table" "$page" "10.91.0.2:8088"
