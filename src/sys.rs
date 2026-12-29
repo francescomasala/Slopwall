@@ -1,17 +1,25 @@
 //! Small helpers around Linux: commands, files, the clock.
 use serde_json::Value;
-use std::{fs, io::Write, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{ErrorKind, Write}, os::unix::process::{CommandExt, ExitStatusExt}, path::Path, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 /// More than nft needs for the longest lists. The engine waits for these commands, and so does the rollback: one that hangs has to end.
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
+/// How the error starts when a tool is not installed.
+pub const MISSING: &str = "manca il programma";
 
 /// Runs a command to its end. The error is what it printed.
 pub fn run(cmd: &[&str]) -> Result<String, String> {
     run_with(cmd, "")
 }
 
+fn missing(tool: &str) -> String {
+    format!("{MISSING} {tool}")
+}
+
 pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
-    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()
+        .map_err(|e| if e.kind() == ErrorKind::NotFound { missing(cmd[0]) } else { format!("{}: {e}", cmd[0]) })?;
     let (group, (done, over)) = (-(child.id() as libc::pid_t), channel::<()>());
     // The whole group: a child of the command could hold on to our pipes.
     // SAFETY: a signal to a group that this function still waits for.
@@ -25,6 +33,9 @@ pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
     }
     if out.status.signal() == Some(libc::SIGKILL) {
         return Err(format!("{}: fermato, non ha finito in {} secondi", cmd[0], PATIENCE.as_secs()));
+    }
+    if let (["timeout", _, tool, ..], Some(127)) = (cmd, out.status.code()) {
+        return Err(missing(tool));
     }
     let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
     Err(format!("{}: {}", cmd[0], if why.is_empty() { "non riuscito" } else { &why }))
@@ -91,5 +102,11 @@ mod tests {
         let e = run_with(&["sh", "-c", "sleep 1000 & wait"], &"x".repeat(1_000_000)).unwrap_err();
         assert!(e.contains("non ha finito") && start.elapsed().unwrap() < PATIENCE * 3, "{e}");
         assert_eq!(run(&["echo", "ciao"]).unwrap(), "ciao\n");
+    }
+
+    #[test]
+    fn a_missing_tool_is_named() {
+        let want = Err("manca il programma no-such-tool".to_string());
+        assert_eq!((run(&["no-such-tool"]), run(&["timeout", "5", "no-such-tool", "-x"])), (want.clone(), want));
     }
 }

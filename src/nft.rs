@@ -113,9 +113,9 @@ flush table inet slopwall\n";
         let ban = if ips { "add @banned { ip saddr } " } else { "" };
         if cfg.trap_ports != Ports::Any {
             let trap = proto(Proto::Tcp, &cfg.trap_ports, "dport");
-            out += &format!("    {trap}add @honeypot {{ ip saddr . tcp dport }}\n    {trap}{ban}counter drop comment \"honeypot\"\n");
+            out += &format!("    {trap}update @honeypot {{ ip saddr . tcp dport }}\n    {trap}{ban}counter drop comment \"honeypot\"\n");
         }
-        out += &format!("    update @scan_meter {{ ip saddr limit rate over {0}/minute burst {0} packets }} {ban}add @scanner {{ ip saddr }} counter drop comment \"scan\"\n", cfg.scan_rate);
+        out += &format!("    update @scan_meter {{ ip saddr limit rate over {0}/minute burst {0} packets }} {ban}update @scanner {{ ip saddr }} counter drop comment \"scan\"\n", cfg.scan_rate);
     }
     out += "    counter drop comment \"wan_drop\"\n  }\n";
 

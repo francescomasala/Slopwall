@@ -11,21 +11,21 @@ page=$(cat "$tmp/out")
 # The kernel tells about a cable a moment later.
 soon() { for _ in $(seq 30); do grep -qF "$3" <<<"$(live "$2")" && break; sleep 0.1; done; has "$1" "$(live "$2")" "$3"; }
 blade() { grep -o "<a class=\"blade[^>]*href=\"[^\"]*\".\{0,900\}<b>$1</b> <em>[A-Za-z]*" <<<"$page" | grep -o '[A-Za-z]*$'; }
-is "blade: firewall on" "$(blade Firewall)" Accesa
-is "blade: chaos on" "$(blade Caos)" Accesa
-is "blade: IDS on" "$(blade IDS/IPS)" Accesa
-is "blade: DNS off" "$(blade "DNS e DHCP")" Spenta
-is "blade: lists without DNS are off" "$(blade Blocklist)" Spenta
-is "blade: WireGuard off" "$(blade WireGuard)" Spenta
-is "blade: agent without a key off" "$(blade "Agente AI")" Spenta
+is "blade: firewall on" "$(blade Firewall)" ON
+is "blade: chaos on" "$(blade Caos)" ON
+is "blade: IDS on" "$(blade IDS/IPS)" ON
+is "blade: DNS off" "$(blade "DNS e DHCP")" OFF
+is "blade: lists without DNS are off" "$(blade Blocklist)" OFF
+is "blade: WireGuard off" "$(blade WireGuard)" OFF
+is "blade: agent without a key off" "$(blade "Agente AI")" OFF
 has "blade: counts the rules" "$page" "1 regola, 0 porte aperte"
 for name in ports system traffic gateway services log alerts states; do has "dashboard shows $name" "$page" "src=\"/live/$name\""; done
 hasnt "no inline style" "$page" "style="
 
 apply '{"chaos":0,"ids":"off"}'; confirm
 code $U/ >/dev/null; page=$(cat "$tmp/out")
-is "blade follows the running config: chaos" "$(blade Caos)" Spenta
-is "blade follows the running config: IDS" "$(blade IDS/IPS)" Spenta
+is "blade follows the running config: chaos" "$(blade Caos)" OFF
+is "blade follows the running config: IDS" "$(blade IDS/IPS)" OFF
 
 soon "panel: WAN port linked, with its speed" ports "Porta fw: ruolo WAN, collegata, 10 Gb/s"
 ip -n "$w" link set e0 down

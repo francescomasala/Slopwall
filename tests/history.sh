@@ -72,7 +72,7 @@ has "ISO: SSH passwords" "$out" "SSH accetta le password."
 has "ISO: management" "$out" "La gestione ha una rete sua: fm."
 has "ISO: reasons" "$out" "Modifiche senza un motivo scritto: 1 su 3"
 has "ISO: the copy is fresh" "$out" "dopo l'ultima modifica"
-has "ISO: the saved config is the last block" "$out" "storico è integro: 3 blocchi"
+has "ISO: the saved config is the last block" "$out" "storico è integro. Blocchi: 3"
 fake sshd 'exit 1'; fake chronyc 'echo "7F7F0101,,1,0,0,0,0,0,0,0,0,0,0,Normal"'
 save '{"chaos":2}' 'più caos'; mined 4
 ip netns exec "$f" nft add chain inet slopwall input '{ policy accept; }'

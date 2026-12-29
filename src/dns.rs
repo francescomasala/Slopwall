@@ -134,7 +134,7 @@ pub fn write(cfg: &Config, s: &Settings) -> Result<bool, String> {
     fs::write(&trial, &new).map_err(fail)?;
     let good = sys::run(&["dnsmasq", "--test", &format!("--conf-file={}", trial.display())]);
     let _ = fs::remove_file(&trial);
-    if let Err(e) = good.or_else(|e| if e.contains("os error 2)") { Ok(e) } else { Err(e) }) {
+    if let Err(e) = good.or_else(|e| if e.starts_with(sys::MISSING) { Ok(e) } else { Err(e) }) {
         return Err(format!("dnsmasq non accetta la configurazione. {e}"));
     }
     sys::save(&path, new.as_bytes()).map_err(fail)?;

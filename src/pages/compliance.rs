@@ -143,7 +143,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
     check("8.15", "Registro di audit integro", match &intact {
         Err(at) => bad(format!("Il registro è stato alterato: {at}.")),
         Ok(()) if lines.is_empty() => warn("Il registro è ancora vuoto."),
-        Ok(()) => good(format!("Registro integro: {} righe verificate.", lines.len())),
+        Ok(()) => good(format!("Registro integro. Righe verificate: {}.", lines.len())),
     });
     check("8.15", "Copia dei log altrove", {
         let to: Vec<_> = c.syslog.iter().filter(|l| l.on).collect();
@@ -151,7 +151,8 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         match to.iter().find(|l| l.proto == Proto::Tcp && !answers(&l.host, l.port)) {
             Some(l) => bad(format!("Il server di log {} non risponde adesso.", l.host)),
             None if to.is_empty() => warn("I log restano solo su questa macchina: chi ha i privilegi di root può cancellarli."),
-            None => good(format!("I log vanno anche a {list}.{}", if to.iter().any(|l| l.proto == Proto::Udp) { " Con UDP l'arrivo non si può verificare." } else { "" })),
+            None if to.iter().any(|l| l.proto == Proto::Udp) => warn(format!("I log vanno anche a {list}, ma con UDP l'arrivo non si può verificare: guardate su quel server, o usate TCP.")),
+            None => good(format!("I log vanno anche a {list}.")),
         }
     });
     check("8.15", "Log su disco", fs::read_to_string("/etc/machine-id").map_err(|e| format!("/etc/machine-id: {e}")).and_then(|id| {
@@ -219,7 +220,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
     check("8.9", "Configurazione come confermata", match (chain.broken, saved, chain.blocks.last()) {
         (Some(n), ..) => bad(format!("Lo storico è stato alterato alla riga {}.", n + 1)),
         (_, None, None) => warn("Nessuna configurazione ancora confermata: girano i valori di fabbrica."),
-        (_, Some(sha), Some(b)) if b.config == sha => good(format!("La configurazione è l'ultima confermata e lo storico è integro: {} blocchi.", chain.blocks.len())),
+        (_, Some(sha), Some(b)) if b.config == sha => good(format!("La configurazione è l'ultima confermata e lo storico è integro. Blocchi: {}.", chain.blocks.len())),
         (_, Some(sha), _) if confirms.last().is_some_and(|l| l.1 == sha) => warn("L'ultimo blocco non è ancora scritto: riprovate tra poco."),
         _ => bad("La configurazione salvata non è l'ultima confermata: è cambiata fuori da slopwall."),
     });

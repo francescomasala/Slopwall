@@ -41,7 +41,7 @@ pub fn history(cx: &Ctx) -> Html {
             @match chain.broken {
                 Some(n) => p.warn role="alert" { b { "Catena rotta alla riga " (n + 1) " di chain.jsonl. " } "Il file è stato modificato fuori da slopwall, o è mancata la corrente mentre scriveva. Da quella riga in poi questo storico non prova più niente." },
                 None if chain.blocks.is_empty() => p { b { "Nessun blocco. " } "Il primo nasce alla prima conferma." },
-                None => p { b.pass { "✔ Catena integra. " } "Verificati " (num(chain.blocks.len() as u64)) " blocchi, dal primo all'ultimo." },
+                None => p { b.pass { "✔ Catena integra. " } "Blocchi verificati, dal primo all'ultimo: " (num(chain.blocks.len() as u64)) "." },
             }
             p.hint { "La catena mostra le modifiche ai blocchi vecchi, non le impedisce: chi è root può riscriverla tutta, e i blocchi tolti dalla fine qui non si notano." }
         }
@@ -221,7 +221,7 @@ pub fn audit(cx: &Ctx) -> Html {
         section.box {
             @match &good {
                 Err(at) => p.warn role="alert" { b { "Registro alterato: " (at) ". " } "Quella riga non è quella che slopwall ha scritto, oppure prima ne manca una. Da lì in poi il registro non prova più niente." },
-                Ok(()) => p { b.pass { "✔ Registro integro. " } "Verificate " (num(all as u64)) " righe." },
+                Ok(()) => p { b.pass { "✔ Registro integro. " } "Righe verificate: " (num(all as u64)) "." },
             }
             @if let Some(l) = last { p.hint { "Ultimo hash: " code { (l.hash) } ". Annotalo fuori da qui, o accendi il " a href="/system/settings/syslog" { "log remoto" } ": righe tolte dalla fine, da qui, non si notano." } }
         }
