@@ -4,31 +4,8 @@
 let
   keys = import (pkgs.path + "/nixos/tests/ssh-keys.nix") pkgs;
   wire = vlan: { inherit vlan; assignIP = false; };
-in
-testers.runNixOSTest {
-  name = "slopwall";
-  requiredFeatures.kvm = false; # works without it, only slower
-
-  nodes.fw = {
-    imports = [ ../host.nix ];
-    services.slopwall = { wan = lib.mkForce "wan0"; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
-    services.timesyncd.enable = lib.mkForce true; # the VM module turns it off
-    users.users.admin.openssh.authorizedKeys.keys = lib.mkForce [ keys.snakeOilEd25519PublicKey ];
-    virtualisation = {
-      interfaces = { wan0 = wire 1; lan0 = wire 2; mgmt0 = wire 3; };
-      memorySize = 1024;
-      qemu.options = [ "-cpu Nehalem" ]; # the oldest one we promise, no AVX
-    };
-  };
-
-  nodes.world = {
-    virtualisation.interfaces = { wan1 = wire 1; lan1 = wire 2; mgmt1 = wire 3; };
-    networking.useDHCP = false;
-    networking.firewall.enable = false;
-    environment.systemPackages = with pkgs; [ busybox curl dnsmasq dnsutils jq netcat-openbsd openssh socat ];
-  };
-
-  testScript = ''
+  # Helpers, and the machines up with their wires. Also for vm-suricata.nix.
+  prelude = ''
     import json
 
     api = "curl -sf -m 60 -H 'Content-Type: application/json' http://localhost:8080/api"
@@ -75,6 +52,33 @@ testers.runNixOSTest {
         "printf '#!/bin/sh\\n[ \"$1\" = bound ] || exit 0\\nip addr add $ip/$mask dev lan1; ip route add default via $router; echo $dns > /tmp/dns\\n' > /tmp/lease; chmod +x /tmp/lease",
     )
 
+  '';
+in
+testers.runNixOSTest {
+  name = "slopwall";
+  requiredFeatures.kvm = false; # works without it, only slower
+
+  nodes.fw = {
+    imports = [ ../host.nix ];
+    services.slopwall = { wan = lib.mkForce "wan0"; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
+    services.timesyncd.enable = lib.mkForce true; # the VM module turns it off
+    users.users.admin.openssh.authorizedKeys.keys = lib.mkForce [ keys.snakeOilEd25519PublicKey ];
+    virtualisation = {
+      interfaces = { wan0 = wire 1; lan0 = wire 2; mgmt0 = wire 3; };
+      memorySize = 2048;
+      qemu.options = [ "-cpu Nehalem" ]; # the oldest one we promise, no AVX
+    };
+  };
+
+  nodes.world = {
+    virtualisation.interfaces = { wan1 = wire 1; lan1 = wire 2; mgmt1 = wire 3; };
+    networking.useDHCP = false;
+    networking.firewall.enable = false;
+    environment.systemPackages = with pkgs; [ busybox curl dnsmasq dnsutils jq netcat-openbsd openssh socat ];
+  };
+
+  passthru = { inherit prelude; };
+  testScript = prelude + ''
     with subtest("units, order, nothing failed, no TCP port"):
         healthy()
         fw.fail("ss -Hltnp | grep slopwall")

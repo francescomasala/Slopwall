@@ -98,6 +98,8 @@ fn bring_up(cfg: &Config, home: &str) -> Result<(), String> {
     } else {
         phase("si sta avviando");
         let _ = fs::remove_file(dir.join("command.sock"));
+        // After five crashes systemd refuses to start it for ten minutes, also when a person asks.
+        sys::run(&["systemctl", "reset-failed", UNIT])?;
         sys::run(&["systemctl", "restart", "--no-block", UNIT])?;
     }
     // The socket is there once the rules are loaded.
