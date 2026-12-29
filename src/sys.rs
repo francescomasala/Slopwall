@@ -103,7 +103,7 @@ pub fn weekday_minute(time: u64) -> (usize, u16) {
 /// 29/12/2026 13:05:09, local time.
 pub fn date(time: u64) -> String {
     let t = local(time);
-    format!("{:02}/{:02}/{} {:02}:{:02}:{:02}", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900, t.tm_hour, t.tm_min, t.tm_sec)
+    format!("{:02}/{:02}/{} {:02}:{:02}:{:02}", t.tm_mday, t.tm_mon + 1, i64::from(t.tm_year) + 1900, t.tm_hour, t.tm_min, t.tm_sec)
 }
 
 /// Name of a Unix user.
@@ -117,6 +117,13 @@ pub fn user(uid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_date_is_too_far() {
+        for time in [0, 67_768_036_191_600_000, u64::MAX / 2, u64::MAX] {
+            assert!(date(time).contains(':'));
+        }
+    }
 
     #[test]
     fn a_command_that_hangs_is_stopped_with_its_children() {

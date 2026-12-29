@@ -262,3 +262,34 @@ blockquote { margin: 0 0 12px; padding: 10px 14px; border-left: 6px solid var(--
 .diploma { text-align: center; border: 10px double var(--violet); background: repeating-radial-gradient(circle at 50% 0, #fff 0 22px, #f7f1ff 22px 44px); }
 .diploma h2 { font-size: 34px; background: none; border: 0; color: var(--ink); } .diploma .honor { font-size: 24px; font-weight: 700; } .diploma .score b { font-size: 84px; line-height: 1; color: var(--violet); } .diploma .stars { font-size: 28px; }
 @media print { body:has(.diploma) * { visibility: hidden; } .diploma, .diploma * { visibility: visible !important; } .diploma { position: absolute; top: 0; left: 0; right: 0; } }
+
+/* The Oracle and the ceremony of the two chains */
+.oracle, .duel { text-align: center; } .oracle .facts { max-width: 760px; margin: 12px auto; text-align: left; font-size: 15px; } .oracle .stars, .duel .stars { font-size: 28px; }
+.sign, .verdict { font: 44px/1 var(--pixel); color: var(--violet); } .joke { font-style: italic; }
+form + form.dare { margin-top: 14px; }
+.plain { margin: 0; padding: 0; list-style: none; }
+
+/* Congress mode: the colours of 40C3 come out from under the purple */
+.congress {
+  --deep: #123d1c; --night: #031202; --violet: #1f6b2c; --hot: #a80f68; --row: #f0f8ea; --head: #cfe8bf; --line: #a9d18f; --edge: #75b54b; --dim: #41573a;
+  --slop: linear-gradient(100deg, #0f4a22, #0b6f68 60%, #7a1a50);
+}
+body.congress:not(.frame) {
+  background:
+    conic-gradient(from 90deg at 6px 6px, #0000 75%, #75b54b55 0) 0 0 / 48px 48px,
+    conic-gradient(from 90deg at 6px 6px, #0000 75%, #fab93e44 0) 18px 30px / 96px 96px,
+    conic-gradient(from 90deg at 6px 6px, #0000 75%, #eb5d9d55 0) 60px 6px / 144px 96px,
+    linear-gradient(160deg, #031202, #0f4a22 55%, #0b5b56) fixed;
+}
+.congress .brand { text-shadow: 2px 2px 0 #1f6b2c, 4px 4px 0 #a80f68; }
+.congress .top { padding-bottom: 14px; background-size: 100% 10px, auto; } .congress > nav { top: 62px; height: calc(100vh - 62px); }
+.congress .head { background: linear-gradient(100deg, #0f4a22, #0b6f68 60%, #7a1a50); }
+.congress button, .congress .button, .congress .burger { border-color: var(--edge); background: var(--mint); } .congress .main, .congress button.main { background: var(--slop); } .congress .main:hover { background: #0b3a19; }
+.congress button:not(.main):hover, .congress .button:not(.main):hover { background: #fff; } .congress button.icon { border-color: var(--line); background: #fff; } .congress button.icon:hover:not(:disabled) { background: var(--violet); }
+.congress nav summary:hover, .congress nav[aria-label="Menu"] a:hover, .congress .grid tbody tr:hover td { background: #dcefcf; } .congress .tabs a { background: var(--head); } .congress .field { border-color: var(--head); }
+.congress .note { background: #0f4a22; color: var(--mint); } .congress main > footer { color: var(--mint); } .congress a:not([class], nav a, footer a, h2 a) { color: #0b5b56; }
+.today { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: -16px -20px 16px; padding: 12px 20px 8px; background: var(--crew) top / 200% 6px repeat-x, var(--night); color: var(--mint); }
+.today b { padding: 0 10px; font: 27px/1.2 var(--pixel); color: #031202; background: var(--yellow); rotate: -1.5deg; }
+@media (max-width: 800px) { .today { margin: -12px -10px 12px; padding-inline: 10px; } .congress > nav { height: auto; } }
+@media (prefers-reduced-motion: no-preference) { .today { animation: parade 24s linear infinite; } }
+@keyframes parade { to { background-position: 200% 0; } }

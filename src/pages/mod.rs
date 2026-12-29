@@ -4,6 +4,7 @@ use crate::gui::{Frame, Item, Show::{Form, Grid, Page}};
 mod ai;
 mod aliases;
 mod compliance;
+pub mod congress;
 mod diag;
 mod dns;
 mod firewall;
@@ -12,6 +13,7 @@ mod help;
 mod history;
 mod interfaces;
 mod lobby;
+mod oracle;
 mod reporting;
 mod shaper;
 mod slop;
@@ -22,6 +24,7 @@ mod vpn;
 pub const MENU: &[Item] = &[
     Item { path: "/", title: "Lobby: Cruscotto", icon: "💻", show: Page, more: Some(lobby::dashboard), post: None },
     Item { path: "/lobby/slop", title: "Lobby: Slop Score", icon: "", show: Page, more: Some(slop::page), post: None },
+    Item { path: "/lobby/congress", title: "Lobby: Modalità Congress", icon: "", show: Form("", &["congress"]), more: Some(congress::page), post: None },
     Item { path: "/lobby/license", title: "Lobby: Licenza", icon: "", show: Page, more: Some(help::license), post: None },
     Item { path: "/lobby/password", title: "Lobby: Password", icon: "", show: Page, more: Some(help::password), post: None },
     Item { path: "/reporting/health", title: "Rapporti: Salute", icon: "📈", show: Page, more: Some(reporting::health), post: None },
@@ -70,6 +73,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/firewall/schedules", title: "Firewall: Orari", icon: "", show: Grid("schedules"), more: None, post: None },
     Item { path: "/firewall/log/live", title: "Firewall: File di log: Dal vivo", icon: "", show: Page, more: Some(fwlog::live), post: None },
     Item { path: "/firewall/log/overview", title: "Firewall: File di log: Panoramica", icon: "", show: Page, more: Some(fwlog::overview), post: None },
+    Item { path: "/firewall/log/oracle", title: "Firewall: File di log: Oracolo", icon: "", show: Page, more: Some(oracle::page), post: None },
     Item { path: "/firewall/diag/aliases", title: "Firewall: Diagnostica: Alias", icon: "", show: Page, more: Some(aliases::diag), post: None },
     Item { path: "/firewall/diag/states", title: "Firewall: Diagnostica: Stati", icon: "", show: Page, more: Some(fwlog::states), post: Some(fwlog::states_post) },
     Item { path: "/firewall/diag/stats", title: "Firewall: Diagnostica: Statistiche", icon: "", show: Page, more: Some(firewall::stats), post: None },

@@ -25,6 +25,8 @@ words! {
     Proto { Any, Tcp, Udp, Both, Icmp }
     Ids { Off, Ids, Ips }
     AliasKind { Net, Port, Mac, Url }
+    /// When the pages wear the theme of the congress. Auto: from 26 to 31 December.
+    Congress { Auto, Always, Never }
     /// What a match of a ruleset does.
     OnMatch { Alert, Drop }
 }
@@ -326,6 +328,7 @@ pub const SECTIONS: &[Section] = &[
         f("mss_clamp", "Adatta MSS alla WAN", Kind::Bool, "true", "Evita i siti che non finiscono mai di caricarsi su PPPoE e tunnel"),
         f("max_states", "Connessioni massime", Kind::OptNum(1000, 10_000_000), "", "Vuoto = decide il kernel in base alla RAM"),
         f("four_eyes", "Quattro occhi", Kind::Bool, "false", "Chi applica non può confermare: serve un altro utente"),
+        f("congress", "Modalità Congress", Kind::Pick(&[("auto", "Dal 26 al 31 dicembre"), ("always", "Sempre"), ("never", "Mai")]), "auto", "Cambia solo l'aspetto della GUI. Il giorno lo decide l'orologio del firewall"),
     ] },
     Section { key: "rules", title: "Firewall: Regole", one: "regola", cols: &["action", "iface", "proto", "src", "dst", "port", "schedule"], fields: &[
         ON, NAME,
@@ -804,6 +807,7 @@ pub struct Config {
     #[serde(deserialize_with = "opt")]
     pub max_states: Option<u32>,
     pub four_eyes: bool,
+    pub congress: Congress,
     pub rules: Vec<Rule>,
     pub forwards: Vec<Forward>,
     pub onetoone: Vec<OneToOne>,
