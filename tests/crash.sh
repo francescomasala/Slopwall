@@ -26,6 +26,9 @@ if command -v strace >/dev/null; then
   sleep 2.5
 fi
 
+echo "{\"time\":18446744073709551615,\"who\":\"x\",\"what\":\"Confermata e salvata la configurazione $(printf %064d 0)\",\"prev\":\"\",\"hash\":\"\"}" >> "$tmp/audit.jsonl"
+is "a damaged audit log does not stop the GUI" "$(code $U/system/compliance)" 200
+
 # tc hangs once: the engine must not wait for it with unconfirmed rules in the kernel.
 fake tc '[ -e "$tmp/hung" ] || { touch "$tmp/hung"; sleep 300; }'
 is "a command that hangs" "$(code -m 60 "${J[@]}" -d "$C" $U/api/apply)" 400
