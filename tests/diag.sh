@@ -26,7 +26,7 @@ is "capture: the file has the packets" "$(tcpdump -nr "$tmp/out" 2>/dev/null | g
 SECONDS=0; is "capture without packets" "$(post $D/capture do=pcap iface=wan proto=tcp host=10.99.0.1 port=9 count=1000 secs=1)" 200
 has "capture without packets: says so" "$(out)" "Nessun pacchetto"
 [ $SECONDS -le 3 ] && ok "capture stops in time" || bad "capture took $SECONDS s"
-curl -s --unix-socket "$tmp/gui.sock" -H "Origin: $U" -d 'do=show&iface=wan&proto=udp&host=10.99.0.1&port=9&count=9&secs=4' $U$D/capture > "$tmp/slow" & slow=$!
+curl -s --unix-socket "$tmp/gui.sock" -H "Origin: $U" -d 'do=show&iface=wan&proto=udp&host=10.99.0.1&port=9&count=9&secs=3' $U$D/capture > "$tmp/slow" & slow=$!
 sleep 0.5; SECONDS=0; apply "$C"; confirm
 [ $SECONDS -le 2 ] && kill -0 $slow && ok "rules can change while a capture runs" || bad "a capture blocks the engine"
 wait $slow; has "the slow capture ends" "$(cat "$tmp/slow")" "Nessun pacchetto"
@@ -85,3 +85,8 @@ for t in dns:dig ping:ping trace:tracepath capture:tcpdump netstat:ss; do
 done
 is "without ping the button says what is missing" "$(post $D/ping do=ping host=10.91.0.2 count=1 iface=)" 400
 has "without ping: names the package" "$(out)" "iputils"
+if command -v tracepath >/dev/null; then
+  for x in timeout stdbuf tracepath; do ln -s "$(command -v $x)" "$tmp/few/"; done
+  is "without traceroute: tracepath does it" "$(post $D/trace do=trace host=10.91.0.2 iface=)" 200; has "tracepath: the hop" "$(out)" " 10.91.0.2 "
+  is "tracepath cannot choose the interface" "$(post $D/trace do=trace host=10.91.0.2 iface=lan)" 400
+fi

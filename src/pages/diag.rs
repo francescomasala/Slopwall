@@ -10,7 +10,7 @@ use tokio::{net::{TcpSocket, UdpSocket}, runtime::Handle, time::timeout};
 
 fn missing(tool: &str) -> Option<String> {
     let found = env::split_paths(&env::var_os("PATH").unwrap_or_default()).any(|d| d.join(tool).is_file());
-    let package = match tool { "dig" => "bind", "ping" | "tracepath" => "iputils", "ip" | "ss" => "iproute2", _ => tool };
+    let package = match tool { "dig" => "bind", "ping" | "tracepath" => "iputils", "ip" | "ss" => "iproute2", "stdbuf" => "coreutils", _ => tool };
     (!found).then(|| format!("Manca il comando {tool}: su NixOS lo porta il modulo di slopwall, su Arch il pacchetto {package}"))
 }
 
@@ -166,7 +166,7 @@ pub fn ping_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 const PATIENCE: Duration = Duration::from_secs(3);
 
 fn port_form(cx: &Ctx, form: &Pairs) -> Html {
-    tool_form(None, "Apre una connessione TCP dal firewall, saluta e riattacca. Dice se la porta risponde al firewall, non se le regole lasciano passare le altre macchine.", html! {
+    tool_form(None, "Apre una connessione TCP dal firewall e riattacca. Dice se la porta risponde al firewall, non se le regole lasciano passare le altre macchine. Una alla volta: sul provarle tutte, il regolamento di rete dell'End Summer Camp dice «sì, lo fanno tutti, ma è illegale».", html! {
         (text(form, "host", "Nome o indirizzo", ""))
         (numeric(form, "port", "Porta", "", "443", 1, 65535))
         (iface_field(cx, form, Some("Decide la tabella di routing")))
@@ -214,9 +214,11 @@ fn trace_form(cx: &Ctx, form: &Pairs) -> Html {
 fn trace_run(cx: &Ctx, form: &Pairs) -> Result<Html, String> {
     let (host, dev) = (target(form, "host", "Nome")?, iface(cx, form)?);
     let mut cmd = vec!["traceroute", "-n", "-q", "1", "-w", "2", "-m", "20"];
-    if missing("traceroute").is_some() {
-        if dev.is_some() { return Err(format!("Per scegliere l'interfaccia serve traceroute. {}", missing("traceroute").unwrap_or_default())) }
-        cmd = vec!["tracepath", "-n", "-m", "20"];
+    if let Some(why) = missing("traceroute") {
+        if dev.is_some() { return Err(format!("Per scegliere l'interfaccia serve traceroute. {why}")) }
+        if let Some(why) = missing("tracepath") { return Err(why) }
+        // Line by line: it can take longer than we wait, and what is still in its buffer would be lost.
+        cmd = vec!["stdbuf", "-oL", "tracepath", "-n", "-m", "20"];
     }
     if let Some(dev) = &dev { cmd.extend(["-i", dev]) }
     cmd.push(&host);
@@ -355,7 +357,7 @@ pub fn wol(cx: &Ctx) -> Html {
     html! { section.box {
         h2 { "Sveglia" }
         p { "Un pacchetto magico nella rete della macchina. Funziona se la sveglia è attiva nel BIOS e il cavo è attaccato: il caffè non è incluso. Non serve applicare la bozza." }
-        form method="post" action=(cx.path) { @for r in &rows { button name="do" value={ "wake:" (tag(r)) } { "⏰ " bdi { (r["name"].as_str().filter(|n| !n.is_empty()).or(r["mac"].as_str()).unwrap_or_default()) } } " " } }
+        form method="post" action=(cx.path) { @for r in &rows { button name="do" value={ "wake:" (tag(r)) } { "⏰ Sveglia " bdi { (r["name"].as_str().filter(|n| !n.is_empty()).or(r["mac"].as_str()).unwrap_or_default()) } } " " } }
         @if rows.is_empty() { p.empty { "Nessuna macchina da svegliare: aggiungine una qui sopra." } }
     } }
 }
