@@ -361,14 +361,21 @@ fn icon(path: &str) -> Html {
     html! { svg viewBox="0 0 24 24" aria-hidden="true" { path d=(path); } }
 }
 
-fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
+/// Is the row in the open tab, and does it match the search?
+fn passes(cx: &Ctx, sec: &Section, r: &Value) -> bool {
     let (q, iface) = (get(&cx.query, "q").to_lowercase(), get(&cx.query, "iface"));
+    (q.is_empty() || sec.fields.iter().any(|f| !matches!(f.kind, Kind::Bool) && words(f, &r[f.key]).to_lowercase().contains(&q))) && (iface.is_empty() || r["iface"] == iface || r["iface"] == "any")
+}
+
+fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
+    let iface = get(&cx.query, "iface");
     let all = rows(&v.draft.json, sec);
     let running = rows(&v.running.json, sec);
     let on = sec.fields.iter().any(|f| f.key == "on");
     let name = sec.fields.iter().find(|f| f.key == "name");
     let cols: Vec<_> = sec.fields.iter().filter(|f| sec.cols.contains(&f.key)).collect();
-    let shown: Vec<_> = all.iter().enumerate().filter(|(_, r)| (q.is_empty() || r.to_string().to_lowercase().contains(&q)) && (iface.is_empty() || r["iface"] == iface || r["iface"] == "any")).collect();
+    let shown: Vec<_> = all.iter().enumerate().filter(|(_, r)| passes(cx, sec, r)).collect();
+    let (first, last) = (shown.first().map(|s| s.0), shown.last().map(|s| s.0));
     let button = |does: &str, n: usize, r: &Value, label: &str, sign: &str, off: bool| html! { button.icon name="do" value={ "row-" (does) ":" (n) ":" (tag(r)) } title={ (label) " riga " (n + 1) } aria-label={ (label) " riga " (n + 1) } disabled[off] { (icon(sign)) } };
     html! {
         @if sec.key == "rules" {
@@ -381,21 +388,21 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
         }
         section.box {
             div.toolbar {
-                a.button.main href={ (cx.path) "?edit=new" @if !iface.is_empty() { "&iface=" (iface) } } { "+ Aggiungi " (sec.one) }
-                form action=(cx.path) { input type="search" name="q" value=(get(&cx.query, "q")) placeholder="Cerca" aria-label="Cerca nelle righe"; }
+                a.button.main href=(link(cx, "edit=new")) { "+ Aggiungi " (sec.one) }
+                form action=(cx.path) { @if !iface.is_empty() { input type="hidden" name="iface" value=(iface); } input type="search" name="q" value=(get(&cx.query, "q")) placeholder="Cerca" aria-label="Cerca nelle righe"; }
             }
-            form method="post" action=(cx.path) { div.scroll { table.grid.cards {
+            form method="post" action=(back(cx)) { div.scroll { table.grid.cards {
                 thead { tr { @if on { th scope="col" { "Attiva" } } @if name.is_some() { th scope="col" { (name.unwrap().label) } } @for f in &cols { th scope="col" { (f.label) } } th scope="col" { "Comandi" } } }
                 tbody {
                     @for (n, r) in &shown {
-                        tr.off[r["on"] == false].changed[!running.contains(r)] {
+                        tr id={ "r" (n) } .off[r["on"] == false].changed[!running.contains(r)] {
                             @if on { td data-label="Attiva" { (button(if r["on"] == true { "off" } else { "on" }, *n, r, if r["on"] == true { "Spegni" } else { "Accendi" }, if r["on"] == true { TICKED } else { EMPTY }, false)) } }
                             @if let Some(name) = name { td data-label=(name.label) { bdi { (r["name"].as_str().unwrap_or_default()) } @if let Some(c) = r["category"].as_str().filter(|c| !c.is_empty()) { " " (category(&v.draft, c)) } @if !running.contains(r) { " " mark { "non applicata" } } } }
                             @for f in &cols { td data-label=(f.label) { @if r[format!("{}_not", f.key)] == true { "! " } (cell(f, &r[f.key])) } }
                             td.commands data-label="Comandi" {
-                                (button("up", *n, r, "Sposta su", "M12 20V4M5 11l7-7 7 7", *n == 0)) (button("down", *n, r, "Sposta giù", "M12 4v16M5 13l7 7 7-7", n + 1 == all.len()))
-                                a.icon href={ (cx.path) "?edit=" (n) } title={ "Modifica riga " (n + 1) } aria-label={ "Modifica riga " (n + 1) } { (icon("M4 20l1-5L16 4l4 4L9 19zM14 6l4 4")) }
-                                a.icon href={ (cx.path) "?edit=clone:" (n) } title={ "Copia riga " (n + 1) } aria-label={ "Copia riga " (n + 1) } { (icon("M9 9h11v11H9zM6 15H4V4h11v2")) }
+                                (button("up", *n, r, "Sposta su", "M12 20V4M5 11l7-7 7 7", Some(*n) == first)) (button("down", *n, r, "Sposta giù", "M12 4v16M5 13l7 7 7-7", Some(*n) == last))
+                                a.icon href=(link(cx, &format!("edit={n}"))) title={ "Modifica riga " (n + 1) } aria-label={ "Modifica riga " (n + 1) } { (icon("M4 20l1-5L16 4l4 4L9 19zM14 6l4 4")) }
+                                a.icon href=(link(cx, &format!("edit=clone:{n}"))) title={ "Copia riga " (n + 1) } aria-label={ "Copia riga " (n + 1) } { (icon("M9 9h11v11H9zM6 15H4V4h11v2")) }
                                 (button("del", *n, r, "Elimina", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", false))
                             }
                         }
@@ -425,24 +432,41 @@ fn row_action(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
     }
     let mut it = what["row-".len()..].splitn(3, ':');
     let (does, n, seen) = (it.next().unwrap_or_default(), it.next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX), it.next().unwrap_or_default());
+    let mut at = 0;
     cx.e.change(|draft| {
         let list = draft[sec.key].as_array_mut().unwrap();
         let n = find(list, n, seen).ok_or("Questa riga è cambiata nel frattempo: guarda l'elenco aggiornato")?;
         match does {
             "on" | "off" => list[n]["on"] = json!(does == "on"),
-            "up" if n > 0 => list.swap(n, n - 1),
-            "down" if n + 1 < list.len() => list.swap(n, n + 1),
             "del" => { list.remove(n); }
+            // Past the next row the person can see, or nothing seems to happen.
+            "up" | "down" => if let Some(to) = if does == "up" { (0..n).rfind(|&i| passes(cx, sec, &list[i])) } else { (n + 1..list.len()).find(|&i| passes(cx, sec, &list[i])) } {
+                let row = list.remove(n);
+                list.insert(to, row);
+                at = to;
+                return Ok(());
+            },
             _ => {}
         }
+        at = n.min(list.len().saturating_sub(1));
         Ok(())
     })?;
-    Ok(Reply::Go(back(cx)))
+    // Back to the row, with the keyboard too: the next Tab starts from there.
+    Ok(Reply::Go(format!("{}#r{at}", back(cx))))
+}
+
+/// This page with the tab and the search that are open, and `more`.
+fn link(cx: &Ctx, more: &str) -> String {
+    let mut url = format!("{}?{more}", cx.path);
+    for key in ["iface", "q"] {
+        let value = pages::fwlog::enc(get(&cx.query, key));
+        if !value.is_empty() { url += &format!("{}{key}={value}", if url.ends_with('?') { "" } else { "&" }) }
+    }
+    url.trim_end_matches('?').into()
 }
 
 fn back(cx: &Ctx) -> String {
-    let iface = get(&cx.query, "iface");
-    if iface.is_empty() { cx.path.clone() } else { format!("{}?iface={iface}", cx.path) }
+    link(cx, "")
 }
 
 // ---------------------------------------------------------------- forms

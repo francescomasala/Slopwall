@@ -7,7 +7,7 @@ use std::{collections::HashMap, fs, hash::Hash, net::{IpAddr, SocketAddr}};
 const FILTERS: [&str; 5] = ["verdict", "iface", "addr", "port", "text"];
 
 /// Text for the query part of an address.
-fn enc(s: &str) -> String {
+pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

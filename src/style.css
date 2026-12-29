@@ -116,6 +116,8 @@ button:disabled { opacity: .35; cursor: default; }
 .commands .icon + .icon { margin-left: 2px; }
 .pass { color: var(--pass); font-weight: 700; } .block { color: var(--block); font-weight: 700; } td .pass, td .block { white-space: nowrap; }
 .none, .hint, .count { color: var(--dim); } .count, .hint { font-size: 13px; margin: 5px 0 0; }
+/* After a button the page returns to the row, and the first rows still show the banner. */
+.cards tr { scroll-margin-top: 60vh; }
 .cat { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 12px; white-space: nowrap; background: #6d28d9; color: #fff; } .cat.rosa { background: #b5106f; } .cat.verde { background: #2f6d14; } .cat.giallo { background: var(--yellow); color: #1d0b33; } .cat.ciano { background: #0b6f68; } .cat.grigio { background: #5a5a66; }
 
 /* Forms */

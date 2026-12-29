@@ -7,7 +7,7 @@ mod compliance;
 mod diag;
 mod dns;
 mod firewall;
-mod fwlog;
+pub mod fwlog;
 mod help;
 mod history;
 mod interfaces;
