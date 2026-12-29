@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, jobs, net, nft, shaper, sys, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, jobs, net, nflog, nft, shaper, sys, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -41,7 +41,8 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("Interfacce", net::activate), ("WireGuard", wireguard::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate)];
+const PARTS: &[Part] = &[("Interfacce", net::activate), ("WireGuard", wireguard::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+    ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
