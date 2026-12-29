@@ -252,7 +252,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
     });
     let sent = offsite::last();
     let went = sent.good.map_or("mai".to_string(), |t| format!("{} fa", ago(now.saturating_sub(t))));
-    check("8.13", "Copia della configurazione", if v.active.offsite.key.is_some() && v.active.offsite.url.is_some() { match (offsite::missing(&v.active), &sent.error, sent.good) {
+    check("8.13", "Copia della configurazione", if v.active.offsite.recipient.is_some() && v.active.offsite.url.is_some() { match (offsite::missing(&v.active), &sent.error, sent.good) {
         (Some(why), ..) => bad(format!("La copia esterna è impostata ma non parte. {why}.")),
         (_, Some(why), _) => bad(format!("L'ultima copia esterna non è partita: {}. Ultima riuscita: {went}.", why.trim_end_matches('.'))),
         (_, _, Some(t)) if sent.sha == audit::sha256(v.active.text().as_bytes()) && t + 2 * DAY > now => good(format!("Copia cifrata caricata su un altro server {went}, dopo l'ultima modifica. Provate anche a ripristinarla.")),

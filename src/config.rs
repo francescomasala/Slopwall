@@ -428,7 +428,7 @@ pub const SECTIONS: &[Section] = &[
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
     ] },
     Section { key: "offsite", title: "Sistema: Configurazione: Copia esterna", one: "", cols: &[], fields: &[
-        f("key", "Chiave pubblica age", Kind::OptRecipient, "", "Inizia con age1. Vuota = non esce niente. Quella privata non va mai messa qui"),
+        f("recipient", "Chiave pubblica age", Kind::OptRecipient, "", "Inizia con age1. Vuota = non esce niente. Quella privata non va mai messa qui"),
         f("url", "Cartella WebDAV", Kind::OptHttps, "", "Deve esistere già. Su Nextcloud: https://cloud.example.org/remote.php/dav/files/UTENTE/firewall"),
         f("user", "Utente", Kind::OptLogin, "", "La password si scrive più in basso. Vuoto = il server non chiede l'accesso"),
         f("at", "Ora della copia giornaliera", Kind::Clock, "03:40", "Oltre a quella che parte dopo ogni conferma"),
@@ -790,7 +790,7 @@ pub struct Syslog {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Offsite {
     #[serde(deserialize_with = "opt")]
-    pub key: Option<Recipient>,
+    pub recipient: Option<Recipient>,
     #[serde(deserialize_with = "opt")]
     pub url: Option<Https>,
     #[serde(deserialize_with = "opt")]
@@ -1169,7 +1169,7 @@ mod tests {
             json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
             json!({"offsite": {"url": "http://a.example/dav"}}), json!({"offsite": {"url": "https://u:p@a.example/dav"}}), json!({"offsite": {"url": "https:///dav"}}), json!({"offsite": {"user": "a:b"}}),
-            json!({"offsite": {"key": "AGE-SECRET-KEY-1QQQQ"}}), json!({"offsite": {"key": format!("age1{}", "-".repeat(58))}}),
+            json!({"offsite": {"recipient": "AGE-SECRET-KEY-1QQQQ"}}), json!({"offsite": {"recipient": format!("age1{}", "-".repeat(58))}}),
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }

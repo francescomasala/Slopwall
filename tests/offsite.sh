@@ -47,18 +47,18 @@ newest() { ls "$tmp/dav/fw"/* | tail -1; }
 opened() { age -d -i "$tmp/admin/key.txt" "$1"; }
 other() { date -d "$1 hours" +%H:%M; } # an hour that is not now
 save() { api propose "${J[@]}" -d "$1" >/dev/null; code $U/ >/dev/null; post / do=apply "seen=$(field seen)" >/dev/null; code $U/ >/dev/null; is "confirm" "$(post / do=confirm "id=$(field id)")" 303; }
-section() { echo "{\"offsite\":{\"key\":\"$1\",\"url\":\"$2\",\"user\":\"ada\",\"at\":\"$(other +2)\"}}"; }
+section() { echo "{\"offsite\":{\"recipient\":\"$1\",\"url\":\"$2\",\"user\":\"ada\",\"at\":\"$(other +2)\"}}"; }
 pass='pässw:ord'
 
 SSL_CERT_FILE=$tmp/ca/ca.pem gui
 has "nothing set: nothing leaves" "$(page $O)" "Non parte niente."
 is "nothing set: no upload" "$(post $O do=run)" 400
 is "nothing set: no download" "$(post $O do=download)" 400
-is "the private key is refused" "$(post $O do=row-save "key=$(grep SECRET "$tmp/admin/key.txt")" "url=$W/fw" user=ada at=03:40)" 400
+is "the private key is refused" "$(post $O do=row-save "recipient=$(grep SECRET "$tmp/admin/key.txt")" "url=$W/fw" user=ada at=03:40)" 400
 has "and the page says why" "$(cat "$tmp/out")" "qui non deve arrivare"
-is "http is refused" "$(post $O do=row-save "key=$pub" "url=http://10.91.0.2/fw" user=ada at=03:40)" 400
-is "a password in the address is refused" "$(post $O do=row-save "key=$pub" "url=https://ada:x@10.91.0.2/fw" user=ada at=03:40)" 400
-is "key, address and user go in the draft" "$(post $O do=row-save "key=$pub" "url=$W/fw" user=ada "at=$(other +2)")" 303
+is "http is refused" "$(post $O do=row-save "recipient=$pub" "url=http://10.91.0.2/fw" user=ada at=03:40)" 400
+is "a password in the address is refused" "$(post $O do=row-save "recipient=$pub" "url=https://ada:x@10.91.0.2/fw" user=ada at=03:40)" 400
+is "key, address and user go in the draft" "$(post $O do=row-save "recipient=$pub" "url=$W/fw" user=ada "at=$(other +2)")" 303
 out=$(page $O)
 is "the list of changes marks all three" "$(grep -o 'Controlla bene' <<<"$out" | wc -l)" 3
 is "a password for an address that nobody saw" "$(post $O do=password "url=https://evil.example/" user=ada "password=$pass")" 400

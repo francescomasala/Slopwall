@@ -72,7 +72,7 @@ pub fn set_password((url, user): (&str, &str), password: &str) -> Result<(), Str
 /// What keeps the copies from leaving, if anything.
 pub fn missing(cfg: &Config) -> Option<&'static str> {
     let to = account(cfg);
-    if cfg.offsite.key.is_none() { Some("Nella configurazione confermata manca la chiave pubblica") }
+    if cfg.offsite.recipient.is_none() { Some("Nella configurazione confermata manca la chiave pubblica") }
     else if to.0.is_empty() { Some("Nella configurazione confermata manca l'indirizzo") }
     else if !to.1.is_empty() && !has_password(to) { Some("Manca la password per questo indirizzo e questo utente") }
     else { None }
@@ -121,7 +121,7 @@ pub fn run(cfg: &Config) -> Result<String, String> {
     }
     let mut l = Last { sha: audit::sha256(cfg.text().as_bytes()), tried: sys::now(), ..last() };
     let name = name();
-    let done = encrypt(cfg, cfg.offsite.key.as_ref().unwrap()).and_then(|body| put(account(cfg), &name, &body));
+    let done = encrypt(cfg, cfg.offsite.recipient.as_ref().unwrap()).and_then(|body| put(account(cfg), &name, &body));
     match &done {
         Ok(()) => (l.good, l.name, l.error, l.fails) = (Some(l.tried), name.clone(), None, 0),
         Err(e) => (l.error, l.fails) = (Some(e.clone()), l.fails + 1),

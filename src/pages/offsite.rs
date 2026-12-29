@@ -18,7 +18,7 @@ pub fn page(cx: &Ctx) -> Html {
             p { @match l.good { Some(t) => { "Ultima caricata: " b { (ago(now.saturating_sub(t))) " fa" } ", " code { (l.name) } "." }, None => "Nessuna copia è mai stata caricata." } }
             form method="post" { p.buttons {
                 button.main name="do" value="run" disabled[offsite::missing(&v.active).is_some()] { "Esegui adesso" } " "
-                button name="do" value="download" disabled[c.key.is_none()] { "Scarica la copia cifrata" }
+                button name="do" value="download" disabled[c.recipient.is_none()] { "Scarica la copia cifrata" }
             } }
             p.hint { "Contiene la configurazione confermata, non la bozza. Ogni file ha data e ora nel nome: slopwall non cancella quelli vecchi, sul server ci pensi tu." }
         }
@@ -66,7 +66,7 @@ pub fn post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
             None => start(cx, jobs::OFFSITE),
         },
         "download" => {
-            let key = v.active.offsite.key.as_ref().ok_or("Nella configurazione confermata manca la chiave pubblica")?;
+            let key = v.active.offsite.recipient.as_ref().ok_or("Nella configurazione confermata manca la chiave pubblica")?;
             let file = offsite::encrypt(&v.active, key)?;
             audit::log(&cx.who, COPIED);
             Ok(Reply::File(offsite::name(), file))
