@@ -68,7 +68,7 @@ pub fn firmware(_cx: &Ctx) -> Html {
     let field = |key: &str| os.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default().trim_matches('"');
     let first = |cmd: &[&str]| match sys::run(cmd) {
         Ok(o) => html! { (o.lines().next().unwrap_or_default()) },
-        Err(e) => html! { span.block { "manca: " (e) } },
+        Err(e) => html! { span.block { (e) } },
     };
     let kernel = read("/proc/sys/kernel/osrelease");
     let row = |name: &str, what: Html| vec![html! { b { (name) } }, what];

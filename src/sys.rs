@@ -1,19 +1,30 @@
 //! Small helpers around Linux: commands, files, the clock.
 use serde_json::Value;
-use std::{fs, io::Write, path::Path, process::{Command, Stdio}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{ErrorKind, Write}, path::Path, process::{Command, Stdio}, time::{SystemTime, UNIX_EPOCH}};
+
+/// How the error starts when a tool is not installed.
+pub const MISSING: &str = "manca il programma";
 
 /// Runs a command to its end. The error is what it printed.
 pub fn run(cmd: &[&str]) -> Result<String, String> {
     run_with(cmd, "")
 }
 
+fn missing(tool: &str) -> String {
+    format!("{MISSING} {tool}")
+}
+
 pub fn run_with(cmd: &[&str], input: &str) -> Result<String, String> {
-    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
+    let mut child = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .map_err(|e| if e.kind() == ErrorKind::NotFound { missing(cmd[0]) } else { format!("{}: {e}", cmd[0]) })?;
     // If it dies early the write fails, and its own message says more than "broken pipe".
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     let out = child.wait_with_output().map_err(|e| format!("{}: {e}", cmd[0]))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    if let (["timeout", _, tool, ..], Some(127)) = (cmd, out.status.code()) {
+        return Err(missing(tool));
     }
     let why: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect();
     Err(format!("{}: {}", cmd[0], if why.is_empty() { "non riuscito" } else { &why }))
@@ -67,4 +78,15 @@ pub fn user(uid: u32) -> String {
     fs::read_to_string("/etc/passwd").unwrap_or_default().lines()
         .find_map(|l| { let f: Vec<_> = l.split(':').collect(); (f.get(2) == Some(&id.as_str())).then(|| f[0].to_string()) })
         .unwrap_or(format!("uid {uid}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_tool_is_named() {
+        let want = Err("manca il programma no-such-tool".to_string());
+        assert_eq!((run(&["no-such-tool"]), run(&["timeout", "5", "no-such-tool", "-x"])), (want.clone(), want));
+    }
 }

@@ -161,7 +161,7 @@ fn parse(line: &str) -> Option<Conn> {
 }
 
 fn conntrack(args: &[&str]) -> Result<String, String> {
-    sys::run(&[&["conntrack"], args].concat()).map_err(|e| if e.contains("os error 2)") { "Manca il comando conntrack (pacchetto conntrack-tools)".into() } else { e })
+    sys::run(&[&["conntrack"], args].concat()).map_err(|e| if e.starts_with(sys::MISSING) { "Manca il comando conntrack (pacchetto conntrack-tools)".into() } else { e })
 }
 
 /// IPv4 only: IPv6 does not cross this firewall.

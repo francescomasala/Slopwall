@@ -101,7 +101,7 @@ pub fn traffic(cx: &Ctx) -> Html {
                     ]).collect::<Vec<_>>()))
                     p.count { "Contano solo le connessioni aperte in questo momento: quando una finisce, i suoi byte spariscono dalla classifica. Ricarica la pagina per aggiornarla." }
                 }
-                Err(e) => p.warn { b { "Classifica non disponibile. " } @if e.contains("os error 2") { "Manca il programma " code { "conntrack" } ", del pacchetto conntrack-tools." } @else { (e) "." } },
+                Err(e) => p.warn { b { "Classifica non disponibile. " } @if e.starts_with(sys::MISSING) { "Manca il programma " code { "conntrack" } ", del pacchetto conntrack-tools." } @else { (e) "." } },
             }
         }
     }
