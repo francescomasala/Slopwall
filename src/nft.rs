@@ -154,17 +154,17 @@ flush table inet slopwall\n";
     iifname \"lo\" accept
     ct state established,related accept
     ct state invalid drop
-    iifname \"{mgmt}\" tcp dport 22 accept
-    iifname {insides} udp dport 67 accept
-    fib saddr{mark} . iif oif missing drop
-{banned}    meta l4proto {{ icmp, icmpv6 }} accept
+    iifname \"{mgmt}\" tcp dport 22 accept comment \"ssh\"
+    iifname {insides} udp dport 67 accept comment \"dhcp\"
+    fib saddr{mark} . iif oif missing drop comment \"source\"
+{banned}    meta l4proto {{ icmp, icmpv6 }} accept comment \"ping\"
 ");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst == Addr::Me) {
         let Some(from) = from(r) else { continue };
         let m = from + &body(r);
         out += &(log(r.log, &m, r.action, &format!("r{n}")) + &verdict(&m, r.action, &format!("r{n}")));
     }
-    out += &format!("    iifname {insides} meta l4proto {{ tcp, udp }} th dport 53 accept\n");
+    out += &format!("    iifname {insides} meta l4proto {{ tcp, udp }} th dport 53 accept comment \"dns\"\n");
     for w in cfg.wg.iter().filter(|w| w.on) {
         out += &format!("    iifname {wan} udp dport {} counter accept comment \"wg_{}\"\n", w.port, w.name);
     }
@@ -174,10 +174,10 @@ flush table inet slopwall\n";
     out += &format!("  chain forward {{
     ct state established,related accept
     ct state invalid drop
-    iifname \"{mgmt}\" drop
-    oifname \"{mgmt}\" drop
+    iifname \"{mgmt}\" drop comment \"mgmt\"
+    oifname \"{mgmt}\" drop comment \"mgmt\"
     meta nfproto ipv6 drop
-    fib saddr{mark} . iif oif missing drop
+    fib saddr{mark} . iif oif missing drop comment \"source\"
 {banned}");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst != Addr::Me) {
         let Some(from) = from(r) else { continue };
@@ -199,9 +199,9 @@ flush table inet slopwall\n";
     }
     // One-to-one only translates: a WAN rule decides who gets in.
     let forwarded = format!("iifname {wan} oifname {insides} ct status dnat ct mark {FORWARDED} ");
-    out += &(chaos(&forwarded, Action::Drop) + &format!("    {forwarded}accept\n"));
+    out += &(chaos(&forwarded, Action::Drop) + &format!("    {forwarded}accept comment \"forwarded\"\n"));
     if cfg.reflection {
-        out += &format!("    iifname {insides} oifname {insides} ct status dnat ct mark {FORWARDED} accept\n");
+        out += &format!("    iifname {insides} oifname {insides} ct status dnat ct mark {FORWARDED} accept comment \"forwarded\"\n");
     }
     for (name, dev, v) in &inside {
         let m = format!("iifname \"{dev}\" oifname {wan} ");
@@ -222,13 +222,13 @@ flush table inet slopwall\n";
             out += &format!("    iifname {insides} fib daddr type local fib daddr . iif type != local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
         }
     }
-    for o in cfg.onetoone.iter().filter(|o| o.on) {
-        out += &format!("    iifname \"{}\" ip daddr {} counter dnat ip to {}\n", s.wan, o.ext, o.int);
+    for (n, o) in cfg.onetoone.iter().enumerate().filter(|(_, o)| o.on) {
+        out += &format!("    iifname \"{}\" ip daddr {} counter dnat ip to {} comment \"b{n}\"\n", s.wan, o.ext, o.int);
     }
     out += "  }\n  chain postrouting {\n";
     // Virtual IPs are on the first WAN: through the second one they would leave with a sender that the provider does not know.
-    for o in cfg.onetoone.iter().filter(|o| o.on) {
-        out += &format!("    oifname \"{}\" ip saddr {} counter snat ip to {}\n", s.wan, o.int, o.ext);
+    for (n, o) in cfg.onetoone.iter().enumerate().filter(|(_, o)| o.on) {
+        out += &format!("    oifname \"{}\" ip saddr {} counter snat ip to {} comment \"b{n}\"\n", s.wan, o.int, o.ext);
     }
     for (n, o) in cfg.outbound.iter().enumerate().filter(|(_, o)| o.on) {
         let how = match (o.nonat, o.to) {

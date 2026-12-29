@@ -300,6 +300,7 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("Firewall: File di log: Oracolo", "Il tuo futuro è scritto nelle stelle, il motivo del blocco nella regola"),
     ("Firewall: Diagnostica: Alias", "Cosa c'è davvero dentro \"server_nuovo\". Forse è meglio sedersi"),
     ("Firewall: Diagnostica: Stati", "Tutte le conversazioni in corso, comprese quelle che nessuno sa chiudere"),
+    ("Firewall: Diagnostica: Packet Tracer", "Il pacchetto non esiste, la burocrazia che attraversa sì"),
     ("Firewall: Diagnostica: Statistiche", "L'infrastructure review di casa tua: tanti numeri e nessuno che applaude"),
     ("VPN: WireGuard: Istanze", "Una VPN senza il client da 400 MB che si apre da solo ogni mattina"),
     ("VPN: WireGuard: Peer", "\"Peer\" vuol dire che siamo tutti pari. Poi però uno fa il gateway"),
@@ -385,6 +386,15 @@ pub const COMPLIANCE: &[&str] = &[
 ];
 
 /// Next to a firewall log row. No line says whether the packet passed.
+/// Under a trace, after all the reasons.
+pub const TRACE: &[&str] = &[
+    "Nessun pacchetto è stato maltrattato: questo era una controfigura",
+    "Il pacchetto immaginario ha chiesto il rimborso del pedaggio",
+    "Alla tappa quattro vendevano calamite da frigo, lui ne ha presa una",
+    "Viaggio organizzato: undici fermate e nessuna con il bagno",
+    "Il navigatore insiste: tra duecento hop, fare inversione a U",
+];
+
 pub const LOG: &[&str] = &[
     "A vent'anni si è tatuato \"Don't Fragment\". Poi ha conosciuto la PPPoE",
     "Contratto a termine di 64 hop, rinnovabile solo dal mittente",
@@ -791,7 +801,7 @@ mod tests {
 
     #[test]
     fn lists_are_filled_and_lines_are_short() {
-        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA, LOVE, WORK, HEALTH, ADVICE, ORACLE, CONGRESS, OFFSEASON, CEREMONY, WINNER, LOSER, TIE, FORGED].into_iter().chain(DAYS) {
+        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA, LOVE, WORK, HEALTH, ADVICE, ORACLE, CONGRESS, OFFSEASON, CEREMONY, WINNER, LOSER, TIE, FORGED, TRACE].into_iter().chain(DAYS) {
             assert!(!list.is_empty());
             assert!(list.contains(&pick(list)));
             for line in list {

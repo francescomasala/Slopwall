@@ -25,6 +25,7 @@ mod suricata;
 mod sys;
 mod syslog;
 mod tools;
+mod tracer;
 mod web;
 mod wireguard;
 

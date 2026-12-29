@@ -1,6 +1,6 @@
 //! The Oracle: a horoscope for a blocked packet, and next to it the true reason. The packet comes in the address of the page,
 //! where every field is parsed into its type: nothing else of the address is shown.
-use crate::{config::{Action, Config, Ids, Iface, Name, section}, engine::tag, gui::{Ctx, describe, get, num, table}, memes, nflog::{self, Entry}, pages::fwlog::{at, enc, trouble}, sys};
+use crate::{config::{Action, Config, Ids, Iface, Name, section}, engine::tag, gui::{Ctx, describe, get, num, table}, memes, nflog::{self, Entry}, pages::{fwlog::{at, enc, trouble}, tracer}, sys};
 use maud::{Html, html};
 use serde_json::json;
 
@@ -79,6 +79,8 @@ fn truth(cx: &Ctx, e: &Entry) -> Html {
         @if let Some(p) = e.sport.filter(|p| *p < 1024 && e.dport.is_some_and(|d| d >= 1024)) {
             p { "Parte dalla porta " (p) ", una porta da server: può essere una risposta arrivata tardi, o a una domanda mai fatta. La " (p) ": " (service(p, e.proto)) }
         }
+        @let trace = tracer::link(e);
+        @if !trace.clone().into_string().is_empty() { p { (trace) " nel Packet Tracer: tappa per tappa, con le regole di adesso." } }
         p.hint { "Il mittente di un pacchetto si può falsificare: l'indirizzo qui sopra è quello dichiarato. I dati vengono dal link nel registro, le spiegazioni dalla configurazione in funzione adesso." }
     } }
 }

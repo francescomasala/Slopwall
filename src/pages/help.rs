@@ -65,6 +65,7 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Togliere pubblicità e domini noiosi", "/services/dns/blocklists", "Servizi: DNS e DHCP: Blocklist"),
         ("Entrare da fuori", "/vpn/wireguard/instances", "VPN: WireGuard: Istanze"),
         ("Capire perché qualcosa è bloccato", "/firewall/log/oracle", "Firewall: File di log: Oracolo"),
+        ("Sapere prima se un pacchetto passerebbe", "/firewall/diag/tracer", "Firewall: Diagnostica: Packet Tracer"),
         ("Tornare a una configurazione vecchia", "/system/config/history", "Sistema: Configurazione: Storico"),
         ("Salvare una copia prima di fare danni", "/system/config/backup", "Sistema: Configurazione: Backup"),
         ("Mandare da sola una copia cifrata su un altro server", "/system/config/offsite", "Sistema: Configurazione: Copia esterna"),

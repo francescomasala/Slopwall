@@ -10,7 +10,7 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 
 | | |
 |---|---|
-| **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati |
+| **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati, Packet Tracer che dice prima che strada farebbe un pacchetto e chi lo fermerebbe |
 | **Interfacce** | LAN, WAN, una seconda WAN di riserva, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
 | **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
 | **Sistema** | Cruscotto, grafici, backup (anche cifrato con age su un tuo server WebDAV), storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, notifiche su ntfy o Matrix, pianificazioni, pagina di conformità ISO 27001 |

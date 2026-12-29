@@ -1,4 +1,4 @@
-use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::oracle, sys};
+use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::{oracle, tracer}, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, hash::Hash, net::{IpAddr, SocketAddr}};
 
@@ -56,9 +56,9 @@ pub fn live_rows(cx: &Ctx) -> Html {
     let rows: Vec<_> = nflog::recent(200, |e| passes(cx, e)).iter().map(|e| vec![
         html! { (sys::date(e.time / 1000)) },
         match e.verdict() {
-            "accept" => html! { span.pass { "▶ Passato" } },
-            "reject" => html! { span.block { "↩ Rifiutato" } " " (oracle::link(e)) },
-            _ => html! { span.block { "✖ Bloccato" } " " (oracle::link(e)) },
+            "accept" => html! { span.pass { "▶ Passato" } " " (tracer::link(e)) },
+            "reject" => html! { span.block { "↩ Rifiutato" } " " (oracle::link(e)) " " (tracer::link(e)) },
+            _ => html! { span.block { "✖ Bloccato" } " " (oracle::link(e)) " " (tracer::link(e)) },
         },
         html! { bdi { (e.rule) } },
         html! { (e.iif) @if !e.oif.is_empty() { " → " (e.oif) } },

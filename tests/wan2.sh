@@ -58,6 +58,8 @@ is "a connection is open" "$(flows 'ESTABLISHED .*dport=9 .*dst=10.91.0.1 ')" 1
 sleep 6 # both probes have an answer by now
 block "$w"
 until_line "the first provider is gone: out through the reserve" riserva
+code "$U/firewall/diag/tracer?iface=lan&proto=tcp&src=10.92.0.2&sport=40000&dst=9.9.9.9&dport=80" >/dev/null
+has "the packet tracer says so too" "$(cat "$tmp/out")" 'value="100 fv 10.94.0.1 9.9.9.9 80 default"'
 is "connections of the lost WAN are cut" "$(flows 'dst=10.91.0.1 ')" 0
 has "the pages say so" "$(code $U/live/wan2; cat "$tmp/out")" 'fv</td><td><span class="pass">● Risponde</span></td><td><b>In uso</b>'
 has "the audit log too" "$(cat "$tmp"/audit* 2>/dev/null; code $U/system/log/audit; cat "$tmp/out")" "si esce dalla riserva fv"

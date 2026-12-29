@@ -21,6 +21,7 @@ mod shaper;
 mod slop;
 mod suricata;
 mod system;
+mod tracer;
 mod vpn;
 
 pub const MENU: &[Item] = &[
@@ -82,6 +83,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/firewall/diag/aliases", title: "Firewall: Diagnostica: Alias", icon: "", show: Page, more: Some(aliases::diag), post: None },
     Item { path: "/firewall/diag/states", title: "Firewall: Diagnostica: Stati", icon: "", show: Page, more: Some(fwlog::states), post: Some(fwlog::states_post) },
     Item { path: "/firewall/diag/stats", title: "Firewall: Diagnostica: Statistiche", icon: "", show: Page, more: Some(firewall::stats), post: None },
+    Item { path: "/firewall/diag/tracer", title: "Firewall: Diagnostica: Packet Tracer", icon: "", show: Page, more: Some(tracer::page), post: None },
     Item { path: "/vpn/wireguard/instances", title: "VPN: WireGuard: Istanze", icon: "🌍", show: Grid("wg"), more: Some(vpn::instances), post: None },
     Item { path: "/vpn/wireguard/peers", title: "VPN: WireGuard: Peer", icon: "", show: Grid("peers"), more: None, post: None },
     Item { path: "/vpn/wireguard/generator", title: "VPN: WireGuard: Generatore di peer", icon: "", show: Page, more: Some(vpn::generator), post: Some(vpn::generator_post) },
