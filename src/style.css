@@ -27,6 +27,7 @@ h3 { font-size: 22px; color: var(--violet); margin: 16px 0 6px; }
 p { margin: 0 0 10px; } p:last-child { margin-bottom: 0; }
 a { color: #5b16c9; }
 code { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+.skip { position: absolute; left: -999px; z-index: 4; } .skip:focus { position: fixed; top: 10px; left: 10px; }
 .vh { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
 :focus-visible { outline: 3px solid #fff; box-shadow: 0 0 0 6px var(--hot); position: relative; z-index: 1; }
 

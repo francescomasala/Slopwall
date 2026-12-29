@@ -148,6 +148,7 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let v = cx.e.view();
     shell(&format!("{title} | slopwall ✨"), None, html! { body {
+        a.skip.button href="#main" { "Vai al contenuto" }
         header.top {
             a.brand href="/" { "slopwall" span aria-hidden="true" { "✨" } }
             label.burger for="nav" { "☰ Menu" }
@@ -159,7 +160,7 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
         }
         input.vh type="checkbox" id="nav";
         nav aria-label="Menu" { (menu(item.map_or("", |i| i.title))) }
-        main {
+        main id="main" {
             header.head {
                 h1 { (title) }
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
