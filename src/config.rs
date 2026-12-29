@@ -258,6 +258,7 @@ pub enum Kind {
     Host,
     OptHost,
     Iface,
+    OptIface,
     Key,
     Url,
     Sig,
@@ -373,6 +374,13 @@ pub const SECTIONS: &[Section] = &[
         ON, ID, f("port", "Porta fisica", Kind::Iface, "", "Come la chiama Linux: enp4s0"), f("tag", "Tag VLAN", Kind::OptNum(1, 4094), "", "Vuoto = la porta intera, senza VLAN"),
         f("addr", "Indirizzo del firewall", Kind::Cidr, "", "192.168.20.1/24"), f("verdict", "Regola finale verso Internet", Kind::Pick(VERDICTS), "accept", "Le reti interne non si parlano tra loro, salvo una regola"), NOTE,
     ] },
+    Section { key: "wan2", title: "Interfacce: WAN di riserva", one: "", cols: &[], fields: &[
+        f("on", "Accesa", Kind::Bool, "false", "Quando la prima WAN non risponde si esce da questa. Regole, port forward e difese della WAN valgono subito per tutte e due"),
+        f("iface", "Porta fisica", Kind::OptIface, "", "Come la chiama Linux: enp7s0. Indirizzo e gateway li dà il sistema, di solito con il DHCP del provider"),
+        f("probe", "Indirizzi da provare", Kind::Lines, "9.9.9.9\n1.1.1.1", "Da 1 a 4 IP su Internet, uno per riga. Ricevono un ping ogni 5 secondi da tutte e due le WAN: basta che ne risponda uno"),
+        f("failures", "Prove fallite prima di passare", Kind::Num(1, 60), "3", "Una prova ogni 5 secondi circa"),
+        f("back", "Secondi prima di tornare", Kind::Num(5, 86400), "60", "Per quanto la prima WAN deve rispondere senza interruzioni prima che si torni a usarla"),
+    ] },
     Section { key: "vips", title: "Interfacce: IP virtuali", one: "IP virtuale", cols: &["iface", "addr"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "wan", ""), f("addr", "Indirizzo", Kind::Cidr, "", "203.0.113.10/32")] },
     Section { key: "neighbors", title: "Interfacce: Vicini", one: "vicino", cols: &["iface", "ip", "mac"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "lan", ""), f("ip", "Indirizzo IP", Kind::Ip, "", ""), f("mac", "Indirizzo MAC", Kind::Mac, "", "")] },
     Section { key: "routes", title: "Sistema: Rotte: Configurazione", one: "rotta", cols: &["net", "via"], fields: &[ON, NAME, f("net", "Rete", Kind::Net, "", "10.20.0.0/16"), f("via", "Gateway", Kind::Ip, "", "Deve stare in una rete collegata")] },
@@ -466,7 +474,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
     }
     Ok(json!(match kind {
         Kind::Bool => unreachable!(),
-        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost if s.is_empty() => String::new(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptIface if s.is_empty() => String::new(),
         Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
         Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
         Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
@@ -488,7 +496,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Ports => typed::<Ports>(s, "servono porte da 1 a 65535: 443, 80,443 o 8000-8100, senza sovrapposizioni")?,
         Kind::Mac | Kind::OptMac => typed::<Mac>(&s.to_ascii_lowercase().replace('-', ":"), "serve un MAC tipo 02:1a:4b:00:7e:11")?,
         Kind::Host | Kind::OptHost => typed::<Host>(&s.to_ascii_lowercase(), "serve un nome tipo nas.lan")?,
-        Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
+        Kind::Iface | Kind::OptIface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://, o con http:// se ti fidi di tutta la strada")?,
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
@@ -635,6 +643,19 @@ impl Network {
             None => self.port.to_string(),
         }
     }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Wan2 {
+    pub on: bool,
+    #[serde(deserialize_with = "opt")]
+    pub iface: Option<Iface>,
+    #[serde(deserialize_with = "lines")]
+    pub probe: Vec<Ipv4Addr>,
+    #[serde(deserialize_with = "num")]
+    pub failures: u32,
+    #[serde(deserialize_with = "num")]
+    pub back: u64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -813,6 +834,7 @@ pub struct Config {
     pub pipes: Vec<Pipe>,
     pub shaper: Vec<Shape>,
     pub networks: Vec<Network>,
+    pub wan2: Wan2,
     pub vips: Vec<Vip>,
     pub neighbors: Vec<Neighbor>,
     pub routes: Vec<Route>,
@@ -980,6 +1002,9 @@ impl Config {
         if let Some(w) = self.wg.iter().find(|w| ["lan", "wan", "mgmt", "any"].contains(&&*w.name) || self.networks.iter().any(|n| n.name == w.name)) {
             return Err(format!("VPN: WireGuard: Istanze: il nome «{}» è già preso", w.name));
         }
+        if self.wan2.on && (self.wan2.iface.is_none() || !(1..=4).contains(&self.wan2.probe.len())) {
+            return Err("Interfacce: WAN di riserva: servono la porta fisica e da 1 a 4 indirizzi da provare".into());
+        }
         if let Some(d) = self.dhcp.iter().find(|d| d.from > d.to) {
             return Err(format!("Servizi: DNS e DHCP: Intervalli DHCP: {} viene dopo {}", d.from, d.to));
         }
@@ -994,7 +1019,20 @@ impl Config {
                 return Err(format!("Interfacce: Reti, «{}»: la porta {} ha già un altro lavoro", n.name, n.dev()));
             }
         }
+        if let Some(w) = self.spare() && ([&s.wan, &s.mgmt].contains(&w) || &**w == "lo" || self.inside(s).iter().any(|i| *i.1 == **w)) {
+            return Err(format!("Interfacce: WAN di riserva: la porta {w} ha già un altro lavoro"));
+        }
         Ok(())
+    }
+
+    /// The card of the second WAN, if it is on.
+    pub fn spare(&self) -> Option<&Iface> {
+        self.wan2.iface.as_ref().filter(|_| self.wan2.on)
+    }
+
+    /// Interfaces towards the Internet, the first WAN first.
+    pub fn wans(&self, s: &Settings) -> Vec<String> {
+        [&s.wan].into_iter().chain(self.spare()).map(|w| w.to_string()).collect()
     }
 
     /// The Linux interface behind a name used in a rule.
@@ -1130,9 +1168,18 @@ mod tests {
             rule("srk", json!("1.1.1.1")), rule("src", json!("nessuno")), rule("port", json!(443)), rule("schedule", json!("mai")), rule("iface", json!("mgmt")), rule("action", json!("maybe")),
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
             json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
+            json!({"wan2": {"on": true}}), json!({"wan2": {"on": true, "iface": "x", "probe": ""}}), json!({"wan2": {"iface": "x y"}}), json!({"wan2": {"probe": "casa"}}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_second_wan_has_a_card_of_its_own() {
+        let s: Settings = serde_json::from_value(json!({"wan": "w", "lan": "l", "mgmt": "m", "leases": "x"})).unwrap();
+        let fits = |card: &str, on: bool| Config::new(&json!({"wan2": {"on": on, "iface": card}, "networks": [{"name": "a", "port": "p", "addr": "10.0.0.1/24"}], "wg": [{"name": "b"}]})).unwrap().fits(&s).is_ok();
+        assert_eq!(["w", "l", "m", "p", "wg-b", "lo", "x"].map(|c| fits(c, true)), [false, false, false, false, false, false, true]);
+        assert!(fits("p", false));
     }
 }

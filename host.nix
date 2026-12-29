@@ -14,6 +14,7 @@
     # The eight ports are enp3s0 to enp10s0. The one labelled 0 was enp6s0 on the only unit anybody documented.
     # Find the others by moving a cable: ip monitor link. Never enp18s0 (Management): it needs Cisco firmware.
     wan = "enp6s0"; # CHANGE after checking
+    # wan2 = "enp7s0"; # a second provider as a reserve, if you have one
     lan = "enp3s0"; # CHANGE after checking
     mgmt = "enp4s0"; # CHANGE after checking
     lanAddress = "192.168.10.1/24";

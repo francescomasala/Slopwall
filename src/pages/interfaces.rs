@@ -1,4 +1,4 @@
-use crate::{config::Config, engine::View, gui::{Ctx, bytes, frame, num, output, table}, net::MARK, sys};
+use crate::{config::Config, engine::View, failover, gui::{Ctx, bytes, frame, num, output, table}, net::MARK, sys};
 use maud::{Html, html};
 use serde_json::Value;
 use std::{collections::BTreeMap, net::{Ipv4Addr, UdpSocket}, path::Path, thread, time::{Duration, Instant}};
@@ -15,6 +15,7 @@ fn role(name: &str) -> String {
     match name {
         "" => "Nessun ruolo".into(),
         "wan" => "WAN, verso Internet".into(),
+        "wan 2" => "WAN di riserva".into(),
         "lan" => "LAN".into(),
         "mgmt" => "Management, solo SSH".into(),
         n => format!("Rete «{n}»"),
@@ -102,12 +103,46 @@ pub fn gateways(_cx: &Ctx) -> Html {
         section.box {
             h2 { "Gateway predefinito e DNS, misurati adesso" }
             (frame("gateway", "h-m"))
-            p.hint { "Ogni 10 secondi: cinque ping al gateway e una domanda vera a ogni server DNS. Più rotte predefinite? Vince la metrica più bassa." }
+            p.hint { "Ogni 10 secondi: cinque ping al gateway e una domanda vera a ogni server DNS. Più rotte predefinite? Vince la metrica più bassa, a meno che ci sia una " a href="/interfaces/wan2" { "WAN di riserva" } "." }
         }
         section.box {
             h2 { "Da dove arriva" }
             p { "Il gateway lo decide la WAN: il DHCP del provider, oppure la configurazione di rete del sistema. Per raggiungere altre reti usa " a href="/system/routes" { "Sistema: Rotte" } "." }
             p.hint { "La rotta predefinita porta nel default world. Cosa ci trovi non dipende da noi." }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the second WAN
+
+pub fn wan2_live(cx: &Ctx) -> Html {
+    let Some((second, up)) = failover::now() else { return html! { p { "Spenta. Si esce solo dalla prima WAN." } } };
+    let devs = cx.e.view().running.wans(&cx.e.settings);
+    let list: Vec<_> = devs.iter().zip(["Prima", "Riserva"]).zip(up).enumerate().map(|(n, ((dev, name), up))| vec![
+        html! { b { (name) } }, html! { (dev) },
+        match up { Some(true) => html! { span.pass { "● Risponde" } }, Some(false) => html! { span.block { "▲ Non risponde" } }, None => html! { "Prima prova in corso" } },
+        html! { @if second == (n == 1) { b { "In uso" } } @else { "In attesa" } },
+    ]).collect();
+    table(&["WAN", "Interfaccia", "Internet", "Traffico"], &list)
+}
+
+pub fn wan2(_cx: &Ctx) -> Html {
+    html! {
+        section.box {
+            h2 { "Da dove si esce, adesso" }
+            (frame("wan2", "h-m"))
+            p.hint { "Quando si cambia linea le connessioni si chiudono e ripartono dall'altra: un sito si ricarica, una chiamata cade. Il cambio finisce nel " a href="/system/log/audit" { "registro di audit" } "." }
+        }
+        section.box {
+            h2 { "Cosa sapere prima" }
+            ul {
+                li { "Le due linee non si sommano: si usa la prima finché risponde." }
+                li { "Port forward, regole WAN e WireGuard valgono su tutte e due, anche mentre la riserva aspetta. Chi si collega da fuori deve conoscere anche il secondo indirizzo." }
+                li { "Le traduzioni con un IP virtuale valgono solo sulla prima WAN. Dalla riserva si esce con il suo indirizzo." }
+                li { "Da spenta, la sua porta è chiusa come quella di una scheda sconosciuta." }
+                li { "Indirizzo e gateway arrivano dal sistema. Su NixOS c'è " code { "services.slopwall.wan2" } ", su Arch la guida per Omarchy dice cosa fare con NetworkManager." }
+            }
+            p.hint { "Il piano B ha un piano C: il telefono sul davanzale." }
         }
     }
 }
@@ -131,7 +166,7 @@ pub fn routes(_cx: &Ctx) -> Html {
     html! { section.box {
         h2 { "Rotte IPv4 nel kernel, adesso" }
         (table(&["Rete", "Gateway", "Interfaccia", "Indirizzo sorgente", "Origine", "Metrica"], &list))
-        p.hint { "Vince la rete più piccola che contiene la destinazione, poi la metrica più bassa. IPv6 qui non viene inoltrato." }
+        p.hint { "Vince la rete più piccola che contiene la destinazione, poi la metrica più bassa. Con la " a href="/interfaces/wan2" { "WAN di riserva" } " accesa, la rotta predefinita la sceglie quella pagina. IPv6 qui non viene inoltrato." }
     } }
 }
 
@@ -165,6 +200,7 @@ fn jobs(cx: &Ctx, v: &View, port: &str) -> Vec<String> {
     let s = &cx.e.settings;
     let cfg: &Config = &v.draft;
     let mut jobs: Vec<_> = [(&s.wan, "wan"), (&s.lan, "lan"), (&s.mgmt, "mgmt")].iter().filter(|(dev, _)| ***dev == *port).map(|(_, name)| role(name)).collect();
+    jobs.extend(cfg.spare().filter(|d| ***d == *port).map(|_| role("wan 2")));
     jobs.extend(cfg.networks.iter().filter(|n| n.on && *n.port == *port).map(|n| n.tag.map_or(role(&n.name), |t| format!("VLAN {t} «{}»", n.name))));
     jobs
 }

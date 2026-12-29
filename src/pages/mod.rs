@@ -47,6 +47,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/system/diag/services", title: "Sistema: Diagnostica: Servizi", icon: "", show: Page, more: Some(system::services), post: Some(system::services_post) },
     Item { path: "/interfaces/overview", title: "Interfacce: Panoramica", icon: "🔌", show: Page, more: Some(interfaces::overview), post: None },
     Item { path: "/interfaces/networks", title: "Interfacce: Reti", icon: "", show: Grid("networks"), more: Some(interfaces::networks), post: None },
+    Item { path: "/interfaces/wan2", title: "Interfacce: WAN di riserva", icon: "", show: Form("wan2", &[]), more: Some(interfaces::wan2), post: None },
     Item { path: "/interfaces/neighbors", title: "Interfacce: Vicini", icon: "", show: Grid("neighbors"), more: None, post: None },
     Item { path: "/interfaces/vips", title: "Interfacce: IP virtuali", icon: "", show: Grid("vips"), more: None, post: None },
     Item { path: "/interfaces/diag/arp", title: "Interfacce: Diagnostica: Tabella ARP", icon: "", show: Page, more: Some(diag::arp), post: None },
@@ -109,6 +110,7 @@ pub const FRAMES: &[Frame] = &[
     Frame { name: "states", title: "Connessioni", every: 5, body: fwlog::states_live },
     Frame { name: "services", title: "Servizi", every: 10, body: system::services_live },
     Frame { name: "gateway", title: "Gateway", every: 10, body: interfaces::gateway_live },
+    Frame { name: "wan2", title: "WAN di riserva", every: 5, body: interfaces::wan2_live },
     Frame { name: "agent", title: "Agente", every: 2, body: ai::agent_live },
     Frame { name: "hits", title: "Contatori", every: 5, body: firewall::hits },
 ];

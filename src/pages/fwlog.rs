@@ -20,6 +20,7 @@ pub fn live(cx: &Ctx) -> Html {
     let query = FILTERS.map(|k| format!("{k}={}", enc(q(k)))).join("&");
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
     let mut ifaces = vec![(String::new(), "Tutte".to_string()), (s.wan.to_string(), "wan".into())];
+    ifaces.extend(cfg.spare().map(|w| (w.to_string(), "wan 2".into())));
     ifaces.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (dev, name)));
     html! { section.box {
         form.toolbar method="get" action=(cx.path) {

@@ -11,16 +11,16 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 | | |
 |---|---|
 | **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati |
-| **Interfacce** | LAN, WAN, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
+| **Interfacce** | LAN, WAN, una seconda WAN di riserva, Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
 | **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
 | **Sistema** | Cruscotto, grafici, backup, storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, pianificazioni, pagina di conformità ISO 27001 |
 | **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta), agente AI, server MCP, Lame Software, meme del Congress |
 
-Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, OpenVPN, captive portal, alta disponibilità, più WAN, IPv6 e altro.
+Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, OpenVPN, captive portal, alta disponibilità, bilanciamento tra più WAN, IPv6 e altro.
 
 ## Le tre reti
 
-Servono tre porte: **WAN** (Internet, in DHCP), **LAN** (la tua rete) e **Management**. Si amministra solo da Management, via SSH. La GUI non ha password e non ascolta su nessuna porta TCP: sta su un socket Unix che apre solo chi è nel gruppo `wheel`.
+Servono tre porte: **WAN** (Internet, in DHCP), **LAN** (la tua rete) e **Management**. Una quarta può fare da WAN di riserva, per un secondo provider. Si amministra solo da Management, via SSH. La GUI non ha password e non ascolta su nessuna porta TCP: sta su un socket Unix che apre solo chi è nel gruppo `wheel`.
 
 ## Installare su NixOS
 

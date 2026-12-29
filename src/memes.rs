@@ -269,6 +269,7 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("Sistema: Diagnostica: Attività", "Scopri chi sta usando la CPU. Spesso è questa pagina"),
     ("Sistema: Diagnostica: Servizi", "Attivo vuol dire che gira. Se serva a qualcosa è un'altra domanda"),
     ("Interfacce: Panoramica", "Prima di aprire un ticket, guarda il cavo. No, l'altro capo"),
+    ("Interfacce: WAN di riserva", "In panchina con le scarpe allacciate, a guardare l'altra che gioca"),
     ("Interfacce: Reti", "LAN, VLAN e quella porta che nessuno tocca dal giorno in cui ha funzionato"),
     ("Interfacce: Vicini", "Il citofono del segmento: dodici cifre esadecimali e nessun cognome"),
     ("Interfacce: IP virtuali", "Tanti indirizzi e una porta sola, come sulla targa del commercialista"),

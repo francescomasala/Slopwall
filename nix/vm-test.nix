@@ -60,18 +60,18 @@ testers.runNixOSTest {
 
   nodes.fw = {
     imports = [ ../host.nix ];
-    services.slopwall = { wan = lib.mkForce "wan0"; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
+    services.slopwall = { wan = lib.mkForce "wan0"; wan2 = "spare0"; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
     services.timesyncd.enable = lib.mkForce true; # the VM module turns it off
     users.users.admin.openssh.authorizedKeys.keys = lib.mkForce [ keys.snakeOilEd25519PublicKey ];
     virtualisation = {
-      interfaces = { wan0 = wire 1; lan0 = wire 2; mgmt0 = wire 3; };
+      interfaces = { wan0 = wire 1; lan0 = wire 2; mgmt0 = wire 3; spare0 = wire 4; };
       memorySize = 2048;
       qemu.options = [ "-cpu Nehalem" ]; # the oldest one we promise, no AVX
     };
   };
 
   nodes.world = {
-    virtualisation.interfaces = { wan1 = wire 1; lan1 = wire 2; mgmt1 = wire 3; };
+    virtualisation.interfaces = { wan1 = wire 1; lan1 = wire 2; mgmt1 = wire 3; spare1 = wire 4; };
     networking.useDHCP = false;
     networking.firewall.enable = false;
     environment.systemPackages = with pkgs; [ busybox curl dnsmasq dnsutils jq netcat-openbsd openssh socat ];
@@ -98,6 +98,28 @@ testers.runNixOSTest {
         for who, ip in ((wan, address), (lan, "192.168.10.1"), (lan, "192.168.99.1")):
             assert not can(who, ip, 22), f"{who} reaches SSH on {ip}"
         assert not can(wan, address, 53)
+
+    with subtest("second WAN: its own lease, there and back"):
+        spare = "ip netns exec spare "
+        world.succeed(
+            "ip netns add spare; ip link set spare1 netns spare; ip -n spare link set lo up; ip -n spare link set spare1 up",
+            "ip -n spare addr add 198.51.100.1/24 dev spare1; ip -n spare addr add 9.9.9.9/32 dev lo",
+            f"systemd-run -E PATH {spare} dnsmasq -k -C /dev/null --user=root --port=0 --pid-file= --dhcp-range=198.51.100.50,198.51.100.60 --dhcp-leasefile=/tmp/spare-leases",
+        )
+        world.wait_until_succeeds("[ -s /tmp/spare-leases ]", timeout=300)
+        second = world.succeed("cut -d' ' -f3 /tmp/spare-leases").strip()
+        fw.wait_until_succeeds("ip route show table 142 | grep -F 'via 198.51.100.1 dev spare0'", timeout=60)
+        fw.succeed("ip route get 9.9.9.9 | grep -F 'dev wan0'")
+        for port in (22, 53):
+            assert not can(spare, second, port)
+        world.succeed("ip -n wan link set wan1 down")
+        fw.wait_until_succeeds("ip route get 9.9.9.9 | grep -F 'dev spare0'", timeout=120)
+        world.wait_until_succeeds(f"{lan} busybox ping -c1 -W5 9.9.9.9", timeout=60)
+        for port in (22, 53):
+            assert not can(spare, second, port)
+        world.succeed("ip -n wan link set wan1 up")
+        fw.wait_until_succeeds("ip route get 9.9.9.9 | grep -F 'dev wan0'", timeout=240)
+        world.wait_until_succeeds(f"{lan} nc -z -w 5 203.0.113.1 80", timeout=60)
 
     with subtest("GUI over ssh -L"):
         tunnel()

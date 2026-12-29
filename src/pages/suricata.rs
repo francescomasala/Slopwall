@@ -185,7 +185,7 @@ pub fn sigs(_cx: &Ctx) -> Html {
                 li { "Una regola sta su una riga: azione, protocollo, sorgente, direzione, destinazione, poi le opzioni tra parentesi." }
                 li { b { "alert" } " avvisa, " b { "drop" } " scarta, " b { "pass" } " smette di guardare. Nessuna può far passare quello che il firewall blocca." }
                 li { b { "sid" } " è il numero della regola e deve essere unico. Da 4030100 a 4039999 sono liberi per le tue: i cento prima sono delle firme di slopwall. Quando cambi una regola, aumenta " b { "rev" } "." }
-                li { code { "$HOME_NET" } " sono le reti interne e l'indirizzo WAN del firewall, " code { "$EXTERNAL_NET" } " tutto il resto." }
+                li { code { "$HOME_NET" } " sono le reti interne e gli indirizzi del firewall sulle WAN, " code { "$EXTERNAL_NET" } " tutto il resto." }
             }
         }
         section.box {

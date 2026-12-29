@@ -147,7 +147,7 @@ const MISSING: &[(&str, &str, &str)] = &[
     ("OpenVPN", "Non c'è. L'unica VPN è WireGuard.", "Ha meno opzioni di un tostapane."),
     ("Captive portal", "Non c'è. Chi si collega alla LAN è in rete, secondo le regole che hai scritto.", "Gli ospiti entrano senza giurare di aver letto le condizioni."),
     ("Alta affidabilità (CARP)", "Non c'è un secondo firewall che subentra: se questo si ferma, si ferma la rete.", "E finalmente si pranza."),
-    ("Più WAN", "Ce n'è una sola: niente riserva e niente bilanciamento tra due provider.", "Il piano B è il telefono sul davanzale."),
+    ("Bilanciamento tra più WAN", "Non c'è. Una seconda WAN può fare solo da riserva: si usa una linea per volta.", "La seconda linea è pagata per guardare."),
     ("IPv6", "Non viene instradato: le reti interne escono solo in IPv4.", "Gli IPv4 stanno finendo dal 2011, uno in più lo troviamo."),
     ("Ispezione del traffico cifrato", "Non c'è. Suricata c'è, ma non decifra niente: di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro.", "Si legge la busta, non la lettera."),
     ("Proxy web e antivirus", "Non ci sono: nessuno controlla file e allegati. Si possono bloccare i domini dal DNS, e Suricata riconosce il traffico già noto, se non è cifrato.", "Se l'allegato si chiama fattura.pdf.exe, tocca ancora a te."),
