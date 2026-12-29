@@ -3,7 +3,7 @@
 use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, LazyLock};
+use std::{collections::HashSet, sync::{Arc, LazyLock}};
 
 pub type Pairs = Vec<(String, String)>;
 
@@ -254,7 +254,6 @@ fn words(f: &Field, v: &Value) -> String {
         Kind::Bool => if v == true { "sì".into() } else { "no".into() },
         Kind::Pick(of) | Kind::Ref(_, of) => label(of, s).unwrap_or(s.into()),
         Kind::Many(of) => s.split(',').filter_map(|p| label(of, p)).collect::<Vec<_>>().join(" "),
-        Kind::Lines if s.lines().count() > 4 => format!("{} e altri {}", s.lines().take(3).collect::<Vec<_>>().join(", "), s.lines().count() - 3),
         Kind::Lines => s.lines().collect::<Vec<_>>().join(", "),
         _ if s.is_empty() && matches!(f.kind, Kind::Addr | Kind::Ports) => "tutti".into(),
         _ if s.is_empty() => "vuoto".into(),
@@ -262,22 +261,40 @@ fn words(f: &Field, v: &Value) -> String {
     }
 }
 
+/// The columns of the grid, and whatever else is not at its default: an inverted source must not read like a plain one.
 fn describe(sec: &Section, row: &Value) -> Html {
+    let default = |f: &Field| row[f.key].as_str().map_or(row[f.key].to_string() == f.default, |s| s == f.default);
+    let shown = |f: &&Field| sec.cols.contains(&f.key) || !default(f) && !matches!(f.key, "on" | "name" | "note");
     html! {
         @if row["on"] == false { "(spenta) " }
-        @for (n, f) in sec.fields.iter().filter(|f| sec.cols.contains(&f.key)).enumerate() { @if n > 0 { ", " } (f.label) " " bdi { b { (words(f, &row[f.key])) } } }
+        @for (n, f) in sec.fields.iter().filter(shown).enumerate() { @if n > 0 { ", " } (f.label) " " bdi { b { (words(f, &row[f.key])) } } }
         @for key in ["name", "host", "domain", "note"] { @if let Some(name) = row[key].as_str().filter(|s| !s.is_empty() && !sec.cols.contains(&key)) { " «" bdi { (name) } "»" } }
     }
+}
+
+/// The row without the texts that change nothing.
+fn bare(sec: &Section, row: &Value) -> Vec<Value> {
+    sec.fields.iter().filter(|f| !matches!(f.kind, Kind::Text) && f.key != "category").map(|f| row[f.key].clone()).collect()
+}
+
+/// Does the change let in more of the Internet?
+fn opens(sec: &Section, new: &Value) -> bool {
+    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers") || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
 }
 
 /// Does going from `old` to `new` open something or switch off a protection? Those lines stand out: a proposal must not hide them.
 fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
     let on = |r: &Value| !r.is_null() && r["on"] != false;
     match sec.key {
-        "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" => on(new),
+        // A mark on every new name would hide the lines that count.
+        _ if bare(sec, old) == bare(sec, new) => false,
+        "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
-        "blocklists" | "syslog" | "domains" => on(old) && old != new,
-        "aliases" | "schedules" | "sysctl" | "outbound" => true,
+        "blocklists" => on(old),
+        "domains" => on(old) || on(new) && new["to"] != "",
+        "syslog" => on(old) || on(new),
+        "cron" => on(new) && new["what"] == "reboot",
+        "aliases" | "schedules" | "sysctl" | "outbound" | "dns" => true,
         "" => sec.fields.iter().any(|f| {
             let (a, b) = (&old[f.key], &new[f.key]);
             let n = |v: &Value| v.as_str().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
@@ -299,38 +316,44 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
 
 /// Computed here and shown next to the buttons: a proposal must not hide an open port among harmless edits.
 pub fn changes(from: &Config, to: &Config) -> Html {
-    let mut out: Vec<(bool, Html)> = vec![];
+    // Marked, open to the Internet, text.
+    let mut out: Vec<(bool, bool, Html)> = vec![];
     for sec in SECTIONS {
         let (a, b) = if sec.key.is_empty() { (&from.json, &to.json) } else { (&from.json[sec.key], &to.json[sec.key]) };
         if a == b && !sec.key.is_empty() {
             continue;
         }
-        let fields = |a: &Value, b: &Value| html! { @for (n, f) in sec.fields.iter().filter(|f| a[f.key] != b[f.key]).enumerate() { @if n > 0 { "; " } (f.label) ": " bdi { (words(f, &a[f.key])) } " → " bdi { b { (words(f, &b[f.key])) } } } };
+        let lines = |a: &Value, b: &Value| { let b: HashSet<_> = b.as_str().unwrap_or_default().lines().collect(); a.as_str().unwrap_or_default().lines().filter(|l| !b.contains(l)).collect::<Vec<_>>().join(", ") };
+        let fields = |a: &Value, b: &Value| html! { @for (n, f) in sec.fields.iter().filter(|f| a[f.key] != b[f.key]).enumerate() { @if n > 0 { "; " } (f.label) ": "
+            @if let Kind::Lines = f.kind { "toglie [" bdi { (lines(&a[f.key], &b[f.key])) } "], aggiunge [" bdi { b { (lines(&b[f.key], &a[f.key])) } } "]" }
+            @else { bdi { (words(f, &a[f.key])) } " → " bdi { b { (words(f, &b[f.key])) } } } } };
         if sec.one.is_empty() {
             for f in sec.fields.iter().filter(|f| a[f.key] != b[f.key]) {
                 let one = |v: &Value| json!({ f.key: v[f.key] });
-                out.push((weakens(sec, &one(a), &one(b)), html! { (sec.title) ". " (fields(&one(a), &one(b))) }));
+                out.push((weakens(sec, &one(a), &one(b)), false, html! { (sec.title) ". " (fields(&one(a), &one(b))) }));
             }
             continue;
         }
         let (old, new) = (a.as_array().unwrap(), b.as_array().unwrap());
-        let (gone, added): (Vec<_>, Vec<_>) = (old.iter().filter(|r| !new.contains(r)).collect(), new.iter().filter(|r| !old.contains(r)).collect());
+        let without = |a: &[Value], b: &[Value]| a.iter().cloned().enumerate().filter(|(_, r)| !b.contains(r)).collect::<Vec<_>>();
+        let (gone, added) = (without(old, new), without(new, old));
         // The same rows in the same places: show what changed inside them.
         if old.len() == new.len() && gone.len() == added.len() && old.iter().zip(new).filter(|(x, y)| x != y).count() == gone.len() && !gone.is_empty() {
             for (n, (x, y)) in old.iter().zip(new).enumerate().filter(|(_, (x, y))| x != y) {
-                out.push((weakens(sec, x, y), html! { (sec.title) ". " b { "Cambia" } " riga " (n + 1) " (" (describe(sec, x)) "): " (fields(x, y)) }));
+                out.push((weakens(sec, x, y), opens(sec, y), html! { (sec.title) ". " b { "Cambia" } " riga " (n + 1) " (" (describe(sec, x)) "): " (fields(x, y)) }));
             }
             continue;
         }
-        out.extend(added.iter().map(|r| (weakens(sec, &Value::Null, r), html! { (sec.title) ". " b { "Aggiunge" } " " (describe(sec, r)) })));
-        out.extend(gone.iter().map(|r| (weakens(sec, r, &Value::Null), html! { (sec.title) ". " b { "Toglie" } " " (describe(sec, r)) })));
-        let kept = |a: &[Value], b: &[Value]| a.iter().filter(|r| b.contains(r)).cloned().collect::<Vec<_>>();
-        if kept(old, new) != kept(new, old) {
-            out.push((matches!(sec.key, "rules" | "outbound"), html! { (sec.title) ". " b { "Riordina" } " le righe: vale la prima che corrisponde" }));
+        let (was, is): (Vec<_>, Vec<_>) = (old.iter().map(|r| bare(sec, r)).collect(), new.iter().map(|r| bare(sec, r)).collect());
+        out.extend(added.iter().map(|(n, r)| (weakens(sec, &Value::Null, r) && !was.contains(&is[*n]), opens(sec, r), html! { (sec.title) ". " b { "Aggiunge" } " riga " (n + 1) ": " (describe(sec, r)) })));
+        out.extend(gone.iter().map(|(n, r)| (weakens(sec, r, &Value::Null) && !is.contains(&was[*n]), false, html! { (sec.title) ". " b { "Toglie" } " riga " (n + 1) ": " (describe(sec, r)) })));
+        let kept = |a: &[Vec<Value>], b: &[Vec<Value>]| a.iter().filter(|r| b.contains(r)).cloned().collect::<Vec<_>>();
+        if kept(&was, &is) != kept(&is, &was) {
+            out.push((matches!(sec.key, "rules" | "outbound" | "forwards"), false, html! { (sec.title) ". " b { "Riordina" } " le righe: vale la prima che corrisponde" }));
         }
     }
-    out.sort_by_key(|l| !l.0);
-    html! { ul.diff { @for (open, line) in out { li.open[open] { (line) "." @if open { " " mark { "Controlla bene" } } } } } }
+    out.sort_by_key(|l| (!l.0, !l.1));
+    html! { ul.diff { @for (open, _, line) in out { li.open[open] { (line) "." @if open { " " mark { "Controlla bene" } } } } } }
 }
 
 // ---------------------------------------------------------------- grids
@@ -347,6 +370,7 @@ fn cell(f: &Field, v: &Value) -> Html {
         (Kind::Pick(_), "reject") => html! { span.block { "↩ " (text) } },
         (Kind::Bool, _) => html! { (text) },
         (Kind::Addr | Kind::Ports, "") => html! { "*" },
+        (Kind::Lines, s) if s.lines().count() > 4 => html! { bdi { (s.lines().take(3).collect::<Vec<_>>().join(", ")) } " e altri " (s.lines().count() - 3) },
         (_, "") => html! { span.none { "–" } },
         _ => html! { bdi { (text) } },
     }
