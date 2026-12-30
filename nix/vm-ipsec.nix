@@ -203,6 +203,9 @@ base.extend {
           reaches(lan, far, 8000)
           apply(ipsec=[], rules=[])
           fw.fail("systemctl is-active slopwall-ipsec", "ip link show xf-torino", "ls /var/lib/slopwall/ipsec/swanctl.conf", "nft list table inet slopwall | grep -e 4500 -e esp")
+          # Without the row the packets take the way of the WAN, and arrive here too: first the tunnel has to be back.
+          fw.wait_until_succeeds("ip link show xf-torino", timeout=90)
+          shows("▶ collegato")
           reaches(lan, far, 8000, 120)
 
       with subtest("a network that is taken is refused"):

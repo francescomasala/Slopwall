@@ -1,6 +1,6 @@
 # Unire due sedi con IPsec
 
-slopwall apre un tunnel IKEv2 verso un altro apparato: un altro slopwall, un router, un Cisco ASA. **La parte sull'ASA viene dalla sintassi di Cisco e non è mai stata provata su un ASA vero.** Quella di slopwall è provata in una macchina virtuale contro un secondo strongSwan (`nix/vm-ipsec.nix`).
+slopwall apre un tunnel IKEv2 verso un altro apparato: un altro slopwall, un router, un Cisco ASA. **La parte sull'ASA viene dalla sintassi di Cisco e non è mai stata provata su un ASA vero.** Quella di slopwall è provata in una macchina virtuale contro un secondo strongSwan (`tests/ipsec.sh`, `nix/vm-ipsec.nix`).
 
 ## L'esempio
 
