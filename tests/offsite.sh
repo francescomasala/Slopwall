@@ -135,3 +135,9 @@ done
 is "that file is closed" "$(stat -c %a "$tmp/offsite" "$tmp/offsite/password.json" | xargs)" "700 600"
 unset SSL_CERT_FILE; restart
 post $O do=run >/dev/null; has "a certificate from nobody is refused" "$(page $O)" "Caricamento non riuscito"
+
+if age-keygen -pq=true -o "$tmp/admin/pq.txt" 2>/dev/null; then # what age-keygen makes by itself since 1.4
+  save "$(section "$(age-keygen -y "$tmp/admin/pq.txt")" "")"
+  is "a post-quantum key" "$(post $O do=download)" 200
+  if age -d -i "$tmp/admin/pq.txt" "$tmp/out" | cmp -s - "$tmp/config.json"; then ok "it opens with it"; else bad "it does not open with it"; fi
+else echo "SKIP offsite: this age has no post-quantum keys"; fi

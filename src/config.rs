@@ -167,8 +167,8 @@ checked_text! {
     /// How a VPN peer calls itself: an address, a name, user@name.
     Ident: |s| (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_@".contains(&b));
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
-    /// A public key of age (X25519). The checksum in it is for age to check.
-    Recipient: |s| s.len() == 62 && s.starts_with("age1") && s[4..].bytes().all(|b| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&b));
+    /// A public key of age: post-quantum, which age-keygen makes by itself since 1.4, or X25519. The checksum in it is for age to check.
+    Recipient: |s| [("age1pq1", 1959), ("age1", 62)].iter().find_map(|(head, len)| s.strip_prefix(head).filter(|_| s.len() == *len)).is_some_and(|r| r.bytes().all(|b| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&b)));
     /// A folder to upload to. A password in the address would end up in the config.
     /// Whole and with a real port: ureq goes to 443 when it cannot read one.
     Https: |s| s.parse::<Url>().is_ok() && !s.contains(['?', '#']) && s.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|to| {
@@ -502,7 +502,7 @@ pub const SECTIONS: &[Section] = &[
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
     ] },
     Section { key: "offsite", title: "Sistema: Configurazione: Copia esterna", one: "", cols: &[], fields: &[
-        f("recipient", "Chiave pubblica age", Kind::OptRecipient, "", "Inizia con age1. Vuota = non esce niente. Quella privata non va mai messa qui"),
+        f("recipient", "Chiave pubblica age", Kind::OptRecipient, "", "Inizia con age1, e se inizia con age1pq1 è lunghissima: va copiata tutta. Vuota = non esce niente. Quella privata non va mai messa qui"),
         f("url", "Cartella WebDAV", Kind::OptHttps, "", "Deve esistere già. Su Nextcloud: https://cloud.example.org/remote.php/dav/files/UTENTE/firewall"),
         f("user", "Utente", Kind::OptLogin, "", "La password si scrive più in basso. Vuoto = il server non chiede l'accesso"),
         f("at", "Ora della copia giornaliera", Kind::Clock, "03:40", "Oltre a quella che parte dopo ogni conferma"),
@@ -593,7 +593,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::OptRoom => typed::<Room>(s, "serve l'ID di una stanza Matrix, che inizia con !")?,
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
         // The refused text is not repeated: it may be the private key.
-        Kind::OptRecipient => s.parse::<Recipient>().map_err(|()| "serve la chiave pubblica di age: 62 caratteri, i primi sono age1. Se hai incollato quella privata (AGE-SECRET-KEY), qui non deve arrivare")?.to_string(),
+        Kind::OptRecipient => s.parse::<Recipient>().map_err(|()| "serve la chiave pubblica di age, tutta intera: 1959 caratteri se inizia con age1pq1, altrimenti 62 e inizia con age1. Se hai incollato quella privata (AGE-SECRET-KEY), qui non deve arrivare")?.to_string(),
         Kind::OptHttps => typed::<Https>(s, "serve l'indirizzo di una cartella che inizia con https://, con una porta che esiste se la scrivi, senza password e senza ? o #")?,
         Kind::OptLogin => typed::<Login>(s, "massimo 100 caratteri, senza due punti")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
@@ -1384,6 +1384,12 @@ mod tests {
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn both_kinds_of_age_key() {
+        let fits = |head: &str, len: usize| format!("{head}{}", "q".repeat(len - head.len())).parse::<Recipient>().is_ok();
+        assert_eq!([("age1", 62), ("age1pq1", 1959), ("age1pq1", 62), ("age1", 1959), ("age1", 61)].map(|(h, l)| fits(h, l)), [true, true, false, false, false]);
     }
 
     #[test]
