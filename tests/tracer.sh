@@ -49,7 +49,7 @@ for n in "$w" "$l" "$m"; do printf 'table inet mute { chain o { type filter hook
 cat > "$tmp/tracer.py" <<'P'
 import concurrent.futures, ctypes, http.client, json, os, random, re, socket, struct, subprocess, sys, time, urllib.parse
 tmp, F, W, L, M = sys.argv[1:6]
-configs, packets, seed = (int(os.environ.get(k, d)) for k, d in (("TRACER_CONFIGS", 10), ("TRACER_PACKETS", 40), ("TRACER_SEED", 40)))
+configs, packets, seed = (int(os.environ.get(k, d)) for k, d in (("TRACER_CONFIGS", 20), ("TRACER_PACKETS", 40), ("TRACER_SEED", 40)))
 R = random.Random(seed)
 libc = ctypes.CDLL(None, use_errno=True)
 
@@ -88,8 +88,8 @@ def config(day):
         r = {"iface": R.choice(zones), "action": R.choice(["accept", "drop", "reject"]), "proto": R.choice(["any", "any", "tcp", "udp", "both", "icmp"]), "src": R.choice([addr(), addr(), "tv"]), "dst": R.choice([addr(), addr(), addr(), "firewall"]),
              "on": R.random() < .9, "log": R.random() < .3, "schedule": R.choice(["", "", "", "sempreverde", "altrogiorno"])}
         if r["proto"] in ("tcp", "udp", "both"): r["port"] = port()
-        if r["src"] and R.random() < .25: r["src_not"] = True
-        if r["dst"] not in ("", "firewall") and R.random() < .25: r["dst_not"] = True
+        if r["src"] and R.random() < .4: r["src_not"] = True
+        if r["dst"] not in ("", "firewall") and R.random() < .4: r["dst_not"] = True
         if r["iface"] == "wan" and r["action"] == "accept" and (not r["dst"] or r.get("dst_not")): r["dst"], r["dst_not"] = R.choice(SERVERS + ["firewall"]), False
         rules.append(r)
     forwards = []
@@ -114,6 +114,20 @@ def config(day):
     return c
 
 used = set()
+def within(x):
+    """An address that this field of a rule names."""
+    return {"reti": "10.92.0.2", "server": R.choice(SERVERS), "8.8.0.0/16": "8.8.8.8"}.get(x, x.replace(".0.0/24", ".0.9").replace(".0/24", ".9").replace("0.0.0/8", "94.0.2") if x and x[0].isdigit() else "")
+def aimed(c, zones):
+    """A packet for a row: pure chance rarely meets an inverted address or a port forward seen from inside."""
+    p = packet([z for z in zones if z in ("lan", "dmz")])
+    if c["forwards"] and R.random() < .5:
+        p.update(dst=R.choice(OURS[:3]), proto="tcp", dport=int({"alcune": "22", "8000-8081": "8080"}.get(f := R.choice(c["forwards"])["port"], f)))
+    elif rows := [x for x in c["rules"] if x["on"] and x["iface"] != "wan"]:
+        x = R.choice([x for x in rows if x.get("src_not") or x.get("dst_not")] or rows)
+        p["dst"] = within(x["dst"]) or R.choice(OUTSIDE)
+        if x["src"].startswith("10.92") or x["src"] == "reti": p.update(iface="lan", src=within(x["src"]))
+        if x["proto"] in ("tcp", "udp", "icmp"): p["proto"] = x["proto"]
+    return p
 def packet(zones):
     zone = R.choice(zones)
     if zone.startswith("wan"):
@@ -163,7 +177,8 @@ for turn in range(configs):
     c = config(other); used.clear(); number = 0
     fw("sysctl", "-qw", f"net.ipv4.conf.fl.rp_filter={R.choice([0, 1, 2])}")
     code, text = http_("POST", "/api/apply", json.dumps(c)); assert code == 200, text
-    todo = [packet(["lan"] * 4 + ["wan"] * 4 + ["wan 2"] * ("wan2" in c) * 3 + ["dmz"] * len(c["networks"]) * 2 + ["mgmt"]) for _ in range(packets)]
+    zones = ["lan"] * 4 + ["wan"] * 4 + ["wan 2"] * ("wan2" in c) * 3 + ["dmz"] * len(c["networks"]) * 2 + ["mgmt"]
+    todo = [aimed(c, zones) if R.random() < .3 else packet(zones) for _ in range(packets)]
     banned = [p["src"] for p in todo if p["iface"].startswith("wan") and R.random() < .15]
     script = "flush set inet slopwall banned\nflush set inet probe seen\nflush set inet probe here\nflush set inet probe out\nflush set inet probe port\n" + (f"add element inet slopwall banned {{ {', '.join(banned)} }}\n" if banned else "")
     r = fw("nft", "-f", "-", text=script); assert r.returncode == 0, r.stderr
