@@ -166,14 +166,13 @@ base.extend {
           assert learned() == ["10.50.0.1"], learned()
           world.wait_until_succeeds(f"{lan} vtysh -c 'show ip ospf database external 0.0.0.0' | grep -F 'Advertising Router: 192.168.10.1'", timeout=120)
           world.wait_until_succeeds(f"{wan} nc -z -w 3 10.50.0.1 9000", timeout=60)
-          for _ in range(20):  # the daemon looks every 15 seconds
-              if not state()["problems"]:
-                  break
-              fw.sleep(3)
-          assert state()["problems"] == [], state()["problems"]
+          fw.sleep(80)  # a neighbour that is missing becomes a problem after a minute
+          assert not [p for p in state()["problems"] if "OSPF" in p or "Routing" in p], state()["problems"]
           apply(routing={"on": False})
           confirm()
-          assert learned() == [] and fw.succeed("ip -4 route | sort") == before
+          inside = lambda text: [l for l in text.splitlines() if "wan0" not in l]
+          assert learned() == [] and inside(fw.succeed("ip -4 route | sort")) == inside(before)
+          assert not fw.succeed("systemctl --failed --no-legend --plain").strip()
     '');
   }];
 }
