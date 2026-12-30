@@ -159,6 +159,7 @@ const UNITS: &[(&str, &str, &[(&str, &str)])] = &[
     ("slopwall-dns", "DNS e DHCP per le reti interne", &[("start", "Avvia"), ("stop", "Ferma"), ("restart", "Riavvia")]),
     ("slopwall-suricata", "Suricata, che guarda dentro il traffico", &[("restart", "Riavvia")]),
     ("slopwall-ipsec", "strongSwan, i tunnel IPsec verso le altre sedi", &[("restart", "Riavvia")]),
+    ("slopwall-routing", "FRR, che parla BGP e OSPF con gli altri router", &[("restart", "Riavvia")]),
     ("sshd", "SSH, l'unica strada per arrivare qui", &[("restart", "Riavvia")]),
     ("systemd-networkd", "Indirizzi e rotte", &[]),
     ("NetworkManager", "Indirizzi e rotte", &[]),

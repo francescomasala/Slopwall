@@ -113,6 +113,10 @@ Con tutte le raccolte gratuite vuole circa 3 GB di RAM, e fino a 4,3 per qualche
 
 `sudo pacman -S strongswan`, poi *VPN: IPsec: Site-to-Site*. Il servizio è `slopwall-ipsec` e lo accende slopwall: `strongswan.service`, che arriva con il pacchetto, deve restare spento, perché usa le stesse porte. Il resto è in [ipsec.md](ipsec.md).
 
+## BGP e OSPF, se ti servono
+
+`sudo pacman -S frr`, poi *Routing: Generale*. Il servizio è `slopwall-routing` e lo accende slopwall: `frr.service`, che arriva con il pacchetto, deve restare spento, perché usa le stesse porte e le stesse rotte. Il resto è in [routing.md](routing.md).
+
 ## Cosa cambia rispetto a ufw
 
 - **LocalSend** non riceve più. Per riaprirlo: Firewall: Regole, interfaccia WAN, destinazione `firewall`, porta 53317, TCP e UDP, accetta.

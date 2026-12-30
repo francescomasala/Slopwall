@@ -21,6 +21,7 @@ mod offsite;
 mod notify;
 mod pages;
 mod panel;
+mod routing;
 mod rulesets;
 mod shaper;
 mod suricata;
@@ -37,6 +38,7 @@ const USAGE: &str = "slopwall: nftables firewall with a web GUI on a Unix socket
 
   slopwall load SETTINGS   load the saved rules (boot, and after the GUI stops)
   slopwall gui SETTINGS    serve the GUI on $RUNTIME_DIRECTORY/gui.sock
+  slopwall routing DIR     run FRR from DIR with the files that the GUI wrote (its unit does it)
   slopwall mcp             MCP server on stdio, for an AI client: it reads, and proposes drafts";
 
 fn settings(path: &str) -> Result<config::Settings, String> {
@@ -52,6 +54,8 @@ fn main() {
     let done = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["load", path] => settings(path).and_then(|s| engine::load(&s).map(drop)),
         ["gui", path] => settings(path).and_then(engine::Engine::start).and_then(|e| web::serve(e).map_err(|e| e.to_string())),
+        ["routing", "flush"] => routing::flush(),
+        ["routing", dir] => routing::supervise(dir),
         ["mcp"] => mcp::serve().map_err(|e| e.to_string()),
         _ => Err(USAGE.into()),
     };

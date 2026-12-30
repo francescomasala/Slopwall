@@ -11,16 +11,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update -q && sudo apt-get install -yq age nftables iproute2 dnsmasq-base conntrack wireguard-tools tcpdump jq netcat-openbsd suricata iperf3 iptables iputils-ping traceroute bind9-dnsutils
+      - run: sudo apt-get update -q && sudo apt-get install -yq age nftables iproute2 dnsmasq-base conntrack wireguard-tools tcpdump jq netcat-openbsd suricata iperf3 iptables iputils-ping traceroute bind9-dnsutils frr
       # The packages start theirs. The tests want their own, and only their own.
-      - run: sudo systemctl disable --now suricata || true
+      - run: sudo systemctl disable --now suricata frr || true
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked
       - run: cargo build --locked && sudo --preserve-env=PATH,HOME,CARGO_HOME,RUSTUP_HOME ./test.sh
   nixos:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { check: [vm, suricata, iso, ipsec] } }
+    strategy: { fail-fast: false, matrix: { check: [vm, suricata, iso, ipsec, routing] } }
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
