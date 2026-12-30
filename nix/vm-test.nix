@@ -133,7 +133,7 @@ testers.runNixOSTest {
             "mkdir -p /var/lib/kea; ip -n wan addr add 2001:db8:1::1/64 dev wan1 nodad",
             f"systemd-run -E PATH {wan} dnsmasq -k -C /dev/null --user=root --port=0 --pid-file= --interface=wan1 --enable-ra --dhcp-range=2001:db8:1::,ra-only",
             f"systemd-run -E PATH -E KEA_LOCKFILE_DIR=none -E KEA_PIDFILE_DIR=/run {wan} kea-dhcp6 -c ${provider6}",
-            f"systemd-run -E PATH {wan} socat TCP6-LISTEN:80,ipv6-v6only,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'",
+            *(f"systemd-run -E PATH {wan} socat TCP6-LISTEN:{port},ipv6-v6only,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'" for port in (80, 81)),
         )
         def global6(run, dev, scope="global"):
             return next(a["local"] for l in json.loads(run(f"-j -6 addr show {dev} scope {scope}")) for a in l["addr_info"] if "local" in a)
@@ -144,8 +144,9 @@ testers.runNixOSTest {
             world.succeed(f"ip -n wan route replace 2001:db8:40c3::/48 via {hop} dev wan1")
             world.wait_until_succeeds("ip -n lan -6 addr show lan1 scope global | grep -F 'inet6 2001:db8:40c3:'", timeout=240)
             # Without an end of its input socat stays when the other side has hung up.
-            world.wait_until_succeeds(f"{lan} socat - 'TCP6:[2001:db8:1::1]:80' </dev/null | grep -F 2001:0db8:40c3", timeout=120)
+            world.wait_until_succeeds(f"{lan} socat - 'TCP6:[2001:db8:1::1]:81' </dev/null | grep -F 2001:0db8:40c3", timeout=120)
         six()
+        assert can(lan, "2001:db8:1::1", 80)
         inside, lan6, wan6 = global6(lambda what: world6("lan " + what), "lan1"), global6(fw6, "lan0"), global6(fw6, "wan0")
         world.succeed(f"systemd-run -E PATH {lan} nc -6 -lk 80", f"{lan} dig +short slop.test @{lan6} | grep -Fx 1.2.3.4")
         assert can(lan, inside, 80)
@@ -203,6 +204,8 @@ testers.runNixOSTest {
         world.succeed(f"{lan} dig +short frigo.lan @192.168.10.1 | grep -F 192.168.10.")
         fw.succeed("journalctl -b -1 -u slopwall-gui | grep -F audit:")
         six()
+        # The rule names an IPv4 address: for the same port it stops the IPv6 of the whole network.
+        assert not can(lan, "2001:db8:1::1", 80)
         assert not can(wan, global6(lambda what: world6("lan " + what), "lan1"), 80)
   '';
 }
