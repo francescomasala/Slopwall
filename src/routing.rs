@@ -323,7 +323,7 @@ fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String>
     // Since FRR 10 it holds the filters of the others.
     if bin.join("mgmtd").exists() { all.push(start("mgmtd")?) }
     all.push(start("zebra")?);
-    let give_up = Instant::now() + Duration::from_secs(20);
+    let give_up = Instant::now() + Duration::from_secs(100);
     let patiently = |f: &dyn Fn() -> Result<(), String>| loop {
         match f() {
             Err(e) if Instant::now() > give_up => return Err(e),

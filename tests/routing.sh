@@ -75,7 +75,7 @@ case $1 in
     NOTIFY_SOCKET=$tmp/ready python3 -Ic 'import os,socket,sys; s=socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind(os.environ["NOTIFY_SOCKET"]); s.settimeout(15); sys.stdout.write("x"); s.recv(20); open(os.environ["NOTIFY_SOCKET"]+"-yes","w")' >/dev/null 2>&1 & wait=$!
     rm -f "$tmp/ready-yes"; while [ ! -S "$tmp/ready" ]; do sleep 0.02; done
     NOTIFY_SOCKET=$tmp/ready setsid bash -c '"$tmp/bin/cage" /run/slopwall-routing "$tmp/routing/group" "$bin" routing "$FRR"; "$bin" routing flush' >>"$tmp/frr.log" 2>&1 </dev/null & echo $! > "$tmp/frr.pid"
-    wait $wait; [ -e "$tmp/ready-yes" ] ;;
+    wait $wait; [ ! -e "$tmp/late" ] || { touch "$tmp/activating"; mv "$tmp/late" "$tmp/was-late"; (sleep 3; rm -f "$tmp/activating") >/dev/null 2>&1 & exit 1; }; [ -e "$tmp/ready-yes" ] ;;
 esac
 SH
 chmod +x "$tmp/bin/cage" "$tmp/bin/systemctl"
@@ -154,6 +154,8 @@ has "the log says where" "$(cat "$tmp/frr.log")" "sessions.conf: line "; hasnt "
 echo "$good" > "$tmp/routing/sessions.conf"; gui; soon "again" learned "10.50.0.0/16"
 T=$(cat "$tmp/frr.pid"); touch "$tmp/activating"
 soon "FRR does not start: a problem" 'api state | jq -c .problems' "FRR non parte" 60; is "and nobody waits for it again" "$(cat "$tmp/frr.pid")" "$T"; rm "$tmp/activating"
+echo off > "$tmp/routing/started"; touch "$tmp/late"; soon "a start slower than our patience" 'ls "$tmp"' "was-late" 80
+T=$(cat "$tmp/frr.pid"); sleep 18; is "once it is up it is left alone" "$(cat "$tmp/frr.pid")" "$T"
 for p in $(ip netns pids "$f"); do [ "$(cat "/proc/$p/comm")" != bgpd ] || kill -STOP "$p"; done
 gone "bgpd hangs: its routes go away" learned "10.50.0.0/16" 160; soon "and it starts again" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
 

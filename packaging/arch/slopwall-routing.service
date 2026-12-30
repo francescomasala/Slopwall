@@ -11,9 +11,9 @@ ExecStart=/usr/bin/slopwall routing /usr/lib/frr
 ExecStopPost=/usr/bin/slopwall routing flush
 Restart=on-failure
 RestartSec=3
-# The daemon waits for it, for 30.
-TimeoutStartSec=28
-TimeoutStopSec=5
+# An old machine after a reboot. The daemon waits for 30, then looks again now and then.
+TimeoutStartSec=120
+TimeoutStopSec=10
 RuntimeDirectory=slopwall-routing
 RuntimeDirectoryMode=0700
 UMask=0077

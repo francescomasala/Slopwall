@@ -251,8 +251,8 @@ in
         ExecStopPost = "${lib.getExe slopwall} routing flush";
         Restart = "on-failure";
         RestartSec = 3;
-        TimeoutStartSec = 28; # the daemon waits for it, for 30
-        TimeoutStopSec = 5;
+        TimeoutStartSec = 120; # an old machine after a reboot; the daemon waits for 30, then looks again now and then
+        TimeoutStopSec = 10;
         RuntimeDirectory = "slopwall-routing";
         RuntimeDirectoryMode = "0700";
         UMask = "0077";

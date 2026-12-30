@@ -368,7 +368,8 @@ impl Program {
 
     fn switch(&self, on: bool, changed: bool, files: &[(&str, &str)]) -> Result<(), String> {
         let dir = (self.dir)();
-        let state = match sys::run(&["systemctl", "show", "--property=ActiveState", "--value", self.unit]) {
+        let look = || sys::run(&["systemctl", "show", "--property=ActiveState", "--value", self.unit]);
+        let state = match look() {
             Ok(s) => s.trim().to_string(),
             // No systemd at all: a container, where there is no unit to start either.
             Err(_) if !Path::new("/run/systemd/system").exists() => return Ok(()),
@@ -388,8 +389,13 @@ impl Program {
                 return Err(format!("{} non è installato", self.name));
             }
             // shortcut: a change to one row restarts all the tunnels or sessions, a second or two; reload only what changed when somebody has many
-            sys::run(&["systemctl", "restart", self.unit]).map_err(|_| self.stuck())?;
+            // Before: a start that takes longer than we wait still ends well, and must not be thrown away then.
             private(&started, &print)?;
+            if sys::run(&["systemctl", "restart", self.unit]).is_err() {
+                // It never stopped, so it runs with what it had.
+                if look().is_ok_and(|s| s.trim() == "active") { let _ = fs::remove_file(&started); }
+                return Err(self.stuck());
+            }
         }
         Ok(())
     }
