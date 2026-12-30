@@ -64,8 +64,9 @@ Il numero della chiave è 1. Area, chiave e MTU devono essere uguali, e i tempi 
 ## Cosa entra e cosa no
 
 - **Entra solo una rete che una riga nomina**, insieme alle più piccole che contiene. Elenco vuoto: niente.
-- Un vicino non può mai dare una rotta uguale, più grande o più piccola di: Management, LAN e altre reti interne, ogni indirizzo del firewall, istanze e peer WireGuard, reti dei tunnel IPsec, rotte scritte a mano, indirizzi degli altri vicini, reti che annunci tu. Se una riga dice `10.0.0.0/8` e la LAN è `10.92.0.0/24`, `10.50.0.0/16` passa, `10.92.0.128/25` no e `10.0.0.0/8` intera nemmeno.
-- Vale anche con il cavo di Management staccato: slopwall ricorda la rete che aveva.
+- Un vicino non può mai dare una rotta uguale, più grande o più piccola di: Management, LAN e altre reti interne, ogni indirizzo del firewall, istanze e peer WireGuard, reti dei tunnel IPsec, rotte scritte a mano e quelle del sistema (la predefinita no), indirizzi degli altri vicini, reti che annunci tu. Se una riga dice `10.0.0.0/8` e la LAN è `10.92.0.0/24`, `10.50.0.0/16` passa, `10.92.0.128/25` no e `10.0.0.0/8` intera nemmeno.
+- Vale anche con il cavo di Management staccato: slopwall ricorda la rete che aveva. Se non ne ha mai vista una, BGP e OSPF non partono finché non lo colleghi.
+- Le reti accettate partono da /8: due mezze Internet sarebbero una rotta predefinita senza i suoi controlli.
 - **Una rotta imparata non apre niente.** Decidono le regole, e in *Firewall: Diagnostica: Packet Tracer* si vede che strada farebbe un pacchetto.
 - La rotta predefinita si prende solo con BGP, da un vicino sulla WAN, con `0.0.0.0/0` tra le reti accettate, e non con la WAN di riserva accesa. Se il sistema ne ha già una, per esempio dal DHCP, resta quella.
 - Le rotte passano sempre dal vicino che le ha dette, anche se lui indica un altro router. Con OSPF decide la mappa dell'area.
@@ -74,14 +75,14 @@ Il numero della chiave è 1. Area, chiave e MTU devono essere uguali, e i tempi 
 
 ## Cosa si apre
 
-- TCP 179 solo per l'indirizzo di un vicino acceso e solo sulla sua interfaccia. OSPF (protocollo 89) solo sulle interfacce accese e non passive. Management mai.
+- TCP 179 solo per l'indirizzo di un vicino acceso e solo sulla sua interfaccia. OSPF (protocollo 89) solo sulle interfacce accese e non passive. Management mai. Anche slopwall bussa ai vicini solo dalla loro interfaccia.
 - Una regola che blocca il vicino verso «firewall» vince. Il caos non tira i dadi qui.
 - Con «Blocca reti private dalla WAN» acceso, un vicino sulla WAN con un indirizzo privato resta fuori.
 
 ## Dove finisce
 
 - FRR è il servizio `slopwall-routing`, in una gabbia: non vede il resto di slopwall e non può toccare i parametri del kernel. Ha però il permesso di cambiare la rete e `CAP_SYS_ADMIN`, senza cui non parte.
-- Prima entrano i filtri, slopwall controlla che FRR li abbia presi davvero, e solo dopo si parla con i vicini. Se un pezzo di FRR muore si ferma tutto, le rotte spariscono e si riparte da capo. Regole e SSH da Management non se ne accorgono.
+- Prima entrano i filtri, slopwall controlla che FRR li abbia presi davvero, e solo dopo si parla con i vicini. Se un pezzo di FRR muore, o non risponde per 30 secondi, si ferma tutto, le rotte spariscono e si riparte da capo. Regole e SSH da Management non se ne accorgono.
 - Password e chiavi stanno in `/var/lib/slopwall/ipsec-keys`, insieme a quelle di IPsec, in file che legge solo root. Nella configurazione c'è un riferimento, per esempio `psk-3f9c...`: è quello che vedono storico, backup, API, MCP e agente. Su una macchina nuova si riscrivono.
 - Quelle in uso sono anche in `/var/lib/slopwall/routing`, che si svuota quando il routing è spento.
 

@@ -11,12 +11,12 @@ pub fn general(cx: &Ctx) -> Html {
         ul {
             li { "I router vicini raccontano quali reti raggiungono, e slopwall racconta le sue. Parla FRR, solo in IPv4, solo con chi ha una riga." }
             li { b { "Quello che dice un vicino non è fidato. " } "Entra solo una rete scritta tra quelle accettate, ed esce solo una rete scritta tra quelle annunciate. Elenco vuoto vuol dire niente." }
-            li { "Nessun vicino può toccare Management, le reti interne, gli indirizzi del firewall, WireGuard, IPsec e le rotte scritte a mano. Vale anche per una rete più grande che le contiene e per un pezzo più piccolo: se accetti 10.0.0.0/8 e la LAN sta lì dentro, passa tutto il resto e 10.0.0.0/8 intera no." }
+            li { "Nessun vicino può toccare Management, le reti interne, gli indirizzi del firewall, WireGuard, IPsec, le rotte scritte a mano e quelle del sistema. Vale anche per una rete più grande che le contiene e per un pezzo più piccolo: se accetti 10.0.0.0/8 e la LAN sta lì dentro, passa tutto il resto e 10.0.0.0/8 intera no." }
             li { b { "Una rotta imparata non apre niente. " } "Decidono le " a href="/firewall/rules" { "regole" } ": tra reti interne serve sempre una riga, anche per una rete dietro un router della LAN." }
             li { "Una rete dietro un router interno va su Internet come il resto della LAN: il controllo del mittente segue le rotte imparate, e il NAT la traduce." }
             li { "Metti il router vicino su " a href="/interfaces/networks" { "una rete sua" } ", non in mezzo ai computer della LAN: altrimenti le risposte vanno dritte dal router al computer, il firewall vede mezza conversazione e la chiude." }
             li { "Il caos non tocca BGP e OSPF: qui le rotte ballano già da sole." }
-            li { "Cambiare una riga fa ripartire tutte le sessioni, per qualche secondo. Se FRR si ferma, le sue rotte spariscono con lui, e regole e SSH da Management restano come sono." }
+            li { "Cambiare una riga fa ripartire tutte le sessioni, per qualche secondo. Se FRR si ferma o si pianta, le sue rotte spariscono con lui, e regole e SSH da Management restano come sono." }
         }
         p { "Un esempio, anche con un Cisco dall'altra parte, è in docs/routing.md. Non è mai stato provato con un Cisco vero." }
     } }

@@ -343,7 +343,8 @@ fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String>
         all.push(start(name)?);
         patiently(&|| sys::run(&["vtysh", "-d", name, "-c", "show version"]).map(drop))?;
     }
-    load(&sessions)?;
+    // It repeats the line, which may be the one with a password, and this ends up in the journal.
+    load(&sessions).map_err(|e| format!("FRR non accetta sessions.conf: {}", e.split([':', '\n']).map(str::trim).find(|part| part.starts_with("line ")).unwrap_or("non dice dove")))?;
     if let Some(to) = env::var_os("NOTIFY_SOCKET") {
         UnixDatagram::unbound().and_then(|s| s.send_to(b"READY=1", to)).map_err(|e| format!("systemd: {e}"))?;
     }

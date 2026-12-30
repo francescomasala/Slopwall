@@ -148,6 +148,10 @@ deny "a crash does not open anything" "$w" 10.92.0.1 22; allow "a crash does not
 soon "it comes back by itself, with its routes" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
 is "and with its filters" "$(learned | cut -d' ' -f1 | sort | xargs)" "10.50.0.0/16 10.51.3.0/24"
 
+kill -9 "$pid"; wait "$pid" 2>/dev/null || true; good=$(cat "$tmp/routing/sessions.conf"); sed -i 's/ timers 10 30/ parola Segreto-nel-log/' "$tmp/routing/sessions.conf"
+if systemctl restart slopwall-routing; then bad "FRR takes a line that is none"; else ok "a line that FRR does not know: it does not start"; fi
+has "the log says where" "$(cat "$tmp/frr.log")" "sessions.conf: line "; hasnt "and not what, it could be a password" "$(cat "$tmp/frr.log")" Segreto
+echo "$good" > "$tmp/routing/sessions.conf"; gui; soon "again" learned "10.50.0.0/16"
 T=$(cat "$tmp/frr.pid"); touch "$tmp/activating"
 soon "FRR does not start: a problem" 'api state | jq -c .problems' "FRR non parte" 60; is "and nobody waits for it again" "$(cat "$tmp/frr.pid")" "$T"; rm "$tmp/activating"
 for p in $(ip netns pids "$f"); do [ "$(cat "/proc/$p/comm")" != bgpd ] || kill -STOP "$p"; done

@@ -503,7 +503,7 @@ pub const SECTIONS: &[Section] = &[
         ON, ID, f("iface", "Interfaccia", Kind::Ref(INSIDE, LAN_WAN), "lan", "Da dove risponde. La porta di BGP si apre solo qui, e solo per lui"),
         f("addr", "Indirizzo", Kind::Ip, "", "10.0.0.2"), f("asn", "AS remoto", Kind::Num(1, 4_294_967_294), "", "Uguale al tuo = stesso AS, cioè iBGP"),
         f("password", "Password", Kind::Secret, "", "TCP MD5, la stessa dalle due parti, al massimo 80 caratteri senza spazi. Vuota = nessuna"),
-        f("accept", "Reti accettate", Kind::Lines, "", "Una per riga, comprese le più piccole che contiene. Vuoto = nessuna. 0.0.0.0/0 vuol dire solo la rotta predefinita, e vale solo da un vicino sulla WAN"),
+        f("accept", "Reti accettate", Kind::Lines, "", "Una per riga, comprese le più piccole che contiene. Vuoto = nessuna. Da /8 in giù. 0.0.0.0/0 vuol dire solo la rotta predefinita, e vale solo da un vicino sulla WAN"),
         f("announce", "Reti annunciate", Kind::Lines, "", "Quali reti di Routing: BGP: Generale dire a lui. Vuoto = nessuna"),
         f("max", "Massimo di rotte accettate", Kind::Num(1, 100_000), "100", "Se ne manda di più la sessione si chiude, e resta chiusa finché non la riavvii"),
         f("multihop", "Non è collegato direttamente", Kind::Bool, "false", "Spento, il firewall ascolta solo chi sta sullo stesso cavo: se l'AS è un altro anche di là serve «ttl-security hops 1». Acceso, il vicino può stare dietro altri router"), NOTE,
