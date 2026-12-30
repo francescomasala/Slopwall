@@ -156,7 +156,7 @@ pub fn ipv6(cx: &Ctx) -> Html {
     let closing: Vec<_> = v.draft.rules.iter().enumerate().filter(|(_, r)| r.on && &*r.iface != "wan" && r.action != Action::Accept && nft::blind(&v.draft, r)).map(|(n, r)| {
         let name = v.draft.json["rules"][n]["name"].as_str().unwrap_or_default().to_string();
         let what = if r.proto.to_string() == "any" { "tutto l'IPv6".into() } else { format!("l'IPv6 di questo tipo: {}{}", r.proto.to_string().replace("both", "TCP e UDP").to_uppercase().replace(" E ", " e "), if r.port.to_string().is_empty() { String::new() } else { format!(", porta {}", r.port) }) };
-        vec![html! { a href={ "/firewall/rules#r" (n) } { "Regola " (n + 1) } " " bdi { (name) } }, html! { (match &*r.iface { "lan" => "LAN".to_string(), "any" => "Tutte le reti".into(), n => n.into() }) }, html! { (what) @if r.schedule.is_some() { ", negli orari della regola" } }]
+        vec![html! { a href={ "/firewall/rules#r" (n) } { "Regola " (n + 1) } " " bdi { (name) } }, html! { (match &*r.iface { "lan" => "LAN".to_string(), "any" => "Tutte le reti".into(), n => n.into() }) }, html! { (what) @if nft::is_mac(&v.draft, &r.src) { ", solo per " @if r.src_not { "chi non è in " } "«" (r.src) "»" } @if r.schedule.is_some() { ", negli orari della regola" } }]
     }).collect();
     html! {
         section.box {

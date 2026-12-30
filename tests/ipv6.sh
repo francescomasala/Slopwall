@@ -4,6 +4,8 @@ if [ ! -e /proc/sys/net/ipv6 ]; then
   gui
   is "a kernel without IPv6: refused" "$(code "${J[@]}" -d "{$six}" $U/api/apply)" 400
   hasnt "a kernel without IPv6: the rules are the old ones" "$(rules)" "ip6 saddr"
+  api propose "${J[@]}" -d '{"aliases":[{"name":"tv","kind":"mac","content":"02:00:00:00:00:01"}],"rules":[{"action":"drop","src":"tv","dst":"8.8.8.8"}]}' >/dev/null
+  code $U/interfaces/ipv6 >/dev/null; has "the page says that a rule about one device stops only that one" "$(cat "$tmp/out")" "tutto l'IPv6, solo per «tv»"
   echo "{$six,\"chaos\":0}" > "$tmp/config.json"; restart
   deny "a kernel without IPv6: booted with it, still a firewall" "$w" 10.91.0.1 22
   hasnt "a kernel without IPv6: DNS does not try" "$(cat "$tmp/dnsmasq.conf")" ra-stateless
@@ -207,6 +209,15 @@ deny "reserve -> LAN" "$v" "$lan6" 80
 deny "reserve -> firewall" "$v" 2001:db8:2::1 22
 allow "the first WAN goes on" "$l" 2001:db8:1::2 80
 ip -n "$f" addr del 2001:db8:2::1/64 dev fv
+# The first WAN stops answering: nobody inside waits for an IPv6 that goes nowhere.
+ip -n "$v" addr add 10.95.0.2/24 dev e0; ip -n "$v" addr add 9.9.9.9/32 dev lo
+ip -n "$f" addr add 10.95.0.1/24 dev fv; ip -n "$f" route add default via 10.95.0.2 dev fv metric 2048
+six_now() { ip netns exec "$l" python3 -c 'import socket; s = socket.socket(socket.AF_INET6); s.settimeout(2); print(s.connect_ex(("2001:db8:66::2", 80)))'; }
+until_six() { for _ in $(seq 90); do r=$(six_now); [ "$r" != "$2" ] || { ok "$1"; return; }; sleep 0.5; done; bad "$1: $r"; }
+until_six "out through the reserve: IPv6 is refused at once" 101 # ENETUNREACH
+ip -n "$w" addr add 9.9.9.9/32 dev lo; ip -n "$f" route add default via 10.91.0.2 dev fw
+until_six "the first WAN is back: IPv6 too" 0
+ip -n "$w" addr del 9.9.9.9/32 dev lo; ip -n "$f" route del default via 10.91.0.2 dev fw; ip -n "$f" addr del 10.95.0.1/24 dev fv
 
 # Whoever is connected when it goes off is out too: no address, no way back.
 api state | grep -q '"pending":null' || confirm
@@ -229,6 +240,7 @@ deny "off again: LAN -> Internet" "$l" 2001:db8:1::2 80
 shut "off again"
 is "off again: no address of ours" "$(global "$f" fl)" ""
 is "off again: no route of ours" "$(ip -n "$f" -6 route show proto 140 type unreachable)" ""
+is "off again: a ban that is left can be pardoned" "$(post /services/ids do=unban:2001:db8:67::/64)" 303
 is "off again: no forwarding" "$(ip netns exec "$f" cat /proc/sys/net/ipv6/conf/all/forwarding)" 0
 
 # Nothing by hand: the provider says it, sooner or later.

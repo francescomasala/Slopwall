@@ -295,9 +295,9 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
         // A mark on every new name would hide the lines that count.
         _ if bare(sec, old) == bare(sec, new) => false,
         "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
-        // One more way in, probes to strangers, or no spare line any more.
         // One more road to the Internet, and to it our rules with an IPv4 address are no use.
         "ipv6" => new["on"] != false,
+        // One more way in, probes to strangers, or no spare line any more.
         "wan2" => new["failures"].is_null() && new["back"].is_null(),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
         "blocklists" => on(old),

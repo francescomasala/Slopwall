@@ -147,7 +147,7 @@ pub fn ids_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
         IpAddr::V4(ip) => ("banned", format!("{{ {ip} }}")),
         IpAddr::V6(ip) => ("banned6", format!("{{ {} }}", Ipv6Addr::from(ip.to_bits() >> 64 << 64))),
     };
-    if ip.is_ipv6() && !cx.e.view().running.ipv6.on {
+    if does == "ban" && ip.is_ipv6() && !cx.e.view().running.ipv6.on {
         return Err("IPv6 è spento: da lì non entra nessuno".into());
     }
     match does {

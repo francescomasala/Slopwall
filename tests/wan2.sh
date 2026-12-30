@@ -11,7 +11,7 @@ from() { ip netns exec "$1" nc -z -w1 -s 8.8.8.8 "$2" "$3" 2>/dev/null; }
 in_() { if from "$2" "$3" "$4"; then ok "$1"; else bad "$1"; fi; }
 out_() { if from "$2" "$3" "$4"; then bad "$1"; else ok "$1"; fi; }
 for p in 80 443; do listen "$v" $p; done; listen "$l" 22; listen "$l" 2222; listen "$m" 22; listen "$f" 8000; sleep 0.2
-listen "$w" 9
+listen "$w" 9; listen "$v" 22
 # The provider that counts the SYN is the one we went through.
 line() { local a b; a=$(seen "$w"); b=$(seen "$v"); can "$l" 9.9.9.9 80 || { echo none; return; }; if [ "$(seen "$w")" -gt "$a" ]; then echo prima; elif [ "$(seen "$v")" -gt "$b" ]; then echo riserva; fi; }
 for n in "$w" "$v"; do printf 'table ip c { chain i { type filter hook input priority 0; tcp dport 80 tcp flags syn / syn,ack counter; }; }\n' | ip netns exec "$n" nft -f -; done
@@ -139,3 +139,11 @@ echo "$ON" > "$tmp/config.json"; restart; is "cable in" "$(line)" prima
 ip -n "$f" link set fw down; is "cable out: the reserve at once" "$(line)" riserva
 sleep 11; ip -n "$f" link set fw up; ip -n "$f" route add default via 10.91.0.2 dev fw
 until_line "cable in again" prima
+# Too short for the probes to notice: what went out through the reserve meanwhile cannot go on over the first WAN.
+echo "${ON/\"failures\":1/\"failures\":60}" > "$tmp/config.json"; restart
+ip -n "$f" link set fw down
+ip netns exec "$l" sh -c 'sleep 60 | nc 9.9.9.9 22' & sleep 0.3
+is "a short cut: a connection through the reserve" "$(flows 'ESTABLISHED .*dst=10.94.0.1 ')" 1
+ip -n "$f" link set fw up; ip -n "$f" route add default via 10.91.0.2 dev fw
+for _ in $(seq 40); do [ "$(flows 'ESTABLISHED .*dst=10.94.0.1 ')" != 0 ] || break; sleep 0.5; done
+is "the cable is back: it is cut" "$(flows 'ESTABLISHED .*dst=10.94.0.1 ')" 0

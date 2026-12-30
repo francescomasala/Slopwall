@@ -32,7 +32,7 @@ fn addr(cfg: &Config, dir: &str, a: &Addr, not: bool) -> String {
     }
 }
 
-fn is_mac(cfg: &Config, a: &Addr) -> bool {
+pub fn is_mac(cfg: &Config, a: &Addr) -> bool {
     matches!(a, Addr::Alias(n) if cfg.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Mac))
 }
 

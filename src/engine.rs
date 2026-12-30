@@ -46,7 +46,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("IPv6", ipv6::activate), ("WAN di riserva", failover::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("IPv6", ipv6::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
     ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
@@ -172,7 +172,8 @@ impl Engine {
     }
 
     pub fn refresh_wan(&self) -> Result<(), String> {
-        failover::activate(self.lock().running(), &self.settings)
+        let st = self.lock();
+        failover::activate(st.running(), &self.settings).and(ipv6::activate(st.running(), &self.settings))
     }
 
     pub fn refresh_suricata(&self) -> Result<(), String> {

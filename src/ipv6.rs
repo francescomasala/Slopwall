@@ -1,6 +1,6 @@
 //! IPv6 for the inside networks: a /64 for each, out of the prefix that the provider delegates or that is written by hand.
 //! dnsmasq announces what it finds on the interfaces, nftables decides who passes. Only the first WAN: its prefix works nowhere else.
-use crate::{config::{Config, Net6, Settings}, net::MARK, sys::{self, run}};
+use crate::{config::{Config, Net6, Settings}, failover, net::MARK, sys::{self, run}};
 use serde_json::Value;
 use std::{fs, net::Ipv6Addr, path::Path};
 
@@ -62,13 +62,17 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     }
 
     // What nobody inside uses must not go back to the provider, who would send it here again.
-    let want: Vec<String> = plan.prefix.iter().map(Net6::to_string).collect();
+    let mut want: Vec<String> = plan.prefix.iter().map(Net6::to_string).collect();
+    // The reserve has no IPv6. Devices that hear so at once go to IPv4 without waiting.
+    if cfg.ipv6.on && failover::now().is_some_and(|n| n.0) {
+        want.push("default".into());
+    }
     let have: Vec<String> = rows(&sys::json(&["ip", "-j", "-6", "route", "show", "type", "unreachable", "proto", MARK])?).filter_map(|r| r["dst"].as_str().map(String::from)).collect();
     for net in have.iter().filter(|n| !want.contains(n)) {
         wrong.extend(run(&["ip", "-6", "route", "del", "unreachable", net, "proto", MARK]).err());
     }
     for net in want.iter().filter(|n| !have.contains(n)) {
-        wrong.extend(run(&["ip", "-6", "route", "add", "unreachable", net, "proto", MARK, "metric", "4096"]).err());
+        wrong.extend(run(&["ip", "-6", "route", "add", "unreachable", net, "proto", MARK, "metric", if net == "default" { "1" } else { "4096" }]).err());
     }
     if wrong.is_empty() { Ok(()) } else { Err(wrong.join(". ")) }
 }
@@ -77,6 +81,9 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
 pub fn trouble(cfg: &Config, s: &Settings) -> Option<String> {
     if !cfg.ipv6.on {
         return None;
+    }
+    if !cfg.dns.on {
+        return Some("IPv6 è acceso ma DNS e DHCP sono spenti: nessuno lo annuncia ai dispositivi, che restano in IPv4".into());
     }
     let plan = plan(cfg, s);
     let Some(prefix) = plan.prefix else { return Some("IPv6 è acceso ma il provider non ha dato nessun prefisso: le reti interne restano in IPv4".into()) };
