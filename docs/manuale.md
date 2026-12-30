@@ -624,7 +624,7 @@ L'interruttore. Da spento non gira niente e non si apre niente.
 3. In **Firewall: Regole** apri il traffico: una rotta imparata non apre niente da sola.
 4. Applica, guarda **Routing: Stato** e poi conferma.
 
-Quello che dice un vicino entra solo se una riga nomina quella rete. Management, le reti interne, gli indirizzi del firewall, le VPN e le rotte scritte a mano non si possono sostituire, coprire o spezzare. Ogni modifica fa ripartire tutte le sessioni per qualche secondo. Un esempio completo, anche con un Cisco, è in `docs/routing.md`.
+Quello che dice un vicino entra solo se una riga nomina quella rete. Management, le reti interne, gli indirizzi del firewall, le VPN e le rotte scritte a mano non si possono sostituire, coprire o spezzare. Ogni modifica fa ripartire tutte le sessioni per qualche secondo. Metti il router vicino su una rete sua, in **Interfacce: Reti**: se sta in mezzo ai computer della LAN, le risposte saltano il firewall e le connessioni si chiudono. Un esempio completo, anche con un Cisco, è in `docs/routing.md`.
 
 ### Routing: BGP: Generale
 

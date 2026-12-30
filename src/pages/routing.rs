@@ -14,6 +14,7 @@ pub fn general(cx: &Ctx) -> Html {
             li { "Nessun vicino può toccare Management, le reti interne, gli indirizzi del firewall, WireGuard, IPsec e le rotte scritte a mano. Vale anche per una rete più grande che le contiene e per un pezzo più piccolo: se accetti 10.0.0.0/8 e la LAN sta lì dentro, passa tutto il resto e 10.0.0.0/8 intera no." }
             li { b { "Una rotta imparata non apre niente. " } "Decidono le " a href="/firewall/rules" { "regole" } ": tra reti interne serve sempre una riga, anche per una rete dietro un router della LAN." }
             li { "Una rete dietro un router interno va su Internet come il resto della LAN: il controllo del mittente segue le rotte imparate, e il NAT la traduce." }
+            li { "Metti il router vicino su " a href="/interfaces/networks" { "una rete sua" } ", non in mezzo ai computer della LAN: altrimenti le risposte vanno dritte dal router al computer, il firewall vede mezza conversazione e la chiude." }
             li { "Il caos non tocca BGP e OSPF: qui le rotte ballano già da sole." }
             li { "Cambiare una riga fa ripartire tutte le sessioni, per qualche secondo. Se FRR si ferma, le sue rotte spariscono con lui, e regole e SSH da Management restano come sono." }
         }
@@ -53,7 +54,7 @@ pub fn status(cx: &Ctx) -> Html {
     let peers: Vec<_> = cfg.bgp_peers.iter().filter(|p| cfg.routing.on && p.on).collect();
     let ospf = cfg.routing.on && cfg.ospf_ifaces.iter().any(|i| i.on);
     html! {
-        section.box { h2 { "Adesso" } (frame("routing", "tall")) }
+        section.box { h2 { "Adesso" } (frame("routing", "high")) }
         @if !peers.is_empty() || ospf { section.box {
             h2 { "Comandi" }
             form method="post" action=(cx.path) { p.buttons {
@@ -76,7 +77,7 @@ pub fn status_live(cx: &Ctx) -> Html {
         let n = &now[p.addr.to_string()];
         let up = n["bgpState"] == "Established";
         let count = |key: &str| num(n["addressFamilyInfo"]["ipv4Unicast"][key].as_u64().unwrap_or(0));
-        vec![html! { b { (p.name) } br; code { (p.addr) } }, html! { (p.asn) },
+        vec![html! { b { (p.name) } br; (p.addr) }, html! { (p.asn) },
             html! { @if up { span.pass { "▶ collegato" } " da " (ago(n["bgpTimerUpMsec"].as_u64().unwrap_or(0) / 1000)) } @else { span.block { "✖ scollegato" } " (" (n["bgpState"].as_str().unwrap_or("assente")) ")" } },
             html! { (count("acceptedPrefixCounter")) " su " (num(p.max.into())) }, html! { (count("sentPrefixCounter")) },
             html! { @match routing::why(n) { Some(w) => (w), None => span.none { "–" } } }]

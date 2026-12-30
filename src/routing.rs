@@ -34,7 +34,8 @@ fn ours(cfg: &Config) -> Vec<(Net, String)> {
     all.extend(cfg.peers.iter().filter(|p| p.on).flat_map(|p| &p.ips).map(|n| (*n, "un peer WireGuard".into())));
     for t in cfg.ipsec.iter().filter(|t| t.on) {
         all.extend(t.local.iter().chain(&t.remote).map(|n| (*n, format!("il tunnel IPsec «{}»", t.name))));
-        all.extend(ipsec::addresses(t).into_iter().map(|ip| (Net(ip, 32), format!("l'altra sede di «{}»", t.name))));
+        // Only what is written: with an address out of DNS a config that was good yesterday could be refused today.
+        all.extend(t.peer.parse().ok().map(|ip| (Net(ip, 32), format!("l'altra sede di «{}»", t.name))));
     }
     all.extend(cfg.routes.iter().filter(|r| r.on).map(|r| (r.net, "una rotta scritta a mano".into())));
     all.extend(cfg.vips.iter().filter(|v| v.on).map(|v| (v.addr.net(), "un IP virtuale".into())));
@@ -240,6 +241,7 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     if on {
         let mut protected = here(s)?;
         protected.extend(ours(cfg).into_iter().map(|n| n.0));
+        protected.extend(ipsec::peers(cfg).into_iter().map(|ip| Net(ip, 32)));
         let key = |k: &crate::config::Secret, max: usize| String::from_utf8(ipsec::open(k)?).ok().filter(|k| k.len() <= max && k.bytes().all(|b| b.is_ascii_graphic())).ok_or(format!("la chiave è più lunga di {max} caratteri: riscrivila nella riga"));
         text[0] = filters(cfg, &protected);
         (text[1], wrong) = sessions(cfg, s, &protected, &key);
@@ -331,8 +333,13 @@ fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String>
 
 // ---------------------------------------------------------------- what it does now
 
+/// The engine waits for this, and so does the rollback.
+fn tell(cmd: &str) -> Result<String, String> {
+    sys::run(&["timeout", "5", "vtysh", "--vty_socket", RUN, "-c", cmd])
+}
+
 fn ask(cmd: &str) -> Result<Value, String> {
-    let text = sys::run(&["vtysh", "--vty_socket", RUN, "-c", cmd])?;
+    let text = tell(cmd)?;
     serde_json::from_str(&text).map_err(|_| "risposta non leggibile".into())
 }
 
@@ -405,7 +412,7 @@ pub fn restart(cfg: &Config, what: &str) -> Result<(), String> {
         "ospf" if ifaces(cfg).next().is_some() => "clear ip ospf neighbor".into(),
         name => format!("clear bgp {}", peers(cfg).find(|p| *p.name == *name).ok_or("Questa sessione non è in funzione: ricarica la pagina")?.addr),
     };
-    sys::run(&["vtysh", "--vty_socket", RUN, "-c", &cmd]).map(drop)
+    tell(&cmd).map(drop)
 }
 
 /// Since when each session is down.

@@ -71,8 +71,8 @@ base.extend {
               world.execute(f"systemctl stop far-{d}; systemctl reset-failed far-{d}")
           world.execute("mkdir -p /run/frr /var/lib/frr; rm -f /run/frr/*; ip -n lan route flush proto bgp; ip -n lan route flush proto ospf")
           for d, file in (("mgmtd", ""), ("zebra", "-f /dev/null"), conf):
-              world.succeed(f"systemd-run --unit=far-{d} {lan} env -u JOURNAL_STREAM ${frr}/{d} -u root -g root -P 0 --log stdout {file}")
-              world.wait_for_file(f"/run/frr/{d}.vty")
+              world.succeed(f"systemd-run -E PATH --unit=far-{d} {lan} env -u JOURNAL_STREAM ${frr}/{d} -u root -g root -P 0 --log stdout {file}")
+              world.wait_until_succeeds(f"[ -S /run/frr/{d}.vty ]", timeout=90)
               world.succeed("sleep 2")
 
       healthy()

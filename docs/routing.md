@@ -6,22 +6,24 @@ Se le reti sono due e non cambiano mai, una riga in *Sistema: Rotte: Configurazi
 
 ## L'esempio
 
-Nella LAN c'è un router Cisco con altre reti dietro.
+Un router Cisco con altre reti dietro, collegato a una porta tutta sua. La porta è in *Interfacce: Reti* con il nome `transito`.
 
 | | slopwall | Il router Cisco |
 |---|---|---|
-| Indirizzo nella LAN | 192.168.10.1 | 192.168.10.2 |
+| Indirizzo su `transito` | 172.20.0.1/30 | 172.20.0.2/30 |
 | AS, se usi BGP | 65001 | 65002 |
 | Reti | 192.168.10.0/24 | 10.50.0.0/16 |
+
+**Non mettere il router nella LAN insieme ai computer.** Un computer manda i pacchetti a slopwall, slopwall li passa al router, ma il router risponde dritto al computer: il firewall vede metà della conversazione e la chiude. Vale anche per le rotte scritte a mano.
 
 ## Con BGP
 
 Su slopwall:
 
 1. *Routing: BGP: Generale*: AS `65001`, reti da annunciare `192.168.10.0/24`.
-2. *Routing: BGP: Vicini*, Aggiungi vicino: nome `core`, interfaccia LAN, indirizzo `192.168.10.2`, AS remoto `65002`, una password, reti accettate `10.50.0.0/16`, reti annunciate `192.168.10.0/24`.
+2. *Routing: BGP: Vicini*, Aggiungi vicino: nome `core`, interfaccia `transito`, indirizzo `172.20.0.2`, AS remoto `65002`, una password, reti accettate `10.50.0.0/16`, reti annunciate `192.168.10.0/24`.
 3. *Routing: Generale*: acceso.
-4. *Firewall: Regole*: interfaccia LAN, Passa, destinazione `10.50.0.0/16`. Per far entrare qualcuno da Internet o da un'altra rete servono altre righe.
+4. *Firewall: Regole*: interfaccia LAN, Passa, destinazione `10.50.0.0/16`. Per il verso opposto: interfaccia `transito`, Passa, sorgente `10.50.0.0/16`, destinazione quello che vuoi aprire. Verso Internet le reti dietro il router escono con la regola finale di `transito`.
 5. Applica, guarda *Routing: Stato*, conferma.
 
 Sul Cisco (IOS), mai provata:
@@ -29,31 +31,31 @@ Sul Cisco (IOS), mai provata:
 ```
 ip route 10.50.0.0 255.255.0.0 Null0 250
 router bgp 65002
- neighbor 192.168.10.1 remote-as 65001
- neighbor 192.168.10.1 password LA-PASSWORD
- neighbor 192.168.10.1 ttl-security hops 1
+ neighbor 172.20.0.1 remote-as 65001
+ neighbor 172.20.0.1 password LA-PASSWORD
+ neighbor 172.20.0.1 ttl-security hops 1
  address-family ipv4
   network 10.50.0.0 mask 255.255.0.0
-  neighbor 192.168.10.1 activate
+  neighbor 172.20.0.1 activate
 ```
 
 - La riga `ip route … Null0` serve solo se il router non ha già una rotta identica a quella da annunciare.
 - `ttl-security hops 1` è obbligatoria, da tutte e due le parti: senza, slopwall scarta i pacchetti e la sessione non parte. Se il vicino non la può usare, o sta dietro un altro router, spunta «Non è collegato direttamente».
-- Per guardare: `show ip bgp summary`, `show ip bgp neighbors 192.168.10.1 advertised-routes`.
+- Per guardare: `show ip bgp summary`, `show ip bgp neighbors 172.20.0.1 advertised-routes`.
 
 ## Con OSPF
 
-Su slopwall: *Routing: OSPF: Generale*, reti accettate `10.50.0.0/16`, da annunciare `0.0.0.0/0` se gli altri devono andare su Internet da qui. *Routing: OSPF: Interfacce*: LAN, area `0`, una chiave al massimo di 16 caratteri. Poi l'interruttore, le regole, Applica.
+Su slopwall: *Routing: OSPF: Generale*, reti accettate `10.50.0.0/16`, da annunciare `0.0.0.0/0` se gli altri devono andare su Internet da qui. *Routing: OSPF: Interfacce*: `transito`, area `0`, una chiave al massimo di 16 caratteri; poi una riga passiva per la LAN, così gli altri la conoscono. Poi l'interruttore, le regole, Applica.
 
 Sul Cisco (IOS), mai provata:
 
 ```
 interface GigabitEthernet0/0
- ip address 192.168.10.2 255.255.255.0
+ ip address 172.20.0.2 255.255.255.252
  ip ospf authentication message-digest
  ip ospf message-digest-key 1 md5 LA-CHIAVE
 router ospf 1
- network 192.168.10.0 0.0.0.255 area 0
+ network 172.20.0.0 0.0.0.3 area 0
  network 10.50.0.0 0.0.255.255 area 0
 ```
 

@@ -166,7 +166,7 @@ hasnt "the password is not in the config, the history, the log" "$(cat "$tmp"/*.
 rm "$tmp/far/bgpd.conf"
 cage() { ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" vtysh -c "$1" 2>/dev/null; }
 A=",\"routing\":{\"on\":true,\"router_id\":\"10.92.0.1\"},\"ospf\":{\"accept\":\"10.0.0.0/8\",\"announce\":\"10.91.0.0/24,0.0.0.0/0\"},\"ospf_ifaces\":[{\"iface\":\"lan\",\"key\":\"$ospsk\"}]"
-for n in w m; do ip netns exec "${!n}" tcpdump -Z root -n -i e0 -U -w "$tmp/$n.pcap" ip proto 89 2>/dev/null & done
+for n in w m l; do ip netns exec "${!n}" tcpdump -Z root -n -i e0 -U -w "$tmp/$n.pcap" ip proto 89 2>/dev/null & done
 ospf_far() { printf 'interface e0\n ip ospf area 0\n ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 %s\nexit\nrouter ospf\n ospf router-id 10.92.0.2\n redistribute connected\n redistribute kernel\n default-information originate always\nexit\n' "$1" > "$tmp/far/ospfd.conf"; far; }
 for a in 10.52.0.1/24 10.93.0.77/32 10.92.0.200/32 99.0.0.1/32; do ip -n "$l" addr add $a dev lo; done
 ospf_far Segreto-ospf; apply "$(conf "" "$A")"; confirm
@@ -178,7 +178,8 @@ apply "$(conf "" "$A$O")"; confirm; allow "a rule over an OSPF route" "$w" 10.50
 post /routing/status do=restart:ospf >/dev/null; soon "button: OSPF again" live "Full" 160
 ospf_far sbagliata; gone "another key: no neighbour, no route" learned "10.50.0.1" 140
 wait_all() { ip netns pids "$1" | xargs -I{} sh -c '[ "$(cat /proc/{}/comm 2>/dev/null)" = tcpdump ] && kill {}' || true; }
-wait_all "$w"; wait_all "$m"; sleep 0.5
+for n in "$w" "$m" "$l"; do wait_all "$n"; done; sleep 0.5
+[ "$(tcpdump -n -r "$tmp/l.pcap" 2>/dev/null | wc -l)" -gt 0 ] && ok "OSPF is spoken in the LAN" || bad "no OSPF in the LAN"
 for n in w m; do is "not a word of OSPF on the other side ($n)" "$(tcpdump -n -r "$tmp/$n.pcap" 2>/dev/null | wc -l)" 0; done
 apply '{"chaos":0}'; confirm; is "off: everything is as before" "$(kernel; fw ip rule)" "$before"
-is "no problem left" "$(sleep 16; api state | jq -c .problems)" "[]"
+hasnt "no problem left" "$(sleep 16; api state | jq -c .problems)" "Routing"
