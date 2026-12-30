@@ -33,7 +33,7 @@ Le funzioni sono quelle, i posti no. Questa tabella dice dove cercare. «Manca»
 | Network Objects e Object Groups | **Firewall: Alias**, tipo «Host e reti». Un alias non può contenerne un altro |
 | Service Objects | **Firewall: Alias**, tipo «Porte» |
 | Time Ranges | **Firewall: Orari** |
-| Where Used | Colonna «Dove è usato» in alias, categorie, orari, tubi, reti, istanze WireGuard e tunnel IPsec |
+| Where Used | Colonna «Dove è usato» in alias, categorie, orari, tubi, reti, istanze WireGuard e tunnel IPsec, anche per il routing |
 | Threat Detection | **Servizi: Rilevamento intrusioni** |
 | Service Policy Rules, limiti di banda | **Firewall: Shaper: Tubi** e **Firewall: Shaper: Regole** |
 | Service Policy Rules, ispezione dei protocolli | Manca. **Servizi: Suricata: Amministrazione** confronta il traffico con delle firme, che è un'altra cosa |
@@ -43,7 +43,11 @@ Le funzioni sono quelle, i posti no. Questa tabella dice dove cercare. «Manca»
 | Remote Access VPN, AnyConnect | Con WireGuard: **VPN: WireGuard: Generatore di peer** |
 | Certificate Management | Manca |
 | Static Routes | **Sistema: Rotte: Configurazione** |
-| OSPF, EIGRP, BGP | Manca |
+| BGP | **Routing: BGP: Generale** e **Routing: BGP: Vicini** |
+| OSPF | **Routing: OSPF: Generale** e **Routing: OSPF: Interfacce** |
+| Prefix list e route map | Colonne «Reti accettate» e «Reti annunciate» delle stesse pagine. Altre non ce ne sono |
+| Monitoring, Routing | **Routing: Stato** e **Sistema: Rotte: Stato** |
+| EIGRP, RIP, OSPFv3 | Manca |
 | DHCP Server, DNS | **Servizi: DNS e DHCP: Intervalli DHCP** e **Servizi: DNS e DHCP: Generale** |
 | Syslog Servers | **Sistema: Impostazioni: Log remoto** |
 | Packet Capture Wizard | **Interfacce: Diagnostica: Cattura pacchetti** |
@@ -164,7 +168,7 @@ Scarica la configurazione confermata, o ne riporta una nella bozza.
 2. Per ripristinare, incolla il file e premi **Riporta in bozza**.
 3. Leggi che cosa cambia, applica e conferma.
 
-La copia non contiene le chiavi private di WireGuard, quelle precondivise di IPsec, la chiave dell'agente, i token delle notifiche e la password della copia esterna: su una macchina nuova vanno rimesse a mano. Contiene invece nomi e indirizzi della tua rete.
+La copia non contiene le chiavi private di WireGuard, quelle precondivise di IPsec, le password di BGP, le chiavi di OSPF, la chiave dell'agente, i token delle notifiche e la password della copia esterna: su una macchina nuova vanno rimesse a mano. Contiene invece nomi e indirizzi della tua rete.
 
 ### Sistema: Configurazione: Copia esterna
 
@@ -606,6 +610,54 @@ La cifratura deve essere la stessa sulle due sedi. La chiave non si rilegge più
 ### VPN: IPsec: Stato
 
 Dice quali tunnel sono collegati, da quanto, quanto è passato e l'ultimo errore. **Collega** prova subito, **Scollega** chiude. «Collegato» con «nessuna rete collegata» vuol dire che la chiave va bene ma le reti scritte sulle due sedi non sono uguali.
+
+## Routing
+
+Le rotte che si imparano da altri router, con BGP e OSPF, solo in IPv4. Di fabbrica è spento. Se hai un router solo e una linea sola non ti serve: per una rete in più dietro un altro router basta **Sistema: Rotte: Configurazione**.
+
+### Routing: Generale
+
+L'interruttore. Da spento non gira niente e non si apre niente.
+
+1. Scrivi le righe: **Routing: BGP: Vicini** per BGP, **Routing: OSPF: Interfacce** per OSPF.
+2. Accendi qui.
+3. In **Firewall: Regole** apri il traffico: una rotta imparata non apre niente da sola.
+4. Applica, guarda **Routing: Stato** e poi conferma.
+
+Quello che dice un vicino entra solo se una riga nomina quella rete. Management, le reti interne, gli indirizzi del firewall, le VPN e le rotte scritte a mano non si possono sostituire, coprire o spezzare. Ogni modifica fa ripartire tutte le sessioni per qualche secondo. Un esempio completo, anche con un Cisco, è in `docs/routing.md`.
+
+### Routing: BGP: Generale
+
+Il tuo numero di AS e le reti che puoi annunciare. Da sole non escono: ogni vicino riceve solo quelle scritte nella sua riga. Vengono annunciate sempre, anche se in quel momento la rete è scollegata.
+
+### Routing: BGP: Vicini
+
+Un router con cui parlare, per riga.
+
+1. Scegli l'interfaccia da cui risponde e scrivi il suo indirizzo e il suo AS.
+2. In «Reti accettate» scrivi cosa può dirti, in «Reti annunciate» cosa dirgli. Vuoto vuol dire niente.
+3. Se avete concordato una password, scrivila: poi non si rivede più.
+4. Fai configurare di là anche `ttl-security hops 1`. Se il vicino non è sullo stesso cavo, o non la vuole, spunta «Non è collegato direttamente».
+
+`0.0.0.0/0` tra le reti accettate vuol dire solo la rotta predefinita. Vale da un vicino sulla WAN, non con la WAN di riserva accesa, e serve solo se il sistema non ne ha già una, per esempio dal DHCP. Se un vicino manda più rotte del massimo la sessione si chiude e resta chiusa.
+
+### Routing: OSPF: Generale
+
+Quali reti prendere da OSPF e quali aggiungere. Le reti delle interfacce accese in OSPF escono da sole. Le altre escono solo se in **Sistema: Rotte: Stato** c'è una rotta scritta uguale. `0.0.0.0/0` tra quelle da annunciare dice agli altri che per Internet si passa da qui.
+
+### Routing: OSPF: Interfacce
+
+Dove parlare OSPF. Le altre interfacce restano mute, e Management non si può scegliere.
+
+1. Aggiungi l'interfaccia che ha un altro router OSPF, con la stessa area che c'è di là.
+2. Metti la stessa chiave su tutti i router di quella rete, al massimo 16 caratteri.
+3. Per far conoscere una rete interna senza parlarci, aggiungi una riga «Passiva».
+
+Un'interfaccia accesa senza nessun router vicino diventa un problema nel cruscotto dopo un minuto: rendila passiva.
+
+### Routing: Stato
+
+I vicini, da quanto sono collegati, quante rotte arrivano, quante ne partono, l'ultimo problema a parole e le rotte imparate che il firewall sta usando. **Riavvia la sessione** la chiude e la riapre: serve anche dopo «ha mandato più rotte del massimo». Il resto è in **Sistema: File di log: Generale**, servizio `slopwall-routing`.
 
 ## Servizi
 

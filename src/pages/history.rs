@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 pub const COPIED: &str = "Scaricata una copia della configurazione";
 
 /// What no copy has, plain or encrypted.
-pub const SECRETS: &str = "le chiavi private di WireGuard, quelle precondivise di IPsec, la chiave dell'agente AI, i token delle notifiche e la password della copia esterna";
+pub const SECRETS: &str = "le chiavi private di WireGuard, quelle precondivise di IPsec, le password di BGP, le chiavi di OSPF, la chiave dell'agente AI, i token delle notifiche e la password della copia esterna";
 
 /// 2026-12-29, for file names.
 pub fn day() -> String {

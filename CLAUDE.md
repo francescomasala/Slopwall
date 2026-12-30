@@ -6,7 +6,7 @@ UI text and memes in Italian. Code and comments in English.
 
 ## State
 
-The Rust version is complete: everything below is built and tested with real packets in network namespaces (`./test.sh`) and in a NixOS VM (`nix/vm-test.nix`, `nix/vm-suricata.nix`, `nix/vm-ipsec.nix`). It never ran on a real ASA, and the agent never talked to the real Claude API.
+The Rust version is complete: everything below is built and tested with real packets in network namespaces (`./test.sh`) and in a NixOS VM (`nix/vm-test.nix`, `nix/vm-suricata.nix`, `nix/vm-ipsec.nix`, `nix/vm-routing.nix`). It never ran on a real ASA, and the agent never talked to the real Claude API.
 
 The user widened the brief at 40C3, and these count as much as the rest:
 - Same menus, pages and functions as OPNsense, GUI laid out like it, dressed as AI slop with 40C3 folklore. What is missing is listed honestly in `src/pages/help.rs`.
@@ -18,6 +18,7 @@ The user widened the brief at 40C3, and these count as much as the rest:
 - `src/config.rs`: one table, `SECTIONS`, describes every field. Forms, checks, errors, the API, the MCP schema and the list of changes come from it. A new field goes there and in its typed struct.
 - `src/engine.rs`: draft, apply, confirm, roll back. `PARTS` are the modules that bring Linux to what the config says, every 15 seconds and at every apply.
 - `src/nft.rs`: the whole ruleset, one transaction. `src/net.rs`, `dns.rs`, `wireguard.rs`, `ipsec.rs`, `shaper.rs`, `syslog.rs`, `nflog.rs`, `ipv6.rs` (prefix and addresses), `failover.rs` (reserve WAN): the other parts.
+- `src/routing.rs`: BGP and OSPF with FRR. The daemon writes the files, `slopwall routing DIR` runs FRR inside the unit: filters first, verified, then the neighbours. The page is `src/pages/routing.rs`.
 - `src/notify.rs`: messages to ntfy or Matrix. `src/offsite.rs`: the encrypted copy to a WebDAV server. `src/tracer.rs`: the packet tracer. It reads the text that `nft::render` writes: a new kind of match there also goes in `Walk::rule`.
 - `src/gui.rs`: layout, menu, grids, forms. `src/pages/mod.rs`: the menu, one line per page. `src/pages/*.rs`: the pages.
 - `nix/iso.nix`: the installer image. `nix/installa.sh` is the command on it, `nix/iso-test.py` drives it in QEMU over the serial port.

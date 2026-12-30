@@ -1,6 +1,6 @@
 //! The config. One table, `SECTIONS`, describes every field: the forms, the checks, the API and the MCP schema all come from it.
 //! Text is parsed into typed values, and only typed values reach nft and the other tools.
-use crate::{ipsec, rulesets};
+use crate::{ipsec, routing, rulesets};
 use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, env, fmt, net::{Ipv4Addr, Ipv6Addr}, path::PathBuf, str::FromStr};
@@ -43,7 +43,7 @@ macro_rules! from_text {
 from_text!(Net, Net6, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig, Recipient, Https, Login, Room, Secret, Ident);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Net(pub Ipv4Addr, pub u32);
 
 fn mask(bits: u32) -> u32 {
@@ -72,6 +72,11 @@ impl Net {
 
     pub fn overlaps(&self, other: &Net) -> bool {
         self.has(other.0) || other.has(self.0)
+    }
+
+    /// The network with this many bits that contains it.
+    pub fn wider(&self, bits: u32) -> Net {
+        Net((self.0.to_bits() & mask(bits)).into(), bits)
     }
 }
 
@@ -486,6 +491,33 @@ pub const SECTIONS: &[Section] = &[
         f("own_id", "Identità di questa sede", Kind::OptIdent, "", "Vuota = l'indirizzo della WAN. Dietro un altro router scrivi quello pubblico"),
         f("peer_id", "Identità dell'altra sede", Kind::OptIdent, "", "Vuota = quello che c'è in «Altra sede»"), NOTE,
     ] },
+    Section { key: "routing", title: "Routing: Generale", one: "", cols: &[], fields: &[
+        f("on", "Acceso", Kind::Bool, "false", "Accende BGP e OSPF, con le righe delle pagine qui sotto. Senza righe accese non parte niente"),
+        f("router_id", "Router ID", Kind::OptIp, "", "Il nome di questo router per gli altri, scritto come un IPv4. Vuoto = uno dei suoi indirizzi"),
+    ] },
+    Section { key: "bgp", title: "Routing: BGP: Generale", one: "", cols: &[], fields: &[
+        f("asn", "Numero di AS", Kind::OptNum(1, 4_294_967_294), "", "Il tuo, anche a 4 byte. Per uso privato: da 64512 a 65534, o da 4200000000 a 4294967294"),
+        f("announce", "Reti da annunciare", Kind::Lines, "", "Una per riga: 203.0.113.0/24. Da sole non escono: ogni vicino riceve solo quelle scritte nella sua riga"),
+    ] },
+    Section { key: "bgp_peers", title: "Routing: BGP: Vicini", one: "vicino", cols: &["iface", "addr", "asn", "accept", "announce"], fields: &[
+        ON, ID, f("iface", "Interfaccia", Kind::Ref(INSIDE, LAN_WAN), "lan", "Da dove risponde. La porta di BGP si apre solo qui, e solo per lui"),
+        f("addr", "Indirizzo", Kind::Ip, "", "10.0.0.2"), f("asn", "AS remoto", Kind::Num(1, 4_294_967_294), "", "Uguale al tuo = stesso AS, cioè iBGP"),
+        f("password", "Password", Kind::Secret, "", "TCP MD5, la stessa dalle due parti, al massimo 80 caratteri senza spazi. Vuota = nessuna"),
+        f("accept", "Reti accettate", Kind::Lines, "", "Una per riga, comprese le più piccole che contiene. Vuoto = nessuna. 0.0.0.0/0 vuol dire solo la rotta predefinita, e vale solo da un vicino sulla WAN"),
+        f("announce", "Reti annunciate", Kind::Lines, "", "Quali reti di Routing: BGP: Generale dire a lui. Vuoto = nessuna"),
+        f("max", "Massimo di rotte accettate", Kind::Num(1, 100_000), "100", "Se ne manda di più la sessione si chiude, e resta chiusa finché non la riavvii"),
+        f("multihop", "Non è collegato direttamente", Kind::Bool, "false", "Spento, il firewall ascolta solo chi sta sullo stesso cavo: se l'AS è un altro anche di là serve «ttl-security hops 1». Acceso, il vicino può stare dietro altri router"), NOTE,
+    ] },
+    Section { key: "ospf", title: "Routing: OSPF: Generale", one: "", cols: &[], fields: &[
+        f("accept", "Reti accettate", Kind::Lines, "", "Una per riga, comprese le più piccole che contiene. Vuoto = nessuna. La rotta predefinita da OSPF non si prende"),
+        f("announce", "Reti da annunciare", Kind::Lines, "", "Una per riga, scritte come in Sistema: Rotte: Stato. Le reti delle interfacce accese in OSPF escono da sole. 0.0.0.0/0 = «per Internet passate da me»"),
+    ] },
+    Section { key: "ospf_ifaces", title: "Routing: OSPF: Interfacce", one: "interfaccia", cols: &["iface", "area", "cost", "passive"], fields: &[
+        ON, f("iface", "Interfaccia", Kind::Ref(INSIDE, LAN_WAN), "lan", "Management non c'è, apposta"), f("area", "Area", Kind::Num(0, u32::MAX), "0", "La dorsale è la 0. 0.0.0.1 si scrive 1"),
+        f("cost", "Costo", Kind::OptNum(1, 65535), "", "Vuoto = lo decide la velocità della porta"),
+        f("passive", "Passiva", Kind::Bool, "false", "La sua rete viene annunciata, ma lì non si parla con nessuno"),
+        f("key", "Chiave", Kind::Secret, "", "MD5 con numero 1, la stessa su tutti i router di quella rete, al massimo 16 caratteri senza spazi. Vuota = nessuna"), NOTE,
+    ] },
     Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
         f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 3 GB di RAM"),
         f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
@@ -886,6 +918,61 @@ impl Ipsec {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Routing {
+    pub on: bool,
+    #[serde(deserialize_with = "opt")]
+    pub router_id: Option<Ipv4Addr>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Bgp {
+    #[serde(deserialize_with = "opt")]
+    pub asn: Option<u32>,
+    #[serde(deserialize_with = "lines")]
+    pub announce: Vec<Net>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct BgpPeer {
+    pub on: bool,
+    pub name: Name,
+    pub iface: Name,
+    pub addr: Ipv4Addr,
+    #[serde(deserialize_with = "num")]
+    pub asn: u32,
+    #[serde(deserialize_with = "opt")]
+    pub password: Option<Secret>,
+    #[serde(deserialize_with = "lines")]
+    pub accept: Vec<Net>,
+    #[serde(deserialize_with = "lines")]
+    pub announce: Vec<Net>,
+    #[serde(deserialize_with = "num")]
+    pub max: u32,
+    pub multihop: bool,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Ospf {
+    #[serde(deserialize_with = "lines")]
+    pub accept: Vec<Net>,
+    #[serde(deserialize_with = "lines")]
+    pub announce: Vec<Net>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct OspfIface {
+    pub on: bool,
+    pub iface: Name,
+    #[serde(deserialize_with = "num")]
+    pub area: u32,
+    #[serde(deserialize_with = "opt")]
+    pub cost: Option<u32>,
+    pub passive: bool,
+    #[serde(deserialize_with = "opt")]
+    pub key: Option<Secret>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Suricata {
     pub on: bool,
     pub mode: Ids,
@@ -998,6 +1085,11 @@ pub struct Config {
     pub wg: Vec<Wg>,
     pub peers: Vec<Peer>,
     pub ipsec: Vec<Ipsec>,
+    pub routing: Routing,
+    pub bgp: Bgp,
+    pub bgp_peers: Vec<BgpPeer>,
+    pub ospf: Ospf,
+    pub ospf_ifaces: Vec<OspfIface>,
     pub suricata: Suricata,
     pub rulesets: Vec<Ruleset>,
     pub sigs: Vec<SigRow>,
@@ -1161,6 +1253,7 @@ impl Config {
             return Err("Interfacce: WAN di riserva: servono la porta fisica e da 1 a 4 indirizzi da provare".into());
         }
         ipsec::check(self)?;
+        routing::check(self)?;
         if let Some(d) = self.dhcp.iter().find(|d| d.from > d.to) {
             return Err(format!("Servizi: DNS e DHCP: Intervalli DHCP: {} viene dopo {}", d.from, d.to));
         }

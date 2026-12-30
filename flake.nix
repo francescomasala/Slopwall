@@ -17,6 +17,7 @@
         vm = pkgs.callPackage ./nix/vm-test.nix { };
         suricata = pkgs.callPackage ./nix/vm-suricata.nix { };
         ipsec = pkgs.callPackage ./nix/vm-ipsec.nix { };
+        routing = pkgs.callPackage ./nix/vm-routing.nix { };
       };
     };
 }

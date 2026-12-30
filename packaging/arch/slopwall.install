@@ -15,7 +15,7 @@ post_upgrade() {
 }
 
 pre_remove() {
-  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service slopwall-ipsec.service slopwall-suricata.service
+  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service slopwall-ipsec.service slopwall-routing.service slopwall-suricata.service
 }
 
 post_remove() {

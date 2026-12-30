@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, failover, health, ipsec, ipv6, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, failover, health, ipsec, ipv6, jobs, net, nflog, nft, notify, routing, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -46,7 +46,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("IPv6", ipv6::activate), ("IPsec", ipsec::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("IPv6", ipv6::activate), ("IPsec", ipsec::activate), ("Routing", routing::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
     ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
@@ -176,6 +176,8 @@ impl Engine {
         st.problems = parts(st.running(), &self.settings);
         st.problems.extend(gone);
         st.problems.extend(failover::trouble());
+        let lost = routing::trouble(st.running(), &self.settings);
+        st.problems.extend(lost);
         let six = ipv6::trouble(st.running(), &self.settings);
         st.problems.extend(six);
         if let Some(left) = health::disk().map(|(used, whole)| whole - used).filter(|left| *left < health::ROOM) {

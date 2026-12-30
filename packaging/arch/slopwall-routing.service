@@ -1,0 +1,40 @@
+[Unit]
+Description=slopwall BGP and OSPF
+# No [Install]: the daemon starts it when there is a neighbour, after a reboot too.
+After=slopwall-load.service
+ConditionPathExists=/var/lib/slopwall/routing/sessions.conf
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/slopwall routing /usr/lib/frr
+# No route outlives FRR, however it ends.
+ExecStopPost=/usr/bin/slopwall routing flush
+Restart=on-failure
+RestartSec=3
+# The daemon waits for it.
+TimeoutStartSec=25
+TimeoutStopSec=5
+RuntimeDirectory=slopwall-routing
+RuntimeDirectoryMode=0700
+UMask=0077
+# Root, but it sees its config and nothing else of slopwall. FRR wants SYS_ADMIN or it does not start: what that could do is mostly
+# behind the other locks, forwarding and the other kernel parameters included. FRR also wants root in the group of its sockets.
+TemporaryFileSystem=/run:ro /var/log:ro /var/lib:ro /var/lib/frr
+BindReadOnlyPaths=/var/lib/slopwall/routing /var/lib/slopwall/routing/group:/etc/group /run/systemd/notify
+BindPaths=/run/slopwall-routing:/run/frr
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_ADMIN
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX AF_PACKET
+# A neighbour that never stops talking.
+MemoryMax=25%
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service

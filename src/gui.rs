@@ -292,7 +292,8 @@ fn bare(sec: &Section, row: &Value) -> Vec<Value> {
 
 /// Does the change let in more of the Internet?
 fn opens(sec: &Section, new: &Value) -> bool {
-    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers" | "ipsec") || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
+    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers" | "ipsec")
+        || matches!(sec.key, "bgp_peers" | "ospf_ifaces") && new["iface"] == "wan" || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
 }
 
 /// Does going from `old` to `new` open something or switch off a protection? Those lines stand out: a proposal must not hide them.
@@ -301,7 +302,9 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
     match sec.key {
         // A mark on every new name would hide the lines that count.
         _ if bare(sec, old) == bare(sec, new) => false,
-        "forwards" | "onetoone" | "wg" | "peers" | "ipsec" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
+        "forwards" | "onetoone" | "wg" | "peers" | "ipsec" | "networks" | "routes" | "vips" | "hosts" | "neighbors" | "bgp_peers" | "ospf_ifaces" => on(new),
+        // Who we believe about the roads, and what we tell about ours.
+        "routing" | "bgp" | "ospf" => true,
         // One more road to the Internet, and to it our rules with an IPv4 address are no use.
         "ipv6" => new["on"] != false,
         // One more way in, probes to strangers, or no spare line any more.
@@ -554,6 +557,7 @@ fn typed_row(fields: &[&Field], form: &Pairs) -> Map<String, Value> {
     fields.iter().map(|f| (f.key.to_string(), match f.kind {
         Kind::Bool => json!(!get(form, f.key).is_empty()),
         Kind::Many(_) => json!(form.iter().filter(|p| p.0 == f.key).map(|p| p.1.as_str()).collect::<Vec<_>>().join(",")),
+        Kind::Secret if !get(form, &format!("{}-drop", f.key)).is_empty() => json!(""),
         // Left empty: the one it had.
         Kind::Secret if get(form, f.key).is_empty() => json!(get(form, &format!("{}-kept", f.key))),
         _ => json!(get(form, f.key)),
@@ -564,7 +568,7 @@ fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
     let mut row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
     for f in sec.fields.iter().filter(|f| matches!(f.kind, Kind::Secret)) {
         if let Some(key) = row[f.key].as_str().filter(|s| !s.is_empty() && s.parse::<Secret>().is_err()) {
-            row[f.key] = json!(ipsec::seal(key)?);
+            row[f.key] = json!(ipsec::seal(key, match sec.key { "bgp_peers" => 1..=80, "ospf_ifaces" => 1..=16, _ => 8..=128 })?);
         }
     }
     // The way the draft keeps it, or a second click would not find what the first one left.
@@ -673,6 +677,8 @@ fn inputs(v: &View, fields: &[&Field], row: &Value) -> Html {
                             @let kept = if now.parse::<Secret>().is_ok() { now } else { "" };
                             input type="password" id=(id) name=(f.key) autocomplete="new-password" placeholder=[(!kept.is_empty()).then_some("Già scritta. Vuoto = resta questa")];
                             input type="hidden" name={ (f.key) "-kept" } value=(kept);
+                            // An IPsec tunnel cannot do without.
+                            @if !kept.is_empty() && f.key != "psk" { label { input type="checkbox" name={ (f.key) "-drop" }; " Togli quella che c'è" } }
                         }
                         Kind::Clock => input type="time" id=(id) name=(f.key) value=(now);,
                         k => input id=(id) name=(f.key) value=(now) list=[matches!(k, Kind::Addr).then_some("addrs")] autocomplete="off" spellcheck="false";,

@@ -1,7 +1,7 @@
 //! The packet tracer page. The packet is in the address of the page, so a trace can be linked: every field is parsed into its type,
 //! and nothing goes on the wire.
 use super::diag::{choice, field, ifaces, text};
-use crate::{config::{Config, Ids, Mac as Address, section}, gui::{Ctx, Pairs, describe, get, table}, memes, nflog::Entry, nft, pages::fwlog::{at, enc}, tracer::{self, Act, Kernel, Mac, Packet, Trace}};
+use crate::{config::{Config, Ids, Mac as Address, section}, gui::{Ctx, Pairs, describe, get, table}, memes, nflog::Entry, nft, pages::fwlog::{at, enc}, routing, tracer::{self, Act, Kernel, Mac, Packet, Trace}};
 use maud::{Html, html};
 use std::net::Ipv4Addr;
 
@@ -118,6 +118,7 @@ impl Reasons<'_> {
             "forwarded" => (html! { "Nessuna regola lo ferma, e il port forward basta per entrare." }, None),
             "ipsec" => (html! { "Viene dall'altra sede di un tunnel IPsec, e su questa porta si mettono d'accordo." }, Some(("/vpn/ipsec/tunnels".into(), "Tunnel"))),
             "ipsec_leak" => (html! { "È per l'altra sede di un tunnel IPsec, ma il tunnel non c'è: uscire in chiaro su Internet non può." }, Some(("/vpn/ipsec/status".into(), "Stato"))),
+            "bgp" => (html! { "È un vicino BGP, e questa porta è aperta solo per lui." }, Some(("/routing/bgp/neighbors".into(), "Vicini"))),
             "ssh" => (html! { "SSH dalla rete di management entra sempre, prima di ogni altro controllo." }, None),
             "dhcp" => (html! { "Le richieste DHCP dalle reti interne entrano sempre." }, None),
             "ping" => (html! { "Al ping il firewall risponde sempre. Le regole per il firewall vengono dopo, quindi non lo fermano." }, None),
@@ -153,7 +154,7 @@ impl Reasons<'_> {
                 (No, why)
             }
             Ok(tracer::Way { dev: None, .. }) => (Yes, html! { (t.dst.0) " è un indirizzo del firewall: il pacchetto si ferma qui, non attraversa." }),
-            Ok(tracer::Way { dev: Some(dev), via }) => (Yes, html! { "Si esce da " b { (name(dev)) } @if let Some(ip) = via { ", passando da " (ip) } "." @if cfg.spare().is_some_and(|w| **w == **dev) { " È la WAN di riserva." } }),
+            Ok(tracer::Way { dev: Some(dev), via }) => (Yes, html! { "Si esce da " b { (name(dev)) } @if let Some(ip) = via { ", passando da " (ip) } "." @if cfg.spare().is_some_and(|w| **w == **dev) { " È la WAN di riserva." } @if let Some(who) = routing::whose(t.dst.0) { " È una rotta imparata con " (who) "." } }),
         };
         let peers = |dev: &str| Some(if site(dev) { ("/vpn/ipsec/tunnels".to_string(), "Tunnel") } else { ("/vpn/wireguard/peers".to_string(), "Peer") });
         out.push(("Rotta", way.0, way.1, if t.way.as_ref().is_err_and(|e| e == tracer::NO_PEER) { peers(&p.iif) } else { Some(("/system/routes/status".into(), "Rotte")) }));
@@ -269,7 +270,7 @@ fn run(cx: &Ctx, q: &Pairs) -> Result<Html, String> {
     let ports = p.proto != "icmp";
     let sender = t.snat.as_ref().and_then(|n| n.1).unwrap_or(p.src);
     // Networks of the draft are not in the kernel yet.
-    let moved = draft && ["networks", "vips", "routes", "wg", "peers", "ipsec", "wan2"].iter().any(|k| v.draft.json[k] != v.running.json[k]);
+    let moved = draft && ["networks", "vips", "routes", "wg", "peers", "ipsec", "wan2", "routing", "bgp", "bgp_peers", "ospf", "ospf_ifaces"].iter().any(|k| v.draft.json[k] != v.running.json[k]);
     Ok(html! { section.box {
         h2 { "Il verdetto" }
         p.verdict { data id="esito" value={ (pass) " " (out.as_deref().unwrap_or("firewall")) " " (sender) " " (t.dst.0) " " (t.dst.1) " " (t.verdict.1) } { @match pass { 0 => "Bloccato", 100 if judge => "Passa le regole, poi decide Suricata", 100 => "Passa", _ => "Dipende dal dado" } } }

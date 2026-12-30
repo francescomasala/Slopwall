@@ -11,6 +11,7 @@ let
   dnsDir = "/var/lib/slopwall-dns";
   suricataDir = "/var/lib/slopwall/suricata"; # written by the daemon, only run/ in it by Suricata
   ipsecDir = "/var/lib/slopwall/ipsec"; # written by the daemon
+  routingDir = "/var/lib/slopwall/routing"; # written by the daemon
   run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
   # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
   closed = pkgs.writeText "closed.nft" ''
@@ -47,7 +48,7 @@ let
   common = {
     # What the pages call by bare name.
     path = with pkgs; [
-      age nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata strongswan
+      age nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata strongswan frr
       config.systemd.package config.services.openssh.package config.nix.package
     ];
     serviceConfig = hardening // {
@@ -234,6 +235,36 @@ in
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW";
         RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_UNIX";
         MemoryDenyWriteExecute = true;
+      };
+    };
+
+    # No wantedBy: the daemon starts it when there is a neighbour, after a reboot too.
+    systemd.services.slopwall-routing = {
+      description = "slopwall BGP and OSPF";
+      after = [ "slopwall-load.service" ];
+      path = [ pkgs.frr pkgs.iproute2 ];
+      unitConfig.ConditionPathExists = "${routingDir}/sessions.conf";
+      serviceConfig = sandbox // {
+        Type = "notify";
+        ExecStart = "${lib.getExe slopwall} routing ${pkgs.frr}/libexec/frr";
+        # No route outlives FRR, however it ends.
+        ExecStopPost = "${lib.getExe slopwall} routing flush";
+        Restart = "on-failure";
+        RestartSec = 3;
+        TimeoutStartSec = 25; # the daemon waits for it
+        TimeoutStopSec = 5;
+        RuntimeDirectory = "slopwall-routing";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+        # Root, but it sees its config and nothing else of slopwall. FRR wants SYS_ADMIN or it does not start: what that could do is mostly
+        # behind the other locks, forwarding and the other kernel parameters included. FRR also wants root in the group of its sockets.
+        TemporaryFileSystem = sandbox.TemporaryFileSystem ++ [ "/run:ro" "/var/lib:ro" "/var/lib/frr" ];
+        BindReadOnlyPaths = [ routingDir "${routingDir}/group:/etc/group" "/run/systemd/notify" ];
+        BindPaths = [ "/run/slopwall-routing:/run/frr" ];
+        CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_ADMIN";
+        RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_UNIX AF_PACKET";
+        MemoryDenyWriteExecute = true;
+        MemoryMax = "25%"; # a neighbour that never stops talking
       };
     };
 

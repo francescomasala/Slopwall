@@ -65,6 +65,7 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Togliere pubblicità e domini noiosi", "/services/dns/blocklists", "Servizi: DNS e DHCP: Blocklist"),
         ("Entrare da fuori", "/vpn/wireguard/instances", "VPN: WireGuard: Istanze"),
         ("Unire due sedi, anche con un apparato IPsec", "/vpn/ipsec/tunnels", "VPN: IPsec: Site-to-Site"),
+        ("Imparare le rotte da un altro router, con BGP o OSPF", "/routing/general", "Routing: Generale"),
         ("Capire perché qualcosa è bloccato", "/firewall/log/oracle", "Firewall: File di log: Oracolo"),
         ("Sapere prima se un pacchetto passerebbe", "/firewall/diag/tracer", "Firewall: Diagnostica: Packet Tracer"),
         ("Tutto quello che è successo, in un elenco solo", "/monitoring/log", "Monitoraggio: Tutti i registri"),
@@ -159,7 +160,7 @@ const MISSING: &[(&str, &str, &str)] = &[
     ("Certificati", "Nessuna autorità di certificazione. La GUI non usa HTTPS: viaggia dentro SSH.", "In compenso niente scade di domenica mattina."),
     ("NetFlow", "Non c'è. Restano contatori, connessioni aperte e registro del firewall.", "Un report settimanale in meno da non aprire."),
     ("Ruoli, LDAP, secondo fattore", "Non ci sono: chi entra nella GUI può tutto. Chi entra lo decide SSH.", "Come chi ha le chiavi del furgone."),
-    ("Routing dinamico (OSPF, BGP)", "Non c'è. Le rotte si scrivono a mano.", "Con la lingua di fuori."),
+    ("Routing dinamico completo", "Ci sono BGP e OSPFv2, solo in IPv4, con i filtri obbligatori. Niente RIP, EIGRP, IS-IS, OSPFv3, BFD, route reflector, community, confederazioni, aree stub, rotta predefinita da OSPF, tabella intera di Internet, sessioni dentro IPsec. Le rotte imparate da un vicino non si raccontano a un altro. Mai provato con un Cisco vero.", "Il primo giorno di BGP ce lo ricordiamo tutti. Anche gli altri operatori."),
     ("DNS dinamico", "Non c'è. Se il provider ti cambia indirizzo, nessuno aggiorna il nome.", "Lo scopri a colazione."),
     ("Plugin", "Non ci sono. Quello che manca si aggiunge al programma.", "Quello che vedi è tutto, viola compreso."),
 ];

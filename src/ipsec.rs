@@ -2,7 +2,7 @@
 //! send there is not encrypted, what comes out of it was. strongSwan negotiates, interfaces and routes are ours.
 use crate::{audit::sha256, config::{Config, Ipsec, Net, Secret, Settings}, engine::state_dir, nft, sys};
 use serde_json::{Map, Value};
-use std::{collections::{BTreeMap, BTreeSet}, fs::{self, DirBuilder, Permissions}, io::{ErrorKind, Read}, iter::Peekable, net::{Ipv4Addr, ToSocketAddrs}, os::unix::fs::{DirBuilderExt, PermissionsExt}, path::{Path, PathBuf}, str::Chars, sync::{Mutex, mpsc::channel}, thread, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs::{self, DirBuilder, Permissions}, io::{ErrorKind, Read}, iter::Peekable, net::{Ipv4Addr, ToSocketAddrs}, ops::RangeInclusive, os::unix::fs::{DirBuilderExt, PermissionsExt}, path::{Path, PathBuf}, str::Chars, sync::{Mutex, mpsc::channel}, thread, time::Duration};
 
 const UNIT: &str = "slopwall-ipsec.service";
 const URI: &str = "unix:///run/slopwall-ipsec/charon.vici";
@@ -36,7 +36,7 @@ fn on(cfg: &Config) -> impl Iterator<Item = &Ipsec> {
 // ---------------------------------------------------------------- the key
 
 /// Only root reads it. The directory is closed before the file is written.
-fn private(file: &Path, text: &str) -> Result<(), String> {
+pub fn private(file: &Path, text: &str) -> Result<(), String> {
     DirBuilder::new().recursive(true).mode(0o700).create(file.parent().unwrap())
         .and_then(|()| sys::save(file, text.as_bytes()))
         .and_then(|()| fs::set_permissions(file, Permissions::from_mode(0o600)))
@@ -46,9 +46,9 @@ fn private(file: &Path, text: &str) -> Result<(), String> {
 /// Keeps a pre-shared key and gives back the name that goes in the config in its place: the config is shown, sent and archived.
 /// The same key gets the same name, or a double click would make two.
 // shortcut: keys that no row uses any more stay on disk, because the history can bring the row back; clean up when it has an end
-pub fn seal(key: &str) -> Result<String, String> {
-    if !(8..=128).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("Chiave precondivisa: servono da 8 a 128 caratteri, senza spazi e senza accenti".into());
+pub fn seal(key: &str, lens: RangeInclusive<usize>) -> Result<String, String> {
+    if !lens.contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(format!("Chiave o password: servono da {} a {} caratteri, senza spazi e senza accenti", lens.start(), lens.end()));
     }
     let old = fs::read_dir(keys()).into_iter().flatten().flatten().find(|f| fs::read(f.path()).is_ok_and(|k| k == key.as_bytes()));
     if let Some(name) = old.and_then(|f| f.file_name().into_string().ok()).filter(|n| n.parse::<Secret>().is_ok()) {
@@ -60,9 +60,8 @@ pub fn seal(key: &str) -> Result<String, String> {
     private(&keys().join(&name), key).map(|()| name)
 }
 
-fn open(t: &Ipsec) -> Result<Vec<u8>, String> {
-    let name = t.psk.as_ref().ok_or("manca la chiave precondivisa")?;
-    fs::read(keys().join(&**name)).map_err(|e| if e.kind() == ErrorKind::NotFound { "la chiave precondivisa non è su questa macchina: riscrivila nella riga del tunnel".into() } else { format!("chiave precondivisa non leggibile: {e}") })
+pub fn open(name: &Secret) -> Result<Vec<u8>, String> {
+    fs::read(keys().join(&**name)).map_err(|e| if e.kind() == ErrorKind::NotFound { "la chiave non è su questa macchina: riscrivila nella riga".into() } else { format!("chiave non leggibile: {e}") })
 }
 
 // ---------------------------------------------------------------- checks
@@ -319,7 +318,7 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     let mut text = String::from("# Written by slopwall: changes made here are lost.\n");
     for t in on(cfg) {
         // A tunnel without its interface is not even negotiated.
-        match up(t, &now).and_then(|()| open(t)) {
+        match up(t, &now).and_then(|()| open(t.psk.as_ref().ok_or("manca la chiave precondivisa")?)) {
             Ok(key) => match addresses(t) {
                 at if at.is_empty() => {}
                 at => text += &render(t, &at, &key),
@@ -328,42 +327,55 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
         }
     }
     wrong.extend(let_in(cfg).err());
-    wrong.extend(run(on(cfg).next().is_some(), &text, &daemon_conf(cfg, s)).err());
+    wrong.extend(PROGRAM.run(on(cfg).next().is_some(), &[("swanctl.conf", &text), ("strongswan.conf", &daemon_conf(cfg, s))]).err());
     if wrong.is_empty() { Ok(()) } else { Err(wrong.join(". ")) }
 }
 
-/// The unit runs with these files, or does not run.
-fn run(on: bool, tunnels: &str, conf: &str) -> Result<(), String> {
-    let files = [("swanctl.conf", tunnels), ("strongswan.conf", conf)];
-    if on {
-        for (name, text) in files {
-            if fs::read(dir().join(name)).ok().as_deref() != Some(text.as_bytes()) {
-                private(&dir().join(name), text)?;
+/// Somebody else's program in a unit of ours.
+pub struct Program {
+    pub unit: &'static str,
+    pub name: &'static str,
+    /// The command that comes with it.
+    pub tool: &'static str,
+    pub dir: fn() -> PathBuf,
+}
+
+const PROGRAM: Program = Program { unit: UNIT, name: "strongSwan", tool: "swanctl", dir };
+
+impl Program {
+    /// The unit runs with these files, or does not run.
+    pub fn run(&self, on: bool, files: &[(&str, &str)]) -> Result<(), String> {
+        let dir = (self.dir)();
+        if on {
+            for (name, text) in files {
+                if fs::read(dir.join(name)).ok().as_deref() != Some(text.as_bytes()) {
+                    private(&dir.join(name), text)?;
+                }
             }
+        } else {
+            files.iter().for_each(|f| { let _ = fs::remove_file(dir.join(f.0)); });
         }
-    } else {
-        files.iter().for_each(|f| { let _ = fs::remove_file(dir().join(f.0)); });
-    }
-    let state = match sys::run(&["systemctl", "show", "--property=ActiveState", "--value", UNIT]) {
-        Ok(s) => s.trim().to_string(),
-        // No systemd at all: a container, where there is no unit to start either.
-        Err(_) if !Path::new("/run/systemd/system").exists() => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if !on {
-        return if ["inactive", "failed"].contains(&&*state) { Ok(()) } else { sys::run(&["systemctl", "stop", UNIT]).map(drop) };
-    }
-    // What it was started with: after a crash the files may be newer than what runs.
-    let (print, started) = (sha256(format!("{tunnels}{conf}").as_bytes()), dir().join("started"));
-    if state != "active" || fs::read_to_string(&started).ok().as_ref() != Some(&print) {
-        if let Err(e) = sys::run(&["swanctl", "--help"]) && e.starts_with(sys::MISSING) {
-            return Err("strongSwan non è installato".into());
+        let state = match sys::run(&["systemctl", "show", "--property=ActiveState", "--value", self.unit]) {
+            Ok(s) => s.trim().to_string(),
+            // No systemd at all: a container, where there is no unit to start either.
+            Err(_) if !Path::new("/run/systemd/system").exists() => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if !on {
+            return if ["inactive", "failed"].contains(&&*state) { Ok(()) } else { sys::run(&["systemctl", "stop", self.unit]).map(drop) };
         }
-        // shortcut: a change to one tunnel restarts them all, a second or two; swanctl --load-all when somebody has many
-        sys::run(&["systemctl", "restart", UNIT]).map_err(|_| "strongSwan non parte: il motivo è in Sistema: File di log: Generale, servizio slopwall-ipsec".to_string())?;
-        private(&started, &print)?;
+        // What it was started with: after a crash the files may be newer than what runs.
+        let (print, started) = (sha256(files.iter().map(|f| f.1).collect::<String>().as_bytes()), dir.join("started"));
+        if state != "active" || fs::read_to_string(&started).ok().as_ref() != Some(&print) {
+            if let Err(e) = sys::run(&[self.tool, "--help"]) && e.starts_with(sys::MISSING) {
+                return Err(format!("{} non è installato", self.name));
+            }
+            // shortcut: a change to one row restarts all the tunnels or sessions, a second or two; reload only what changed when somebody has many
+            sys::run(&["systemctl", "restart", self.unit]).map_err(|_| format!("{} non parte: il motivo è in Sistema: File di log: Generale, servizio {}", self.name, self.unit.trim_end_matches(".service")))?;
+            private(&started, &print)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------- what it does now

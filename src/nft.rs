@@ -1,5 +1,5 @@
 //! Config to nftables, and back: counters.
-use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, ipsec, ipv6, lists, shaper, suricata, sys};
+use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, ipsec, ipv6, lists, routing, shaper, suricata, sys};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, sync::Mutex};
 
@@ -239,6 +239,7 @@ flush set inet slopwall sites\n";
             out += &format!("    iifname {wan} ip saddr @sites {what} counter accept comment \"ipsec\"\n");
         }
     }
+    out += &routing::doors(cfg, s);
     out += &format!("    iifname {wan} jump wan_closed\n  }}\n");
 
     // MGMT forwards nothing. IPv6 is routed only if somebody switched it on, and only between the inside networks that have it and the first WAN.
