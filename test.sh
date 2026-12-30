@@ -48,6 +48,16 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got $2, want $3"; fi; }
 has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1: no '$3' in ${2:0:3000}"; fi; }
 hasnt() { if grep -qF -- "$3" <<<"$2"; then bad "$1: found '$3'"; else ok "$1"; fi; }
 rules() { ip netns exec "$f" nft list table inet slopwall; }
+# The kernel module, or the program that stands in for it.
+wireguard() {
+  mkdir "$tmp/bin"; real=$(command -v ip); export PATH=$tmp/bin:$PATH
+  if ip -n "$w" link add wgt type wireguard 2>/dev/null; then ip -n "$w" link del wgt; echo "note $part: kernel module"
+  else
+    echo "note $part: no kernel module, wireguard-go stands in for it"
+    printf '#!/bin/sh\ncase "$*" in "link add dev "*" type wireguard") exec wireguard-go "$4" >/dev/null 2>&1;; esac\nexec %s "$@"\n' "$real" > "$tmp/bin/ip"
+    chmod +x "$tmp/bin/ip"
+  fi
+}
 listen() { ip netns exec "$1" nc -lk "$2" >/dev/null & }
 
 R='{"on":true,"name":"x\" accept","action":"drop","src":"10.92.0.0/24","dst":"10.91.0.2","proto":"tcp","port":"443"}'

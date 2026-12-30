@@ -142,7 +142,8 @@ impl Reasons<'_> {
 
         let way = match &t.way {
             Err(why) => {
-                let why = if why.contains("nreachable") || why.contains("No route") { html! { "Nessuna rotta porta a " (t.dst.0) "." } }
+                let why = if why == tracer::NO_PEER { html! { "WireGuard lo scarta appena arriva: in " (name(&p.iif)) " nessun peer può avere l'indirizzo " b { (p.src) } "." } }
+                    else if why.contains("nreachable") || why.contains("No route") { html! { "Nessuna rotta porta a " (t.dst.0) "." } }
                     else if why.contains("cross-device") { html! { "Il kernel lo scarta: le risposte a " (p.src) " uscirebbero da un'altra interfaccia." } }
                     else if why.contains("Invalid argument") { html! { "Il kernel lo scarta prima delle regole: un mittente " (p.src) " verso " (t.dst.0) " non può arrivare da qui. Succede con gli indirizzi del firewall, 127.0.0.0/8 e il multicast." } }
                     else { html! { "Il kernel non trova una strada: " (why) "." } };
@@ -151,7 +152,8 @@ impl Reasons<'_> {
             Ok(tracer::Way { dev: None, .. }) => (Yes, html! { (t.dst.0) " è un indirizzo del firewall: il pacchetto si ferma qui, non attraversa." }),
             Ok(tracer::Way { dev: Some(dev), via }) => (Yes, html! { "Si esce da " b { (name(dev)) } @if let Some(ip) = via { ", passando da " (ip) } "." @if cfg.spare().is_some_and(|w| **w == **dev) { " È la WAN di riserva." } }),
         };
-        out.push(("Rotta", way.0, way.1, Some(("/system/routes/status".into(), "Rotte"))));
+        let peers = || Some(("/vpn/wireguard/peers".to_string(), "Peer"));
+        out.push(("Rotta", way.0, way.1, if t.way.as_ref().is_err_and(|e| e == tracer::NO_PEER) { peers() } else { Some(("/system/routes/status".into(), "Rotte")) }));
         let routed = t.way.is_ok();
 
         // The checks in the order of the chains. Whoever decides stops the rest.
@@ -218,7 +220,7 @@ impl Reasons<'_> {
         out.push(match &t.snat {
             _ if gone => ("NAT in uscita", Never, never(), None),
             None => ("NAT in uscita", Off, html! { "Nessuna traduzione: il mittente resta " (p.src) "." }, None),
-            Some((_, None)) => ("NAT in uscita", No, html! { "L'interfaccia di uscita non ha un indirizzo da usare come mittente, e il kernel lo scarta." }, Some(("/interfaces/overview".into(), "Interfacce"))),
+            Some((_, None)) => ("NAT in uscita", No, html! { "Il firewall non ha un indirizzo da usare come mittente, e il kernel lo scarta." }, Some(("/interfaces/overview".into(), "Interfacce"))),
             Some((rule, Some(ip))) => {
                 let (why, to) = self.numbered(rule, 'o', "outbound", "/firewall/nat/outbound", "Riga").or_else(|| self.numbered(rule, 'b', "onetoone", "/firewall/nat/onetoone", "NAT uno a uno, riga")).unwrap_or((html! { "Nessuna riga: vale la traduzione automatica." }, None));
                 let same = *ip == p.src;
@@ -231,6 +233,7 @@ impl Reasons<'_> {
             Some(rule) => { let (why, to) = self.numbered(rule, 's', "shaper", "/firewall/shaper/rules", "Riga").unwrap_or_default(); ("Shaper", Yes, why, to) }
         });
         out.push(match &t.way {
+            Ok(tracer::Way { dev: Some(dev), .. }) if !gone && !lost && t.nobody => ("Uscita", No, html! { "Si ferma sulla porta del tunnel: in " b { (name(dev)) } " nessun peer ha l'indirizzo " (t.dst.0) ", e WireGuard lo scarta." }, peers()),
             Ok(tracer::Way { dev: Some(dev), via }) if !gone && !lost => ("Uscita", Yes, html! { "Esce da " b { (name(dev)) } " verso " (via.unwrap_or(t.dst.0)) ". Se dall'altra parte c'è qualcuno, da qui non si vede." }, None),
             _ => ("Uscita", Never, never(), None),
         });
@@ -257,7 +260,7 @@ fn run(cx: &Ctx, q: &Pairs) -> Result<Html, String> {
     let name = |dev: &str| known.iter().find(|i| i.1 == dev).map_or(dev.to_string(), |i| format!("{} ({dev})", i.0.to_uppercase()));
     let stages = Reasons { cfg, draft: &v.draft, wans: cfg.wans(s) }.stages(&p, &t, &name);
     let lost = matches!(t.snat, Some((_, None)));
-    let pass = if lost { 0 } else { t.pass };
+    let pass = if lost || t.nobody { 0 } else { t.pass };
     let judge = cfg.suricata.mode == Ids::Ips && t.suricata && pass > 0;
     let out = t.way.as_ref().ok().and_then(|w| w.dev.clone());
     let ports = p.proto != "icmp";

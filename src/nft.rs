@@ -104,7 +104,8 @@ flush table inet slopwall\n";
             AliasKind::Net => ("ipv4_addr", a.content.lines().map(String::from).collect()),
             AliasKind::Url => ("ipv4_addr", a.content.lines().flat_map(lists::nets).map(|n| n.to_string()).collect()),
             AliasKind::Port => ("inet_service", a.content.lines().map(String::from).collect()),
-            AliasKind::Mac => ("ether_addr", a.content.lines().map(String::from).collect()),
+            // The tracer compares these texts with its own, and nft does not care.
+            AliasKind::Mac => ("ether_addr", a.content.lines().map(str::to_ascii_lowercase).collect()),
         };
         let flags = if a.kind == AliasKind::Mac { "" } else { " flags interval; auto-merge;" };
         let items = if items.is_empty() { String::new() } else { format!(" elements = {{ {} }}", items.join(", ")) };

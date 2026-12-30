@@ -1,9 +1,9 @@
 //! The packet tracer: which way one new connection takes through the rules. It does not know the rules a second time: it reads the
 //! very text that `nft::render` gives to the kernel, line by line, and asks the kernel for routes, addresses and bans.
 //! Words that it does not know are an error, never a guess: whoever adds a new kind of match to the ruleset adds it to `Walk::rule`.
-use crate::{config::{Config, Net, Settings}, nft, sys};
+use crate::{config::{Config, Net, Settings}, nft, sys, wireguard};
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, net::Ipv4Addr};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, net::Ipv4Addr};
 
 /// The first packet of a new connection, coming in. ICMP is a ping and has no ports.
 #[derive(Clone, PartialEq, Debug)]
@@ -63,9 +63,19 @@ pub struct Trace {
     /// The sender ends up among the banned.
     pub bans: bool,
     pub suricata: bool,
-    /// Rule of the translation on the way out, and the sender after it. No address: the interface has none, and the kernel drops.
+    /// Rule of the translation on the way out, and the sender after it. No address: the firewall has none, and the kernel drops.
     pub snat: Option<(String, Option<Ipv4Addr>)>,
     pub shaper: Option<String>,
+    /// It goes into a tunnel where no peer has the destination: WireGuard drops it.
+    pub nobody: bool,
+}
+
+/// The way of a packet that WireGuard drops when it comes out of the tunnel.
+pub const NO_PEER: &str = "no peer";
+
+/// `dev` is a tunnel, and none of its peers may have this address.
+fn stranger(cfg: &Config, dev: &str, ip: Ipv4Addr) -> bool {
+    cfg.wg.iter().find(|w| w.on && w.dev() == dev).is_some_and(|w| !wireguard::peers(cfg, w).any(|p| p.ips.iter().any(|n| n.has(ip))))
 }
 
 enum End { Verdict(Act), Return, Jump(String), Dnat(String), Snat(String), Masquerade, Queue }
@@ -89,6 +99,7 @@ fn number(s: &str) -> Option<u32> {
     s.strip_prefix("0x").map_or_else(|| s.parse().ok(), |hex| u32::from_str_radix(hex, 16).ok())
 }
 
+#[derive(Debug)]
 enum Is<'a> { Ip(Ipv4Addr), Num(u32), Word(&'a str) }
 
 impl Is<'_> {
@@ -109,6 +120,8 @@ impl Is<'_> {
 struct Walk<'a> {
     chains: HashMap<&'a str, Vec<&'a str>>,
     sets: HashMap<&'a str, Vec<&'a str>>,
+    /// Lists can be long, and every rule may ask the same.
+    asked: RefCell<HashMap<String, bool>>,
     world: &'a dyn World,
     p: Packet,
     oif: String,
@@ -140,7 +153,7 @@ impl<'a> Walk<'a> {
                 chains.get_mut(open).unwrap().push(line);
             }
         }
-        Walk { chains, sets, world, p, oif: String::new(), mark: 0, ct_mark: 0, label: 0, translated: false, dice: vec![], bans: false }
+        Walk { chains, sets, asked: RefCell::default(), world, p, oif: String::new(), mark: 0, ct_mark: 0, label: 0, translated: false, dice: vec![], bans: false }
     }
 
     /// `[!=] value | { values } | @set`
@@ -151,7 +164,18 @@ impl<'a> Walk<'a> {
         let any = |all: &[&str]| all.iter().try_fold(false, |hit, x| Ok::<_, String>(hit || what.one(x)?));
         let hit = match (to, &what) {
             ("@banned", Is::Ip(ip)) => self.world.banned(*ip),
-            (s, _) if s.starts_with('@') => any(self.sets.get(&s[1..]).ok_or(format!("insieme {s}"))?)?,
+            (s, _) if s.starts_with('@') => {
+                let key = format!("{s} {what:?}");
+                let known = self.asked.borrow().get(&key).copied();
+                match known {
+                    Some(hit) => hit,
+                    None => {
+                        let hit = any(self.sets.get(&s[1..]).ok_or(format!("insieme {s}"))?)?;
+                        self.asked.borrow_mut().insert(key, hit);
+                        hit
+                    }
+                }
+            }
             (s, _) if s.starts_with('{') => any(&items(s))?,
             (s, _) => what.one(s)?,
         };
@@ -273,7 +297,7 @@ impl<'a> Walk<'a> {
 pub fn trace(cfg: &Config, s: &Settings, world: &dyn World, p: &Packet) -> Result<Trace, String> {
     let text = nft::render(cfg, s, &[]);
     let mut w = Walk::new(&text, world, p.clone());
-    let mut out = Trace { dnat: None, dst: (p.dst, p.dport), way: Err(String::new()), verdict: (Act::Drop, "route".into()), dice: vec![], pass: 0, bans: false, suricata: false, snat: None, shaper: None };
+    let mut out = Trace { dnat: None, dst: (p.dst, p.dport), way: Err(String::new()), verdict: (Act::Drop, "route".into()), dice: vec![], pass: 0, bans: false, suricata: false, snat: None, shaper: None, nobody: false };
 
     w.chain("wan_in")?;
     if let Some((End::Dnat(to), id)) = w.chain("prerouting")? {
@@ -285,7 +309,7 @@ pub fn trace(cfg: &Config, s: &Settings, world: &dyn World, p: &Packet) -> Resul
         out.dst = (w.p.dst, w.p.dport);
         out.dnat = Some(id);
     }
-    out.way = world.route(&w.p, w.mark);
+    out.way = if stranger(cfg, &p.iif, p.src) { Err(NO_PEER.into()) } else { world.route(&w.p, w.mark) };
     let Ok(way) = &out.way else { return Ok(out) };
 
     w.oif = way.dev.clone().unwrap_or_default();
@@ -318,6 +342,7 @@ pub fn trace(cfg: &Config, s: &Settings, world: &dyn World, p: &Packet) -> Resul
             Some((_, id)) => Some((id, Some(p.src))),
             None => None,
         };
+        out.nobody = stranger(cfg, dev, w.p.dst);
     }
     Ok(out)
 }
@@ -380,10 +405,12 @@ impl World for Kernel {
     }
 
     fn sender(&self, dev: &str, hop: Ipv4Addr) -> Option<Ipv4Addr> {
-        let all = sys::json(&["ip", "-4", "-j", "addr", "show", "dev", dev]).ok()?;
-        let own: Vec<(Ipv4Addr, u64)> = rows(&all).flat_map(|i| rows(&i["addr_info"])).filter(|a| a["scope"] == "global" && a["secondary"] != true)
-            .filter_map(|a| Some((a["local"].as_str()?.parse().ok()?, a["prefixlen"].as_u64()?))).collect();
-        own.iter().find(|(ip, bits)| format!("{ip}/{bits}").parse::<Net>().is_ok_and(|n| n.has(hop))).or(own.first()).map(|a| a.0)
+        let all = sys::json(&["ip", "-4", "-j", "addr"]).ok()?;
+        let of = |mine: bool| rows(&all).filter(move |i| !mine || i["ifname"] == dev).flat_map(|i| rows(&i["addr_info"])).filter(|a| a["scope"] == "global" && a["secondary"] != true)
+            .filter_map(|a| Some((a["local"].as_str()?.parse().ok()?, a["prefixlen"].as_u64()?)));
+        let near = |(ip, bits): &(Ipv4Addr, u64)| format!("{ip}/{bits}").parse::<Net>().is_ok_and(|n| n.has(hop));
+        // An interface without an address borrows one from the others.
+        of(true).find(near).or_else(|| of(true).next()).or_else(|| of(false).next()).map(|a| a.0)
     }
 }
 
