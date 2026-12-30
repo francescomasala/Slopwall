@@ -162,6 +162,16 @@ says "sbagliata" 65002 10.50.0.0/16; far; sleep 12; is "another password: no rou
 says 'Segreto-{40C3}#%|?' 65002 10.50.0.0/16; far; soon "the right password" learned "10.50.0.0/16"
 hasnt "the password is not in the config, the history, the log" "$(cat "$tmp"/*.json* "$tmp/log" "$tmp/frr.log")" Segreto
 
+# A neighbour that is not next door sends no full TTL. And the default route, from the WAN and only if the row names it.
+says "" 65002 10.50.0.0/16; sed -i '/ttl-security/d' "$tmp/far/bgpd.conf"; far
+apply "$(conf "$(row)")"; sleep 12; is "without a full TTL nobody listens" "$(learned)" ""
+apply "$(conf "$(row ',"multihop":true')")"; confirm; soon "with multihop it does" learned "10.50.0.0/16"
+says "" 65002 0.0.0.0/0 9.0.0.0/8; sed -i 's/10.92.0.1/10.91.0.1/; s/10.92.0.2/10.91.0.2/' "$tmp/far/bgpd.conf"; fw ip route del default; l=$w far
+up=$(row ',"iface":"wan"' | sed 's/10.92.0.2"/10.91.0.2"/; s/10.0.0.0.8/0.0.0.0\/0/')
+apply "$(conf "$up")"; confirm; soon "a provider gives the default route" learned "default via 10.91.0.2 dev fw"
+is "and nothing else" "$(learned | cut -d' ' -f1 | xargs)" "default"; allow "and Management gets in" "$m" 10.93.0.1 22
+fw ip route add default via 10.91.0.2; l=$w; for p in "$tmp"/far/*.pid; do kill -9 -- "-$(cat "$p")" 2>/dev/null || true; rm -f "$p"; done; l=sw$run-$part-l
+
 # OSPF, on the LAN only. The neighbour also tells about what is ours.
 rm "$tmp/far/bgpd.conf"
 cage() { ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" vtysh -c "$1" 2>/dev/null; }
