@@ -17,7 +17,8 @@ The user widened the brief at 40C3, and these count as much as the rest:
 
 - `src/config.rs`: one table, `SECTIONS`, describes every field. Forms, checks, errors, the API, the MCP schema and the list of changes come from it. A new field goes there and in its typed struct.
 - `src/engine.rs`: draft, apply, confirm, roll back. `PARTS` are the modules that bring Linux to what the config says, every 15 seconds and at every apply.
-- `src/nft.rs`: the whole ruleset, one transaction. `src/net.rs`, `dns.rs`, `wireguard.rs`, `ipsec.rs`, `shaper.rs`, `syslog.rs`, `nflog.rs`: the other parts.
+- `src/nft.rs`: the whole ruleset, one transaction. `src/net.rs`, `dns.rs`, `wireguard.rs`, `ipsec.rs`, `shaper.rs`, `syslog.rs`, `nflog.rs`, `ipv6.rs` (prefix and addresses), `failover.rs` (reserve WAN): the other parts.
+- `src/notify.rs`: messages to ntfy or Matrix. `src/offsite.rs`: the encrypted copy to a WebDAV server. `src/tracer.rs`: the packet tracer. It reads the text that `nft::render` writes: a new kind of match there also goes in `Walk::rule`.
 - `src/gui.rs`: layout, menu, grids, forms. `src/pages/mod.rs`: the menu, one line per page. `src/pages/*.rs`: the pages.
 - `nix/iso.nix`: the installer image. `nix/installa.sh` is the command on it, `nix/iso-test.py` drives it in QEMU over the serial port.
 - `tests/*.sh`: one part per module, sourced by `test.sh`, all run side by side.

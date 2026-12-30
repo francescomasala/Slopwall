@@ -1,5 +1,5 @@
 //! The encrypted copy that leaves the firewall: settings, password, how to open it again.
-use crate::{audit, gui::{Ctx, Pairs, Reply, ago, get}, jobs, offsite::{self, account}, pages::{aliases::{start, working}, history::COPIED}, sys};
+use crate::{audit, gui::{Ctx, Pairs, Reply, ago, get}, jobs, offsite::{self, account}, pages::{aliases::{start, working}, history::{COPIED, SECRETS}}, sys};
 use maud::{Html, html};
 
 pub fn page(cx: &Ctx) -> Html {
@@ -53,7 +53,7 @@ pub fn page(cx: &Ctx) -> Html {
                 li { "Incolla il testo di " code { "copia.json" } " in " a href="/system/config/backup" { "Backup: Ripristina" } ", controlla cosa cambia, applica e conferma." }
                 li { "Cancella " code { "copia.json" } ": quella è in chiaro." }
             }
-            p { "Fai la prova adesso, non il giorno in cui ti serve. Su una macchina nuova vanno rifatte le chiavi private di WireGuard, la chiave dell'agente AI e questa password: non sono nella copia." }
+            p { "Fai la prova adesso, non il giorno in cui ti serve. Nella copia non ci sono " (SECRETS) ": su una macchina nuova vanno rimesse a mano." }
         }
     }
 }

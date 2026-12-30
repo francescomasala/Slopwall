@@ -220,13 +220,13 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         n @ 2..=5 => good(format!("{n} amministratori: {}. Controllate che debbano esserlo tutti ancora.", a.join(", "))),
         n => warn(format!("{n} amministratori: sono tanti, rivedete l'elenco ({}).", a.join(", "))),
     }));
-    check("5.18", "Peer VPN fermi", if !c.peers.iter().any(|p| p.on) { good("Nessun peer VPN.") } else {
+    check("5.18", "Peer WireGuard fermi", if !c.peers.iter().any(|p| p.on) { good("Nessun peer WireGuard.") } else {
         ask(&["wg", "show", "all", "latest-handshakes"]).and_then(|t| {
             let old: Vec<_> = t.lines().filter_map(|l| { let f: Vec<_> = l.split_whitespace().collect(); (now.saturating_sub(f.get(2)?.parse().ok()?) > 90 * DAY).then(|| f[1].to_string()) }).map(|key| {
                 c.json["peers"].as_array().into_iter().flatten().find(|p| p["key"] == key).and_then(|p| p["name"].as_str()).filter(|n| !n.is_empty()).map_or(key.clone(), String::from)
             }).collect();
-            if t.is_empty() { warn("Nella configurazione ci sono peer VPN, ma WireGuard non ne ha nessuno.") }
-            else if old.is_empty() { good("Tutti i peer VPN si sono collegati negli ultimi 90 giorni.") }
+            if t.is_empty() { warn("Nella configurazione ci sono dei peer, ma WireGuard non ne ha nessuno.") }
+            else if old.is_empty() { good("Tutti i peer WireGuard si sono collegati negli ultimi 90 giorni.") }
             else { warn(format!("Peer che non si collegano da 90 giorni, o dall'ultimo avvio: {}. Se non servono più, toglieteli.", old.join(", "))) }
         })
     });
@@ -331,6 +331,7 @@ const YOURS: &[&str] = &[
     "Tenere le copie altrove e provare davvero un ripristino.",
     "Malware sui dispositivi, fuga di dati, ridondanza: slopwall non li copre. Suricata riconosce solo traffico già noto e non cifrato.",
     "Se usate l'agente AI: configurazione e nomi dei dispositivi vanno a un fornitore esterno, valutatelo.",
+    "Se usate le notifiche: chi gestisce quel server legge nomi utente e indirizzi bannati.",
     "L'hardware: una macchina fuori dal supporto del produttore è un rischio da scrivere nella vostra analisi.",
 ];
 

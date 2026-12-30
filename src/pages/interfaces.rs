@@ -137,7 +137,7 @@ pub fn wan2(_cx: &Ctx) -> Html {
             h2 { "Cosa sapere prima" }
             ul {
                 li { "Le due linee non si sommano: si usa la prima finché risponde." }
-                li { "Port forward, regole WAN e WireGuard valgono su tutte e due, anche mentre la riserva aspetta. Chi si collega da fuori deve conoscere anche il secondo indirizzo." }
+                li { "Port forward, regole WAN, WireGuard e IPsec valgono su tutte e due, anche mentre la riserva aspetta. Chi si collega da fuori, e l'altra sede di un tunnel, deve conoscere anche il secondo indirizzo." }
                 li { "Le traduzioni con un IP virtuale valgono solo sulla prima WAN. Dalla riserva si esce con il suo indirizzo." }
                 li { "La riserva è solo IPv4: " a href="/interfaces/ipv6" { "IPv6" } " esce soltanto dalla prima WAN." }
                 li { "Da spenta, la sua porta è chiusa come quella di una scheda sconosciuta." }
@@ -177,8 +177,8 @@ pub fn ipv6(cx: &Ctx) -> Html {
             h2 { "Cosa vale e cosa no" }
             ul {
                 li { "Le regole senza indirizzi, la regola finale, il caos, gli orari e il registro valgono anche per IPv6. Una regola che fa passare un IPv4 vale solo per IPv4." }
-                li { b { "Da Internet in IPv6 non entra niente" } ", nemmeno con una regola WAN, un port forward o WireGuard: quelli restano in IPv4. Passano le risposte e i messaggi ICMPv6 senza cui IPv6 non funziona. Il firewall risponde al ping." }
-                li { "Le reti interne in IPv6 non si parlano mai tra loro. Management e WireGuard restano in IPv4." }
+                li { b { "Da Internet in IPv6 non entra niente" } ", nemmeno con una regola WAN, un port forward o una VPN: quelli restano in IPv4. Passano le risposte e i messaggi ICMPv6 senza cui IPv6 non funziona. Il firewall risponde al ping." }
+                li { "Le reti interne in IPv6 non si parlano mai tra loro. Management, WireGuard e IPsec restano in IPv4." }
                 li { "Porte trappola, scansioni e ban ci sono anche in IPv6. Il ban vale per tutta la rete /64 di chi bussa, perché cambiare indirizzo lì dentro non costa niente. «Mai bannati» riconosce solo IPv4 e MAC." }
                 li { "Suricata, se è accesa, guarda anche IPv6 e conosce le reti di questa pagina." }
                 li { "Le blocklist del DNS valgono anche per gli indirizzi IPv6. Il firewall continua a fare le sue domande ai server DNS in IPv4." }

@@ -20,7 +20,7 @@ Le funzioni sono quelle, i posti no. Questa tabella dice dove cercare. «Manca»
 |---|---|
 | Home, Device Dashboard | **Lobby: Cruscotto** |
 | Home, Interface Status e Traffic Status | **Monitoraggio: Dal vivo** |
-| Home, VPN Summary | **Monitoraggio: Dal vivo**, riquadro delle sessioni |
+| Home, VPN Summary | **Monitoraggio: Dal vivo**, riquadri «Sessioni WireGuard» e «Tunnel IPsec» |
 | Latest Syslog Messages, Real-Time Log Viewer | **Monitoraggio: Tutti i registri** |
 | Create Rule dal registro | **Monitoraggio: Tutti i registri**, pulsante «Crea regola» |
 | Access Rules | **Firewall: Regole** |
@@ -33,7 +33,7 @@ Le funzioni sono quelle, i posti no. Questa tabella dice dove cercare. «Manca»
 | Network Objects e Object Groups | **Firewall: Alias**, tipo «Host e reti». Un alias non può contenerne un altro |
 | Service Objects | **Firewall: Alias**, tipo «Porte» |
 | Time Ranges | **Firewall: Orari** |
-| Where Used | Colonna «Dove è usato» in alias, categorie, orari e reti |
+| Where Used | Colonna «Dove è usato» in alias, categorie, orari, tubi, reti, istanze WireGuard e tunnel IPsec |
 | Threat Detection | **Servizi: Rilevamento intrusioni** |
 | Service Policy Rules, limiti di banda | **Firewall: Shaper: Tubi** e **Firewall: Shaper: Regole** |
 | Service Policy Rules, ispezione dei protocolli | Manca. **Servizi: Suricata: Amministrazione** confronta il traffico con delle firme, che è un'altra cosa |
@@ -90,7 +90,7 @@ Tutto quello che si muove, senza saltare da una pagina all'altra.
 
 ### Monitoraggio: Dal vivo
 
-Processore, memoria, interfacce con indirizzo, link e kbit al secondo, connessioni aperte e nuove al secondo, sessioni WireGuard e ultimi messaggi.
+Processore, memoria, interfacce con indirizzo, link e kbit al secondo, connessioni aperte e nuove al secondo, sessioni WireGuard, tunnel IPsec se ce n'è uno acceso e ultimi messaggi.
 
 1. La rete è lenta: guarda se il processore è al massimo e quale interfaccia è piena.
 2. Un'interfaccia dice «Scollegata»: controlla cavo e switch prima delle regole.
@@ -164,7 +164,7 @@ Scarica la configurazione confermata, o ne riporta una nella bozza.
 2. Per ripristinare, incolla il file e premi **Riporta in bozza**.
 3. Leggi che cosa cambia, applica e conferma.
 
-La copia non contiene le chiavi private di WireGuard né la chiave dell'agente: su una macchina nuova vanno rifatte. Contiene invece nomi e indirizzi della tua rete.
+La copia non contiene le chiavi private di WireGuard, quelle precondivise di IPsec, la chiave dell'agente, i token delle notifiche e la password della copia esterna: su una macchina nuova vanno rimesse a mano. Contiene invece nomi e indirizzi della tua rete.
 
 ### Sistema: Configurazione: Copia esterna
 
@@ -550,11 +550,11 @@ Dice che strada farebbe un pacchetto e chi lo fermerebbe: port forward, rotta, r
 2. Scegli se provare le regole in funzione o la bozza, prima ancora di applicarla.
 3. Leggi le tappe: ognuna dice il motivo e porta alla riga che ha deciso.
 
-Vale per le connessioni nuove: quelle già aperte seguono la loro strada. Con il caos acceso la risposta può essere «Dipende dal dado». Che cosa farebbe Suricata non si può sapere prima.
+Vale per le connessioni nuove, solo in IPv4: quelle già aperte seguono la loro strada. Con il caos acceso la risposta può essere «Dipende dal dado». Che cosa farebbe Suricata non si può sapere prima.
 
 ## VPN
 
-I collegamenti cifrati con telefoni, portatili e altre sedi. Qui c'è WireGuard.
+I collegamenti cifrati con telefoni, portatili e altre sedi. WireGuard va bene per tutti e tre, IPsec serve quando l'altra sede ha un apparato che parla solo quello.
 
 ### VPN: WireGuard: Istanze
 

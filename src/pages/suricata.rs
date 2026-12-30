@@ -68,7 +68,7 @@ pub fn admin(cx: &Ctx) -> Html {
         section.box {
             h2 { "Prima di accenderlo" }
             p.warn { b { "Con tutte le raccolte vuole circa 3 GB di RAM, e fino a 4,3 per qualche minuto quando le aggiorna. " } "Se la RAM non basta il kernel ferma Suricata: il firewall resta su, ma senza ispezione. Su una CPU vecchia può non stare al passo: allora parte del traffico passa senza ispezione, e questa pagina lo dice." }
-            p.hint { "Suricata legge traffico ostile, e per farlo ha bisogno di un permesso con cui chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi di WireGuard. Per questo gira senza essere root, chiusa in una cartella sua: è una porta in più, accendila se ti serve." }
+            p.hint { "Suricata legge traffico ostile, e per farlo ha bisogno di un permesso con cui chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi delle VPN in uso. Per questo gira senza essere root, chiusa in una cartella sua: è una porta in più, accendila se ti serve." }
             h3 { "Cosa può fare" }
             ul {
                 li { "Confronta il traffico con le regole delle " a href="/services/suricata/rulesets" { "raccolte" } " e con le " a href="/services/suricata/sigs" { "tue" } ", e scrive un " a href="/services/suricata/alerts" { "avviso" } " per ogni corrispondenza." }
@@ -77,7 +77,7 @@ pub fn admin(cx: &Ctx) -> Html {
             h3 { "Cosa non può fare" }
             ul {
                 li { "Aprire qualcosa. Vede solo il traffico che le regole del firewall fanno già passare, e può solo scartarlo." }
-                li { "Leggere il traffico cifrato, cioè quasi tutto. Di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro. Dentro le VPN che attraversano il firewall non vede niente. Il traffico dei client WireGuard di slopwall invece lo vede in chiaro, anche quello verso Internet." }
+                li { "Leggere il traffico cifrato, cioè quasi tutto. Di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro. Dentro le VPN che attraversano il firewall non vede niente. Il traffico dei client WireGuard di slopwall invece lo vede in chiaro, anche quello verso Internet. Quello dei tunnel IPsec solo se guarda anche tra le reti interne." }
                 li { "Riconoscere quello che nessuna regola descrive. Zero avvisi non vuol dire zero problemi." }
                 li { "Fermare la rete quando non gira: il traffico passa senza ispezione. Se si blocca, dopo mezzo minuto slopwall la ferma. Le regole del firewall valgono comunque." }
                 li { "Stare dietro a qualunque velocità. Quando non ce la fa il traffico in più passa senza ispezione, anche in modalità IPS." }

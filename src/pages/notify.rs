@@ -45,7 +45,7 @@ pub fn page(cx: &Ctx) -> Html {
                 li { b { "Regole applicate: " } "il nome utente di chi ha applicato, non cosa è cambiato." }
                 li { b { "Regole non confermate: " } "che sono tornate quelle di prima." }
                 li { b { "Indirizzi bannati: " } "gli indirizzi IP, al massimo cinque per volta e poi il numero." }
-                li { b { "WAN persa e tornata: " } "si legge quando torna, a meno che il server sia in casa. Guarda il cavo e l'indirizzo: se il provider si ferma dietro il suo router, non se ne accorge." }
+                li { b { "WAN persa e tornata: " } "si legge quando torna, a meno che il server sia in casa o ci sia una " a href="/interfaces/wan2" { "WAN di riserva" } ", da cui può uscire. Guarda il cavo e l'indirizzo della prima WAN: se il provider si ferma dietro il suo router, non se ne accorge." }
             }
             p { "Nomi dei dispositivi, righe di log e configurazione non partono mai. Chi gestisce il server legge i messaggi e vede il tuo indirizzo pubblico. In una stanza Matrix cifrata arrivano in chiaro." }
             p.warn { b { "Su un server ntfy pubblico il nome dell'argomento è la password: " } "chi lo indovina legge tutto e può scriverti messaggi falsi. Il nome sta nella configurazione, quindi lo vede anche l'agente AI. Con un indirizzo http:// messaggi e token viaggiano in chiaro." }

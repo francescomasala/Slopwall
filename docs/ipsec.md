@@ -83,6 +83,7 @@ L'ultima è per gli ASA vecchi che non sanno fare altro. Il gruppo 5 è sotto gl
 
 - Sulla WAN si aprono UDP 500, UDP 4500 ed ESP, solo per l'indirizzo dell'altra sede e solo se la riga è accesa. Se l'altra sede ha un nome, slopwall lo cerca nel DNS ogni minuto, e se l'indirizzo cambia ripartono tutti i tunnel.
 - L'altra sede non riceve DNS, DHCP o Internet, e una regola fluttuante che fa passare non la riguarda. Vale solo quello che dice una riga con il nome del tunnel. Senza righe il firewall le risponde al ping e basta. Management è fuori portata da tutte e due le parti.
+- Con la WAN di riserva in uso il tunnel riparte da lì, con un altro indirizzo pubblico: l'altra sede deve accettare anche quello, o un'identità scritta a mano uguale sulle due linee. Questo passaggio non l'abbiamo provato.
 - Nel tunnel non c'è NAT. Se il tunnel non c'è, i pacchetti per l'altra sede vengono scartati: non escono in chiaro.
 - **Caos**: tra le due sedi non tira i dadi. Se con una regola fai uscire l'altra sede su Internet da qui, può solo scartare, mai aprire.
 - **Shaper**: i tubi valgono per il traffico verso Internet. Quello del tunnel va a piena velocità e può occupare la WAN.
