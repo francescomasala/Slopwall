@@ -61,7 +61,7 @@ table inet probe {
   chain other { type filter hook prerouting priority -500; iifname "wgt$$" add @tunnel { ip id } drop; }
   chain pre { type filter hook prerouting priority -500; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa", "xf-torino" } jump ours; }
   # The kernel of this machine talks too, and that would move the counters. Ours have a class of their own.
-  chain ours { ip dscp != 10 drop; add @seen { ip id }; }
+  chain ours { meta nfproto ipv6 drop; ip dscp != 10 drop; add @seen { ip id }; }
   chain in { type filter hook input priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa", "xf-torino" } add @here { ip id . ip saddr . ip daddr } jump ports; }
   chain post { type filter hook postrouting priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa", "xf-torino" } add @out { ip id . oifname . ip saddr . ip daddr } jump ports; }
   chain ports { meta l4proto { tcp, udp } add @port { ip id . th dport }; }

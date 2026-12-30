@@ -28,7 +28,7 @@ for n in "$w" "$v"; do for ip in 10.91.0.1 10.94.0.1; do deny "boot: $ip is shut
 ip -n "$f" route add default via 10.91.0.2 dev fw
 gui
 is "everything on: no problems" "$(api state | jq -c .problems)" "[]"
-state() { fw ip -br addr | sort; fw ip rule; fw ip route show table all | sort; fw nft -s -t list table inet slopwall | sed 's/# count.*//'; fw tc qdisc show | sed 's/ direct_packets.*//' | sort; cat "$tmp/ipsec/swanctl.conf" "$tmp/ipsec/strongswan.conf"; }
+state() { fw ip -br addr | sort; fw ip rule; fw ip route show table all | sort; fw nft -s -t list table inet slopwall | sed 's/# count.*//'; fw tc qdisc show | sed 's/fq_codel [0-9a-f]*:/fq_codel/; s/ direct_packets.*//' | sort; cat "$tmp/ipsec/swanctl.conf" "$tmp/ipsec/strongswan.conf"; }
 before=$(state)
 same() { local now; now=$(state); if [ "$now" = "$before" ]; then ok "$1"; else diff <(echo "$before") <(echo "$now") || true; bad "$1"; fi; }
 has "strongSwan listens on both lines" "$(cat "$tmp/ipsec/strongswan.conf")" "interfaces_use = fw,fv"
