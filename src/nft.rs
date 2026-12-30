@@ -283,7 +283,12 @@ static LOADED: Mutex<Option<String>> = Mutex::new(None);
 
 /// Our rules in the kernel, without counters and without what is in the sets.
 fn print() -> Option<String> {
-    sys::run(&["nft", "-s", "-t", "list", "table", "inet", "slopwall"]).ok()
+    sys::run(&["nft", "-s", "-t", "list", "table", "inet", "slopwall"]).ok().map(|t| uncounted(&t))
+}
+
+/// nft 1.1 writes how full a set is, so every stranger who knocks would look like somebody who changed the rules.
+fn uncounted(text: &str) -> String {
+    text.lines().map(|l| l.split("# count ").next().unwrap_or(l).trim_end()).collect::<Vec<_>>().join("\n")
 }
 
 /// Whether the rules in the kernel are still the ones that we loaded.
@@ -316,6 +321,12 @@ pub fn elements(set: &str) -> Vec<(Value, u64)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_set_that_fills_up_is_not_another_ruleset() {
+        assert_eq!(uncounted("set banned {\n\t\tsize 65536\t# count 2\n}"), uncounted("set banned {\n\t\tsize 65536\n}"));
+        assert_ne!(uncounted("counter drop"), uncounted("counter accept"));
+    }
 
     #[test]
     fn schedules_can_pass_midnight() {
