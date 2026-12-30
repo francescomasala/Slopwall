@@ -345,15 +345,16 @@ const PROGRAM: Program = Program { unit: UNIT, name: "strongSwan", tool: "swanct
 impl Program {
     /// The unit runs with these files, or does not run.
     pub fn run(&self, on: bool, files: &[(&str, &str)]) -> Result<(), String> {
-        let dir = (self.dir)();
+        let (dir, mut changed) = ((self.dir)(), false);
         if on {
             for (name, text) in files {
                 if fs::read(dir.join(name)).ok().as_deref() != Some(text.as_bytes()) {
                     private(&dir.join(name), text)?;
+                    changed = true;
                 }
             }
         }
-        let done = self.switch(on, files);
+        let done = self.switch(on, changed, files);
         // Not before: what the unit does at its end may still need them.
         if !on {
             files.iter().for_each(|f| { let _ = fs::remove_file(dir.join(f.0)); });
@@ -361,7 +362,11 @@ impl Program {
         done
     }
 
-    fn switch(&self, on: bool, files: &[(&str, &str)]) -> Result<(), String> {
+    fn stuck(&self) -> String {
+        format!("{} non parte: il motivo è in Sistema: File di log: Generale, servizio {}", self.name, self.unit.trim_end_matches(".service"))
+    }
+
+    fn switch(&self, on: bool, changed: bool, files: &[(&str, &str)]) -> Result<(), String> {
         let dir = (self.dir)();
         let state = match sys::run(&["systemctl", "show", "--property=ActiveState", "--value", self.unit]) {
             Ok(s) => s.trim().to_string(),
@@ -372,6 +377,10 @@ impl Program {
         if !on {
             return if ["inactive", "failed"].contains(&&*state) { Ok(()) } else { sys::run(&["systemctl", "stop", self.unit]).map(drop) };
         }
+        // systemd is trying by itself, with these files. Waiting for it each time would hold the engine, and with it every page and the rollback.
+        if state == "activating" && !changed {
+            return Err(self.stuck());
+        }
         // What it was started with: after a crash the files may be newer than what runs.
         let (print, started) = (sha256(files.iter().map(|f| f.1).collect::<String>().as_bytes()), dir.join("started"));
         if state != "active" || fs::read_to_string(&started).ok().as_ref() != Some(&print) {
@@ -379,7 +388,7 @@ impl Program {
                 return Err(format!("{} non è installato", self.name));
             }
             // shortcut: a change to one row restarts all the tunnels or sessions, a second or two; reload only what changed when somebody has many
-            sys::run(&["systemctl", "restart", self.unit]).map_err(|_| format!("{} non parte: il motivo è in Sistema: File di log: Generale, servizio {}", self.name, self.unit.trim_end_matches(".service")))?;
+            sys::run(&["systemctl", "restart", self.unit]).map_err(|_| self.stuck())?;
             private(&started, &print)?;
         }
         Ok(())

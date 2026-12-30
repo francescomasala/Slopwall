@@ -2,7 +2,7 @@
 //! and no filter lets through what would cover, replace or split a network of ours. A learned route opens nothing: the rules decide.
 use crate::{config::{BgpPeer, Config, Net, OspfIface, Settings}, engine::state_dir, ipsec::{self, Program, private}, sys};
 use serde_json::{Value, json};
-use std::{collections::{BTreeMap, BTreeSet}, env, fs, net::Ipv4Addr, os::unix::net::UnixDatagram, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex, thread, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, BTreeSet}, env, fs, net::Ipv4Addr, os::unix::net::UnixDatagram, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Mutex, mpsc::channel}, thread, time::{Duration, Instant}};
 
 const PROGRAM: Program = Program { unit: "slopwall-routing.service", name: "FRR", tool: "vtysh", dir };
 /// The sockets of FRR, as seen from outside its unit.
@@ -12,6 +12,8 @@ const OSPF: &str = "Routing: OSPF";
 const ALL: Net = Net(Ipv4Addr::UNSPECIFIED, 0);
 /// In the kernel the routes of FRR have these protocols: BGP, OSPF, zebra itself.
 const PROTOS: [&str; 3] = ["186", "188", "11"];
+/// Those that `ip` calls them by, where it knows them.
+const NAMES: [&str; 3] = ["bgp", "ospf", "zebra"];
 
 fn dir() -> PathBuf {
     state_dir().join("routing")
@@ -55,6 +57,8 @@ pub fn check(cfg: &Config) -> Result<(), String> {
         Some((net, (other, whose))) => Err(format!("{at}: {net} non si può accettare, sta in {other}, {whose}")),
         None => Ok(()),
     };
+    // Two halves of the Internet are a default route too, without what is asked of one.
+    let wide = |at: &str, nets: &[Net]| nets.iter().find(|n| (1..8).contains(&n.1)).map_or(Ok(()), |n| Err(format!("{at}: {n} è troppo larga, le reti accettate partono da /8. Per la rotta predefinita si scrive 0.0.0.0/0")));
     let reserved = |n: u32| n == 23456 || n == 65535;
     if cfg.bgp.asn.is_some_and(reserved) {
         return Err("Routing: BGP: Generale: 23456 e 65535 sono riservati, serve un altro numero di AS".into());
@@ -84,11 +88,13 @@ pub fn check(cfg: &Config) -> Result<(), String> {
         if let Some(n) = p.announce.iter().find(|n| !cfg.bgp.announce.contains(n)) {
             return Err(format!("{at}: {n} non è tra le reti da annunciare di Routing: BGP: Generale"));
         }
+        wide(&at, &p.accept)?;
         accepted(&at, &p.accept)?;
     }
     if cfg.ospf.accept.contains(&ALL) {
         return Err(format!("{OSPF}: Generale: la rotta predefinita da OSPF non si prende. Con BGP si può, da un vicino sulla WAN"));
     }
+    wide(&format!("{OSPF}: Generale"), &cfg.ospf.accept)?;
     accepted(&format!("{OSPF}: Generale"), &cfg.ospf.accept)?;
     let mut seen = BTreeSet::new();
     match cfg.ospf_ifaces.iter().filter(|i| i.on).find(|i| !seen.insert(&*i.iface)) {
@@ -102,6 +108,13 @@ pub fn doors(cfg: &Config, s: &Settings) -> String {
     let bgp = peers(cfg).filter_map(|p| Some(format!("    iifname \"{}\" ip saddr {} tcp dport 179 counter accept comment \"bgp\"\n", cfg.dev(s, &p.iface)?, p.addr)));
     let ospf = ifaces(cfg).filter(|i| !i.passive).filter_map(|i| Some(format!("    iifname \"{}\" meta l4proto 89 counter accept comment \"ospf\"\n", cfg.dev(s, &i.iface)?)));
     bgp.chain(ospf).collect()
+}
+
+/// We knock too, and the answers come in whatever the doors say. When the cable of a neighbour is out the default route would lead us
+/// to a stranger with the same address.
+pub fn knock(cfg: &Config, s: &Settings) -> String {
+    let lines: String = peers(cfg).filter_map(|p| Some(format!("    oifname != \"{}\" ip daddr {} tcp dport 179 drop\n", cfg.dev(s, &p.iface)?, p.addr))).collect();
+    if lines.is_empty() { lines } else { format!("  chain bgp_out {{\n    type filter hook output priority filter;\n{lines}  }}\n") }
 }
 
 // ---------------------------------------------------------------- what FRR reads
@@ -216,16 +229,27 @@ fn rows(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 
-/// The networks this machine is in now. LAN and Management count also while their card is away: when it comes back they must find nobody in their place.
+/// The networks this machine is in now, and those that the platform has a route to: whoever manages us may be behind another router.
+/// LAN and Management count also while their card is away: when it comes back they must find nobody in their place.
 fn here(s: &Settings) -> Result<BTreeSet<Net>, String> {
-    let now = sys::json(&["ip", "-j", "-4", "addr"])?;
-    let mut nets: BTreeMap<String, Vec<String>> = rows(&now).filter_map(|l| Some((l["ifname"].as_str()?.to_string(), rows(&l["addr_info"]).map(|a| format!("{}/{}", a["local"].as_str().unwrap_or_default(), a["prefixlen"])).collect()))).collect();
+    let mut nets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for l in rows(&sys::json(&["ip", "-j", "-4", "addr"])?) {
+        nets.insert(l["ifname"].as_str().unwrap_or_default().into(), rows(&l["addr_info"]).map(|a| format!("{}/{}", a["local"].as_str().unwrap_or_default(), a["prefixlen"])).collect());
+    }
+    for r in rows(&sys::json(&["ip", "-j", "-4", "route"])?).filter(|r| !r["protocol"].as_str().is_some_and(|p| PROTOS.contains(&p) || NAMES.contains(&p))) {
+        // Without its address a card has no routes: it is away.
+        let dev = nets.entry(r["dev"].as_str().unwrap_or_default().into()).or_default();
+        if let Some(to) = r["dst"].as_str().filter(|d| *d != "default") { dev.insert(to.into()); }
+    }
     let file = dir().join("known");
-    let old: BTreeMap<String, Vec<String>> = fs::read(&file).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    let old: BTreeMap<String, BTreeSet<String>> = fs::read(&file).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
     let mut known = BTreeMap::new();
     for dev in [&*s.mgmt, &*s.lan] {
-        if nets.get(dev).is_none_or(Vec::is_empty) && let Some(was) = old.get(dev) { nets.insert(dev.into(), was.clone()); }
+        if nets.get(dev).is_none_or(BTreeSet::is_empty) && let Some(was) = old.get(dev) { nets.insert(dev.into(), was.clone()); }
         known.insert(dev.to_string(), nets.get(dev).cloned().unwrap_or_default());
+    }
+    if known[&*s.mgmt].is_empty() {
+        return Err("Management non ha mai avuto un indirizzo, quindi non si sa quale rete difendere dai vicini: collega il cavo, poi si parte da soli".into());
     }
     if known != old { private(&file, &json!(known).to_string())? }
     Ok(nets.values().flatten().filter_map(|n| n.parse().ok()).collect())
@@ -323,10 +347,20 @@ fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String>
     if let Some(to) = env::var_os("NOTIFY_SOCKET") {
         UnixDatagram::unbound().and_then(|s| s.send_to(b"READY=1", to)).map_err(|e| format!("systemd: {e}"))?;
     }
+    // One that hangs is as good as dead: its routes would stay after the neighbour is gone.
+    let (hung, silent) = channel();
+    for name in all.iter().map(|a| a.0).filter(|n| *n != "mgmtd") {
+        let hung = hung.clone();
+        thread::spawn(move || {
+            while sys::run(&["vtysh", "-d", name, "-c", "show version"]).is_ok() { thread::sleep(Duration::from_secs(10)) }
+            let _ = hung.send(name);
+        });
+    }
     loop {
         for (name, child) in all.iter_mut() {
             if let Some(how) = child.try_wait().map_err(|e| e.to_string())? { return Err(format!("{name} si è fermato: {how}")) }
         }
+        if let Ok(name) = silent.try_recv() { return Err(format!("{name} non risponde più")) }
         thread::sleep(Duration::from_millis(200));
     }
 }
@@ -421,11 +455,13 @@ static DOWN: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 /// Neighbours that have been away for a minute: a restart is no news.
 pub fn trouble(cfg: &Config, s: &Settings) -> Vec<String> {
     let mut down = vec![];
-    if peers(cfg).next().is_some() && let Ok(now) = bgp() {
-        down.extend(peers(cfg).filter(|p| now[p.addr.to_string()]["bgpState"] != "Established").map(|p| format!("Il vicino BGP «{}» non è collegato: le sue rotte non ci sono", p.name)));
+    // The program that does not answer is news as well.
+    let mute = |e: String| format!("Routing: FRR non risponde: {e}");
+    if peers(cfg).next().is_some() {
+        match bgp() { Err(e) => down.push(mute(e)), Ok(now) => down.extend(peers(cfg).filter(|p| now[p.addr.to_string()]["bgpState"] != "Established").map(|p| format!("Il vicino BGP «{}» non è collegato: le sue rotte non ci sono", p.name))) }
     }
-    if ifaces(cfg).any(|i| !i.passive) && let Ok(now) = ospf() {
-        down.extend(ifaces(cfg).filter(|i| !i.passive && !cfg.dev(s, &i.iface).is_some_and(|d| now.iter().any(|n| n[1] == d))).map(|i| format!("OSPF non vede nessun router su «{}». Se è giusto così, rendila passiva", i.iface)));
+    if ifaces(cfg).any(|i| !i.passive) {
+        match ospf() { Err(e) => down.push(mute(e)), Ok(now) => down.extend(ifaces(cfg).filter(|i| !i.passive && !cfg.dev(s, &i.iface).is_some_and(|d| now.iter().any(|n| n[1] == d))).map(|i| format!("OSPF non vede nessun router su «{}». Se è giusto così, rendila passiva", i.iface))) }
     }
     let mut since = DOWN.lock().unwrap();
     since.retain(|k, _| down.contains(k));
@@ -476,7 +512,7 @@ mod tests {
         assert!(cfg(json!({})).is_ok());
         for bad in [json!({"bgp": {}}), json!({"bgp": {"asn": 23456}}), json!({"bgp": {"asn": 65001}}), json!({"peer": {"asn": ""}}), json!({"peer": {"asn": 0}}), json!({"peer": {"accept": "10.9.0.0/24"}}), json!({"peer": {"accept": "10.9.0.128/25"}}),
             json!({"peer": {"accept": "10.92.0.7"}}), json!({"peer": {"accept": "0.0.0.0/0"}}), json!({"peer": {"accept": "0.0.0.0/0", "iface": "wan"}, "wan2": {"on": true, "iface": "x"}}), json!({"peer": {"password": "parola"}}), json!({"peer": {"addr": "224.0.0.5"}}),
-            json!({"peer": {"iface": "mgmt"}}), json!({"peer": {"accept": "224.0.0.0/8"}}), json!({"routes": [{"net": "10.40.0.0/16", "via": "10.92.0.3"}], "peer": {"accept": "10.40.1.0/24"}}), json!({"ospf": {"accept": "0.0.0.0/0"}}),
+            json!({"peer": {"iface": "mgmt"}}), json!({"peer": {"accept": "224.0.0.0/8"}}), json!({"routes": [{"net": "10.40.0.0/16", "via": "10.92.0.3"}], "peer": {"accept": "10.40.1.0/24"}}), json!({"ospf": {"accept": "0.0.0.0/0"}}), json!({"peer": {"accept": "128.0.0.0/1"}}), json!({"ospf": {"accept": "64.0.0.0/7"}}),
             json!({"ospf_ifaces": [{"iface": "lan"}, {"iface": "lan", "area": 1}]}), json!({"ospf_ifaces": [{"iface": "mgmt"}]}), json!({"ospf_ifaces": [{"key": "parola"}]})] {
             assert!(cfg(bad.clone()).is_err(), "{bad}");
         }
@@ -496,8 +532,9 @@ mod tests {
         }
         assert!(!text.contains("interface w"));
         assert_eq!(doors(&c, &s), "    iifname \"l\" ip saddr 10.92.0.2 tcp dport 179 counter accept comment \"bgp\"\n    iifname \"l\" meta l4proto 89 counter accept comment \"ospf\"\n");
+        assert_eq!(knock(&c, &s).lines().nth(2), Some("    oifname != \"l\" ip daddr 10.92.0.2 tcp dport 179 drop"));
         let off = cfg(json!({"routing": {"on": false}, "ospf_ifaces": [{}]})).unwrap();
-        assert!(doors(&off, &s).is_empty() && sessions(&off, &s, &BTreeSet::new(), &|_, _| Ok(String::new())).0.is_empty());
+        assert!(doors(&off, &s).is_empty() && knock(&off, &s).is_empty() && sessions(&off, &s, &BTreeSet::new(), &|_, _| Ok(String::new())).0.is_empty());
         // The key is not here: that neighbour stays out, and the reason is said.
         let c = cfg(json!({"peer": {"password": "psk-0123456789abcdef0123456789abcdef"}})).unwrap();
         let (text, wrong) = sessions(&c, &s, &BTreeSet::new(), &|_, _| Err("manca".into()));

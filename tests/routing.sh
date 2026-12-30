@@ -25,12 +25,13 @@ code "$U$N?edit=0" >/dev/null; seen=$(grep -o 'name="seen" value="[^"]*' "$tmp/o
 is "the password can be taken away" "$(post $N do=row-save "${form[@]/row=new/row=0}" "password-kept=$psk" password-drop=on "seen=$seen")" 303
 is "and then there is none" "$(api state | jq -r '.draft.bgp_peers[0].password')" ""
 refused "a network of ours cannot be accepted" "$(conf "$(row | sed 's/10.0.0.0.8/10.92.0.0\/25/')")" "non si può accettare"
+refused "nor half of the Internet" "$(conf "$(row | sed 's/10.0.0.0.8/128.0.0.0\/1/')")" "troppo larga"
 refused "the default route from the LAN is refused" "$(conf "$(row | sed 's/10.0.0.0.8/0.0.0.0\/0/')")" "solo da un vicino sulla WAN"
 refused "and with the reserve WAN from the WAN too" "$(conf "$(row ',"iface":"wan"' | sed 's/10.0.0.0.8/0.0.0.0\/0/')" ',"wan2":{"on":true,"iface":"fv"}')" "WAN di riserva"
 refused "a network that is not ours to announce" "$(conf "$(row | sed 's/"announce":"[^"]*"/"announce":"8.8.8.0\/24"/')")" "non è tra le reti da annunciare"
 
 apply "$(conf "$(row)")"; r=$(rules)
-is "one door, for one address on one interface" "$(grep -c 'dport 179' <<<"$r") $(grep -c 'iifname "fl" ip saddr 10.92.0.2 tcp dport 179 .*accept' <<<"$r")" "1 1"
+is "one door, for one address on one interface" "$(grep -c 'dport 179 .*accept' <<<"$r") $(grep -c 'iifname "fl" ip saddr 10.92.0.2 tcp dport 179 .*accept' <<<"$r")" "1 1"
 is "only root reads the files" "$(cd "$tmp"; stat -c %a routing routing/filters.conf routing/sessions.conf | xargs)" "700 600 600"
 hasnt "OSPF stays shut" "$r" "ospf"
 door() { fw nft list chain inet slopwall input | grep '"bgp"' | grep -o 'packets [0-9]*'; }
@@ -43,6 +44,9 @@ is "nobody went through the door" "$(door)" "packets 0"
 if knock "$l" 10.92.0.1 10.92.0.2; then ok "the neighbour does"; else bad "the neighbour does not reach BGP"; fi
 code "$U/firewall/diag/tracer?iface=lan&proto=tcp&src=10.92.0.2&sport=1&dst=10.92.0.1&dport=179" >/dev/null; has "the tracer knows the door" "$(cat "$tmp/out")" "vicino BGP"
 kill "$door179"
+listen "$w" 179; ip -n "$w" addr add 10.92.0.2/32 dev lo; fw ip route add 10.92.0.2 via 10.91.0.2; sleep 0.3
+allow "a stranger on the WAN with the address of the neighbour" "$f" 10.92.0.2 80; if knock "$f" 10.92.0.2; then bad "slopwall looks for its neighbour there"; else ok "slopwall does not look for its neighbour there"; fi
+fw ip route del 10.92.0.2; ip -n "$w" addr del 10.92.0.2/32 dev lo
 confirm
 
 if ! [ -x "$FRR/bgpd" ] || ! command -v vtysh capsh >/dev/null; then echo "skip $part: NO REAL SESSION, FRR is not installed"; return; fi
@@ -63,7 +67,7 @@ cat > "$tmp/bin/systemctl" <<'SH'
 [[ $* == *slopwall-routing* ]] || { [ "$1" != show ] || echo inactive; exit 0; }
 pid=$(cat "$tmp/frr.pid" 2>/dev/null); alive() { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 case $1 in
-  show) if alive; then echo active; else echo inactive; fi ;;
+  show) if [ -e "$tmp/activating" ]; then echo activating; elif alive; then echo active; else echo inactive; fi ;;
   restart|stop)
     if [ -n "$pid" ]; then kill -- "-$pid" 2>/dev/null; for _ in $(seq 100); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.05; done; kill -9 -- "-$pid" 2>/dev/null; fi
     rm -f "$tmp/frr.pid"; "$bin" routing flush; [ "$1" = restart ] || exit 0
@@ -99,11 +103,14 @@ learned() { fw ip route show proto 186; fw ip route show proto 188; }
 heard() { ip -n "$l" route show proto 186; ip -n "$l" route show proto 188; }
 live() { code $U/live/routing >/dev/null; cat "$tmp/out"; }
 echo '{"chaos":0}' > "$tmp/config.json"; gui
-fw ip route add default via 10.91.0.2; fw ip route add 10.66.0.0/16 via 10.92.0.2 # those of the platform
+says "" 65002 10.93.0.0/25 10.50.0.0/16; far; ip -n "$f" addr flush dev fm
+is "Management never had an address: nobody is heard" "$(code "${J[@]}" -d "$(conf "$(row)")" $U/api/apply)" 400; has "and it says why" "$(cat "$tmp/out")" "Management non ha mai avuto un indirizzo"
+ip -n "$f" addr add 10.93.0.1/24 dev fm; apply '{"chaos":0,"routing":{"on":false}}'; confirm
+fw ip route add default via 10.91.0.2; fw ip route add 10.66.0.0/16 via 10.92.0.2; fw ip route add 10.67.0.0/16 via 10.93.0.2 # those of the platform
 before=$(kernel; fw ip rule); forwarding=$(fw sysctl -n net.ipv4.ip_forward)
 ip -n "$l" addr add 10.50.0.1/32 dev lo; ip -n "$l" addr del 10.92.0.9/24 dev e0
 
-says "" 65002 10.50.0.0/16 10.51.3.0/24 0.0.0.0/0 0.0.0.0/1 10.93.0.0/24 10.93.0.0/25 10.93.0.2/32 10.92.0.0/25 10.92.0.7/32 10.92.0.0/23 10.91.0.0/25 10.0.0.0/8 10.66.0.0/16 99.0.0.0/8 10.44.0.0/16 10.44.7.0/24
+says "" 65002 10.50.0.0/16 10.51.3.0/24 0.0.0.0/0 0.0.0.0/1 10.93.0.0/24 10.93.0.0/25 10.93.0.2/32 10.92.0.0/25 10.92.0.7/32 10.92.0.0/23 10.91.0.0/25 10.0.0.0/8 10.66.0.0/16 10.66.7.0/24 10.67.0.0/24 99.0.0.0/8 10.44.0.0/16 10.44.7.0/24
 far
 apply "$(conf "$(row)" ',"routes":[{"net":"10.44.0.0/16","via":"10.92.0.2"}]')"
 soon "the session comes up, and brings a route" kernel "10.50.0.0/16 via 10.92.0.2 dev fl proto bgp"
@@ -113,6 +120,7 @@ is "the routes of the platform and ours are as before" "$(kernel | grep -v 'prot
 is "forwarding is not touched" "$(fw sysctl -n net.ipv4.ip_forward)" "$forwarding"
 is "it hears only what its row says" "$(ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" vtysh -c 'show bgp ipv4 unicast neighbors 10.92.0.1 routes json' 2>/dev/null | jq -r '.routes | keys[]' | xargs)" "10.92.0.0/24"
 allow "Management gets in" "$m" 10.93.0.1 22
+is "and who manages from behind another router still gets the answers" "$(fw ip route get 10.67.0.5 | grep -o 'dev [a-z]*')" "dev fm"
 is "FRR has no door of its own" "$(fw ss -Hltn | awk '{print $4}' | grep -vE ':(22|53|179)$' | xargs)" ""
 soon "the page has the session" live "▶ collegato"; has "and its routes" "$(live)" "10.51.3.0/24"
 code $U/system/routes/status >/dev/null; has "the table of routes knows where it comes from" "$(cat "$tmp/out")" "BGP"
@@ -129,7 +137,7 @@ is "a rule does not restart the sessions" "$(cat "$tmp/frr.pid")" "$T"; confirm
 # The cable of Management goes and comes back while the neighbour claims its network.
 ip -n "$f" link set fm down; ip -n "$f" addr flush dev fm; sleep 16
 hasnt "Management is unplugged and without an address: still nobody takes its place" "$(kernel)" "10.93."
-ip -n "$f" addr add 10.93.0.1/24 dev fm; ip -n "$f" link set fm up; allow "the cable is back: Management gets in at once" "$m" 10.93.0.1 22
+ip -n "$f" addr add 10.93.0.1/24 dev fm; ip -n "$f" link set fm up; fw ip route add 10.67.0.0/16 via 10.93.0.2; allow "the cable is back: Management gets in at once" "$m" 10.93.0.1 22
 is "and the sessions never stopped" "$(cat "$tmp/frr.pid")" "$T"
 
 kill -9 "$(for p in $(ip netns pids "$f"); do [ "$(cat "/proc/$p/comm")" != zebra ] || echo "$p"; done | head -1)"
@@ -140,13 +148,18 @@ deny "a crash does not open anything" "$w" 10.92.0.1 22; allow "a crash does not
 soon "it comes back by itself, with its routes" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
 is "and with its filters" "$(learned | cut -d' ' -f1 | sort | xargs)" "10.50.0.0/16 10.51.3.0/24"
 
+T=$(cat "$tmp/frr.pid"); touch "$tmp/activating"
+soon "FRR does not start: a problem" 'api state | jq -c .problems' "FRR non parte" 60; is "and nobody waits for it again" "$(cat "$tmp/frr.pid")" "$T"; rm "$tmp/activating"
+for p in $(ip netns pids "$f"); do [ "$(cat "/proc/$p/comm")" != bgpd ] || kill -STOP "$p"; done
+gone "bgpd hangs: its routes go away" learned "10.50.0.0/16"; soon "and it starts again" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
+
 apply "$(conf)"; is "off: no route, no process" "$(learned)$(ls "$tmp/frr.pid" 2>/dev/null)" ""; hasnt "off: no door" "$(rules)" "179"
 [ ! -e "$tmp/routing/sessions.conf" ] && ok "off: FRR has no config" || bad "the config of FRR is still there"
 export SLOPWALL_CONFIRM_SECONDS=3; restart; soon "a crash of slopwall: the saved sessions are back" learned "10.50.0.0/16"
 apply "$(conf)"; is "off again" "$(learned)" ""; sleep 4; api state >/dev/null; soon "nobody confirmed: the session is back" learned "10.50.0.0/16"
 export SLOPWALL_CONFIRM_SECONDS=60; restart
 
-says "" 65002 $(for n in $(seq 60 90); do echo 10.$n.0.0/16; done | grep -v 10.66); far
+says "" 65002 $(for n in $(seq 60 90); do echo 10.$n.0.0/16; done | grep -v '10.6[67]'); far
 soon "too many routes: the session is shut" live "più rotte del massimo"; gone "and none is left" learned 10.7
 says "" 65002 10.50.0.0/16; far; sleep 5; is "it stays shut" "$(learned)" ""
 is "until somebody presses the button" "$(post /routing/status do=restart:core)" 303; soon "then it is back" learned "10.50.0.0/16"

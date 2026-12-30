@@ -241,6 +241,7 @@ flush set inet slopwall sites\n";
     }
     out += &routing::doors(cfg, s);
     out += &format!("    iifname {wan} jump wan_closed\n  }}\n");
+    out += &routing::knock(cfg, s);
 
     // MGMT forwards nothing. IPv6 is routed only if somebody switched it on, and only between the inside networks that have it and the first WAN.
     // It comes first: switched off, it stops what was open too.
