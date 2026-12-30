@@ -3,7 +3,8 @@ on:
   push: { branches: [master] }
   pull_request:
 permissions: { contents: read }
-concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+# The installation from the ISO is long: a new push waits for it instead of throwing it away.
+concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: false }
 jobs:
   packets:
     runs-on: ubuntu-24.04
