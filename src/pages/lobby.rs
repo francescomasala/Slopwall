@@ -16,6 +16,8 @@ pub fn dashboard(cx: &Ctx) -> Html {
         (widget("Informazioni di sistema", "/reporting/health", "system", "info", false))
         section.box.span { h2 { "Lame Software" } (blades(cx)) }
         (widget("Traffico", "/reporting/traffic", "traffic", "tall", true))
+        (widget("Interfacce", "/interfaces/overview", "links", "low", true))
+        (widget("Sessioni VPN", "/vpn/wireguard/status", "vpn", "low", true))
         (widget("Gateway", "/system/gateways", "gateway", "mid", false))
         (widget("Servizi", "/system/diag/services", "services", "mid", false))
         (widget("Connessioni", "/firewall/diag/states", "states", "mid", false))

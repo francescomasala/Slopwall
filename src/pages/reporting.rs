@@ -7,7 +7,7 @@ use std::{collections::HashMap, net::Ipv4Addr};
 const DAY: (&str, &str) = ("24 ore fa", "adesso");
 
 /// Interfaces with a job, WAN first and management last: what to call them, and their Linux name.
-fn named(cx: &Ctx) -> Result<Vec<(String, String, Value)>, String> {
+pub fn named(cx: &Ctx) -> Result<Vec<(String, String, Value)>, String> {
     let mut all = cx.e.ifaces(&cx.e.view().running)?;
     all.sort_by_key(|i| match i["role"].as_str() { Some("wan" | "wan 2") => 0, Some("lan") => 1, Some("mgmt") => 3, _ => 2 });
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();

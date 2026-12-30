@@ -1175,6 +1175,21 @@ fn references(json: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Rows in other places that name this row: page, row if the page has rows, and field.
+pub fn uses(json: &Value, key: &str, name: &str) -> Vec<(&'static Section, Option<usize>, &'static Field)> {
+    let points = |f: &&Field| match f.kind { Kind::Ref(to, _) => to.contains(&key), Kind::Addr | Kind::Ports => key == "aliases", _ => false };
+    SECTIONS.iter().flat_map(|sec| {
+        let at = if sec.key.is_empty() { json } else { &json[sec.key] };
+        let rows = at.as_array().map_or(std::slice::from_ref(at), Vec::as_slice);
+        rows.iter().enumerate().filter_map(|(n, row)| Some((sec, (!sec.one.is_empty()).then_some(n), sec.fields.iter().filter(points).find(|f| row[f.key] == name)?))).collect::<Vec<_>>()
+    }).collect()
+}
+
+/// Can other rows name the rows of this section?
+pub fn named(key: &str) -> bool {
+    key == "aliases" || SECTIONS.iter().flat_map(|s| s.fields).any(|f| matches!(f.kind, Kind::Ref(to, _) if to.contains(&key)))
+}
+
 pub fn read<T: DeserializeOwned>(json: &[u8]) -> Result<T, String> {
     serde_json::from_slice(json).map_err(|e| format!("JSON non leggibile: {e}"))
 }
@@ -1235,6 +1250,17 @@ mod tests {
         assert_eq!(first.json["rules"][0]["src"], "10.0.0.0/8");
         assert_eq!(first.json["rules"][0]["name"], "x");
         assert_eq!(first, Config::new(&first.json).unwrap());
+    }
+
+    #[test]
+    fn who_uses_a_name() {
+        let cfg = Config::new(&json!({"trusted": "amici", "trap_ports": "finte", "categories": [{"name": "amici"}], "schedules": [{"name": "notte"}], "networks": [{"name": "ospiti", "port": "e4", "addr": "10.0.20.1/24"}],
+            "aliases": [{"name": "amici", "content": "1.1.1.1"}, {"name": "finte", "kind": "port", "content": "23"}, {"name": "solo"}],
+            "rules": [{}, {"src": "amici", "dst": "amici", "category": "amici", "schedule": "notte", "iface": "ospiti"}], "dhcp": [{"iface": "ospiti", "from": "10.0.20.2", "to": "10.0.20.9"}]})).unwrap();
+        let of = |key, name| uses(&cfg.json, key, name).iter().map(|(s, n, f)| format!("{}{}.{}", s.key, n.map_or(String::new(), |n| n.to_string()), f.key)).collect::<Vec<_>>().join(" ");
+        assert_eq!([of("aliases", "amici"), of("aliases", "finte"), of("aliases", "solo"), of("categories", "amici"), of("schedules", "notte"), of("networks", "ospiti")],
+            [".trusted rules1.src", ".trap_ports", "", "rules1.category", "rules1.schedule", "rules1.iface dhcp0.iface"]);
+        assert!(["aliases", "categories", "schedules", "networks", "wg", "pipes"].iter().all(|k| named(k)) && !named("rules"));
     }
 
     #[test]

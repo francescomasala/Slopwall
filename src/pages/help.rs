@@ -66,6 +66,8 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Entrare da fuori", "/vpn/wireguard/instances", "VPN: WireGuard: Istanze"),
         ("Capire perché qualcosa è bloccato", "/firewall/log/oracle", "Firewall: File di log: Oracolo"),
         ("Sapere prima se un pacchetto passerebbe", "/firewall/diag/tracer", "Firewall: Diagnostica: Packet Tracer"),
+        ("Tutto quello che è successo, in un elenco solo", "/monitoring/log", "Monitoraggio: Tutti i registri"),
+        ("Le istruzioni pagina per pagina, e dove sono le cose per chi viene da ASDM", "/help/manual", "Aiuto: Manuale"),
         ("Tornare a una configurazione vecchia", "/system/config/history", "Sistema: Configurazione: Storico"),
         ("Salvare una copia prima di fare danni", "/system/config/backup", "Sistema: Configurazione: Backup"),
         ("Mandare da sola una copia cifrata su un altro server", "/system/config/offsite", "Sistema: Configurazione: Copia esterna"),

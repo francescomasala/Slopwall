@@ -22,7 +22,7 @@ fn role(name: &str) -> String {
     }
 }
 
-fn state(up: bool) -> Html {
+pub fn state(up: bool) -> Html {
     if up { html! { span.pass { "● Collegata" } } } else { html! { span.block { "▲ Scollegata o spenta" } } }
 }
 

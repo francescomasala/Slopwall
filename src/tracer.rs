@@ -455,7 +455,8 @@ mod tests {
         let mut p = packet("l", "10.0.0.5", "8.8.8.8", 80);
         p.mac = Mac::Is("02:00:00:00:00:01".into());
         let mut w = Walk::new(&text, &Paper, p);
-        let all: Vec<&str> = w.chains.values().flatten().copied().collect();
+        // The chains that only count connections decide nothing: no packet is walked through them.
+        let all: Vec<&str> = w.chains.iter().filter(|(name, _)| !name.starts_with("new_")).flat_map(|c| c.1).copied().collect();
         assert!(all.len() > 80, "{}", all.len());
         for line in all {
             if let Err(why) = w.rule(line) { panic!("{why}") }

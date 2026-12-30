@@ -16,6 +16,9 @@ mod lobby;
 mod offsite;
 mod oracle;
 mod notify;
+pub mod manual;
+mod monitor;
+mod nat;
 mod reporting;
 mod shaper;
 mod slop;
@@ -30,6 +33,8 @@ pub const MENU: &[Item] = &[
     Item { path: "/lobby/congress", title: "Lobby: Modalità Congress", icon: "", show: Form("", &["congress"]), more: Some(congress::page), post: None },
     Item { path: "/lobby/license", title: "Lobby: Licenza", icon: "", show: Page, more: Some(help::license), post: None },
     Item { path: "/lobby/password", title: "Lobby: Password", icon: "", show: Page, more: Some(help::password), post: None },
+    Item { path: "/monitoring", title: "Monitoraggio: Dal vivo", icon: "📟", show: Page, more: Some(monitor::live), post: None },
+    Item { path: "/monitoring/log", title: "Monitoraggio: Tutti i registri", icon: "", show: Page, more: Some(monitor::log), post: None },
     Item { path: "/reporting/health", title: "Rapporti: Salute", icon: "📈", show: Page, more: Some(reporting::health), post: None },
     Item { path: "/reporting/traffic", title: "Rapporti: Traffico", icon: "", show: Page, more: Some(reporting::traffic), post: None },
     Item { path: "/reporting/dns", title: "Rapporti: DNS", icon: "", show: Page, more: Some(dns::report), post: None },
@@ -68,6 +73,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/firewall/aliases", title: "Firewall: Alias", icon: "🔥", show: Grid("aliases"), more: Some(aliases::lists), post: Some(aliases::lists_post) },
     Item { path: "/firewall/categories", title: "Firewall: Categorie", icon: "", show: Grid("categories"), more: None, post: None },
     Item { path: "/firewall/rules", title: "Firewall: Regole", icon: "", show: Grid("rules"), more: Some(firewall::rules), post: None },
+    Item { path: "/firewall/nat", title: "Firewall: NAT: Tutte in ordine", icon: "", show: Page, more: Some(nat::page), post: None },
     Item { path: "/firewall/nat/forward", title: "Firewall: NAT: Port forward", icon: "", show: Grid("forwards"), more: Some(firewall::forwards), post: None },
     Item { path: "/firewall/nat/onetoone", title: "Firewall: NAT: Uno a uno", icon: "", show: Grid("onetoone"), more: None, post: None },
     Item { path: "/firewall/nat/outbound", title: "Firewall: NAT: In uscita", icon: "", show: Grid("outbound"), more: Some(firewall::outbound), post: None },
@@ -106,11 +112,17 @@ pub const MENU: &[Item] = &[
     Item { path: "/power/reboot", title: "Alimentazione: Riavvia", icon: "🔋", show: Page, more: Some(system::reboot), post: Some(system::reboot_post) },
     Item { path: "/power/off", title: "Alimentazione: Spegni", icon: "", show: Page, more: Some(system::off), post: Some(system::off_post) },
     Item { path: "/help/docs", title: "Aiuto: Documentazione", icon: "🛟", show: Page, more: Some(help::docs), post: None },
+    Item { path: "/help/manual", title: "Aiuto: Manuale", icon: "", show: Page, more: Some(manual::page), post: None },
     Item { path: "/help/support", title: "Aiuto: Supporto commerciale", icon: "", show: Page, more: Some(help::support), post: None },
     Item { path: "/help/missing", title: "Aiuto: Cosa manca", icon: "", show: Page, more: Some(help::missing), post: None },
 ];
 
 pub const FRAMES: &[Frame] = &[
+    Frame { name: "load", title: "Processore e memoria", every: 2, body: monitor::load },
+    Frame { name: "opened", title: "Connessioni nuove", every: 5, body: monitor::opened },
+    Frame { name: "links", title: "Interfacce", every: 2, body: monitor::links },
+    Frame { name: "vpn", title: "Sessioni VPN", every: 5, body: vpn::sessions },
+    Frame { name: "messages", title: "Tutti i registri", every: 5, body: monitor::messages_live },
     Frame { name: "suricata", title: "Avvisi di Suricata", every: 5, body: suricata::alerts_live },
     Frame { name: "ports", title: "Porte", every: 2, body: lobby::ports },
     Frame { name: "system", title: "Sistema", every: 10, body: lobby::system },

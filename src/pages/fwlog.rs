@@ -1,4 +1,4 @@
-use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::{oracle, tracer}, sys};
+use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::{monitor, oracle, tracer}, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, hash::Hash, net::{IpAddr, SocketAddr}};
 
@@ -240,6 +240,7 @@ pub fn states_live(_cx: &Ctx) -> Html {
     let line = |rows: Vec<(String, u64)>| html! { @for (i, (name, n)) in rows.iter().enumerate() { @if i > 0 { ", " } (name) " " b { (num(*n)) } } };
     html! {
         p { "Connessioni: " b { (num(total)) } " su " (num(max)) " possibili." }
+        p { "Nuove al secondo: " (monitor::rates()) "." }
         @match &all {
             Err(e) => p { "Dettagli non disponibili. " (e) },
             Ok(all) if !all.is_empty() => {
