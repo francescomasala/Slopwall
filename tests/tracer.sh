@@ -58,7 +58,9 @@ table inet probe {
   set port { typeof ip id . th dport; size 65535; flags dynamic; }
   set tunnel { typeof ip id; size 65535; flags dynamic; }
   chain other { type filter hook prerouting priority -500; iifname "wgt$$" add @tunnel { ip id } drop; }
-  chain pre { type filter hook prerouting priority -500; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } add @seen { ip id }; }
+  chain pre { type filter hook prerouting priority -500; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } jump ours; }
+  # The kernel of this machine talks too, and that would move the counters. Ours have a class of their own.
+  chain ours { ip dscp != 10 drop; add @seen { ip id }; }
   chain in { type filter hook input priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } add @here { ip id . ip saddr . ip daddr } jump ports; }
   chain post { type filter hook postrouting priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } add @out { ip id . oifname . ip saddr . ip daddr } jump ports; }
   chain ports { meta l4proto { tcp, udp } add @port { ip id . th dport }; }
@@ -169,7 +171,7 @@ def send(p):
     global number
     number += 1
     s, dev = socks[p["iface"]]
-    ip = lambda proto, n: struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + n, number, 0, 64, proto, 0, socket.inet_aton(p["src"]), socket.inet_aton(p["dst"]))
+    ip = lambda proto, n: struct.pack("!BBHHHBBH4s4s", 0x45, 10 << 2, 20 + n, number, 0, 64, proto, 0, socket.inet_aton(p["src"]), socket.inet_aton(p["dst"]))
     def total(b): 
         n = sum(struct.unpack(f"!{len(b) // 2}H", b)); n = (n & 0xffff) + (n >> 16); return ~(n + (n >> 16)) & 0xffff
     sport = 10000 + number
@@ -191,7 +193,7 @@ def noted(name):
     sets = json.loads(fw("nft", "-j", "list", "set", "inet", "probe", name).stdout)["nftables"]
     return [e["concat"] if isinstance(e, dict) else [e] for x in sets if "set" in x for e in x["set"].get("elem", [])]
 
-cases = wrong = dice = passed = moved = 0; reasons = {}; strangers = set()
+cases = wrong = dice = passed = moved = 0; reasons = {}
 today = int(time.strftime("%w")); other = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][(today + 3) % 7]
 for turn in range(configs):
     c = config(other); used.clear(); number = 0
@@ -214,9 +216,8 @@ for turn in range(configs):
         if due <= seen: break
         time.sleep(.1)
     else: sys.exit(f"packets lost on the way in: {len(due - seen)} of {len(due)}")
-    # Whatever else came in was sent by this machine, not by us. One of ours that WireGuard had to refuse is an error.
+    # WireGuard had to refuse the rest.
     if odd := [p for p, mine in zip(todo, ids) if set(mine) & (seen - due)]: sys.exit(f"config {turn}, came out of the tunnel: {odd}")
-    strangers |= {(turn, n) for n in seen if n > number or n == 0}
     time.sleep(.2)
     ports = dict(noted("port")); real = {}
     for n, dev, src, dst in noted("out"): real[n] = [dev, src, dst, str(ports.get(n, 0))]
@@ -242,7 +243,7 @@ for turn in range(configs):
         if not good:
             wrong += 1
             if wrong < 6: print(f"config {turn}, {p}\n  page   {a}\n  kernel {len(went)} of {len(mine)}, {went[:1]}\n  {json.dumps({k: v for k, v in c.items() if k not in ('aliases', 'schedules')})}", file=sys.stderr)
-print(f"{cases} packets in {configs} configs, {passed} got through ({moved} with another address), {dice} up to the dice, {wrong} disagreements, strangers {sorted(strangers)[:5]}. Decided by: {dict(sorted(reasons.items()))}")
+print(f"{cases} packets in {configs} configs, {passed} got through ({moved} with another address), {dice} up to the dice, {wrong} disagreements. Decided by: {dict(sorted(reasons.items()))}")
 sys.exit(wrong > 0)
 P
 if said=$(python3 "$tmp/tracer.py" "$tmp" "$f" "$w" "$l" "$m" "wgt$$" "$PEER" 2>"$tmp/differences"); then ok "page and kernel agree: $said"; else cat "$tmp/differences"; bad "page and kernel agree: $said"; fi
@@ -250,7 +251,7 @@ if said=$(python3 "$tmp/tracer.py" "$tmp" "$f" "$w" "$l" "$m" "wgt$$" "$PEER" 2>
 # Last, because it takes the address of the WAN away.
 apply '{"chaos":0}'
 ip -n "$f" addr flush dev fw; ip -n "$f" route add 10.91.0.0/24 dev fw
-ip netns exec "$f" nft flush set inet probe out
+ip netns exec "$f" nft flush set inet probe out; ip netns exec "$f" nft flush chain inet probe ours
 is "a WAN without an address borrows one" "$(ask "${LAN[@]}" -d dst=10.91.0.2 -d dport=80)" "100 fw 10.92.0.1 10.91.0.2 80 default"
 ip netns exec "$l" nft delete table inet mute; can "$l" 10.91.0.2 80 || true
 has "and the kernel does the same" "$(ip netns exec "$f" nft list set inet probe out)" '"fw" . 10.92.0.1 . 10.91.0.2'
