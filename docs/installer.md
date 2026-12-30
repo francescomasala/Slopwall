@@ -2,7 +2,7 @@
 
 Una ISO avviabile con NixOS, slopwall e tutto quello che serve per installarli. **Non usa Internet**: durante l'installazione non scarica niente. Accende le schede solo per vedere se il cavo è collegato e non prende nessun indirizzo.
 
-**Non ancora provata dall'inizio alla fine**, e mai su un ASA o su un'altra macchina vera. In QEMU, in BIOS e solo dalla seriale, abbiamo visto partire la ISO, le domande e la preparazione del disco, anche sopra un vecchio LVM; l'installazione che segue non l'abbiamo mai vista finire dentro la ISO. A parte, un disco installato con la stessa configurazione parte in BIOS e la GUI risponde via SSH. L'avvio in UEFI non è provato. La prova completa è `nix build -L .#checks.x86_64-linux.iso`.
+**Mai provata su un ASA o su un'altra macchina vera.** In QEMU arriva in fondo: si avvia in BIOS dalla seriale, installa senza rete sopra un disco che aveva un vecchio LVM, e il disco poi parte sia in BIOS sia in UEFI, con la GUI che risponde via SSH. L'avvio della ISO stessa in UEFI e i dischi in RAID non sono provati. La prova gira a ogni modifica su GitHub, o qui con `nix build -L .#checks.x86_64-linux.iso`.
 
 Servono: una macchina x86 a 64 bit con tre porte di rete, un disco da almeno 16 GB, una chiavetta da almeno 2 GB, la tua chiave SSH pubblica. Per la RAM conta 4 GB, meglio 8: di fabbrica Suricata è acceso in modalità avvisi (vedi sotto).
 

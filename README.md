@@ -85,7 +85,7 @@ Usa una chiave SSH dedicata che possa fare solo questo (*Servizi: MCP* spiega co
 - Le notifiche passano da un server ntfy o Matrix scelto da te, e chi lo gestisce le legge. Su un ntfy pubblico basta indovinare il nome dell'argomento. Di fabbrica non ce ne sono.
 - Un prodotto non può essere certificato ISO 27001: slopwall aiuta con i controlli e raccoglie prove, il resto è lavoro dell'organizzazione. Vedi [docs/iso27001.md](docs/iso27001.md).
 - Non attaccare la LAN di slopwall alla rete del Congress: lì è vietato fare da server DHCP.
-- Non è mai stato provato su un ASA vero. L'installazione dalla ISO non l'abbiamo ancora vista arrivare in fondo.
+- Non è mai stato provato su un ASA vero. L'installazione dalla ISO è provata solo in una macchina virtuale.
 
 ## Manuale
 
