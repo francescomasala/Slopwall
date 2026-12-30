@@ -1,6 +1,6 @@
 //! Notifications to ntfy and Matrix, collected and sent at most once a minute per row. The engine only leaves its news here, a thread of its own sends them.
 //! They say what happened and nothing written by strangers: names of devices, log lines and the details of a problem stay here.
-use crate::{audit::{self, sha256}, config::{Notify, Via}, engine::{Engine, state_dir}, nft, pages::fwlog::enc, sys};
+use crate::{audit::{self, sha256}, config::{Notify, Via}, engine::{Engine, state_dir}, failover, nft, pages::fwlog::enc, sys};
 use std::{collections::{BTreeSet, HashSet, VecDeque}, fs, io::ErrorKind, mem::take, os::unix::fs::{DirBuilderExt, PermissionsExt}, path::PathBuf, sync::{Arc, Mutex}, thread, time::{Duration, Instant}};
 
 /// Lines of one message, and lines that wait: ntfy makes a file out of more than 4096 bytes, or refuses it.
@@ -58,11 +58,13 @@ pub fn event(kind: &'static str, text: String) {
 struct Seen {
     problems: BTreeSet<String>,
     wan: bool,
+    /// Whether the traffic takes the second WAN.
+    reserve: bool,
     banned: Option<HashSet<String>>,
 }
 
 impl Seen {
-    const NOTHING: Seen = Seen { problems: BTreeSet::new(), wan: true, banned: None };
+    const NOTHING: Seen = Seen { problems: BTreeSet::new(), wan: true, reserve: false, banned: None };
 
     fn problems(&mut self, all: &[String]) {
         // Only the name of the part: the rest may quote what a program read from the network.
@@ -95,13 +97,19 @@ pub fn tick(e: &Arc<Engine>) {
         *seen = Seen::NOTHING;
     } else {
         seen.problems(&v.problems);
-        // shortcut: sees the cable and the address, not a provider that is down behind its own router; ask the DNS servers if that matters.
+        // shortcut: sees the cable and the address, not a provider that is down behind its own router, unless there is a second WAN; ask the DNS servers if that matters.
         if let Ok(all) = e.ifaces(&v.running) {
             let wan = all.iter().any(|i| i["role"] == "wan" && i["up"] == true && i["addr"].as_array().is_some_and(|a| !a.is_empty()));
             if wan != seen.wan {
                 event("wan", if wan { "WAN tornata" } else { "WAN persa: manca il collegamento o l'indirizzo" }.into());
                 (seen.wan, back) = (wan, wan);
             }
+        }
+        let reserve = failover::now().is_some_and(|n| n.0);
+        if reserve != seen.reserve {
+            event("wan", if reserve { "La prima WAN non risponde: si esce dalla riserva" } else { "Si torna alla prima WAN" }.into());
+            // Another line: what did not get through may do so now.
+            (seen.reserve, back) = (reserve, true);
         }
         if live.iter().any(|r| wants(r, "ban")) {
             seen.banned(nft::banned().into_iter().map(|b| b.0.to_string()).collect());
