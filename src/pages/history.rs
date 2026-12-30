@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 /// Audit line of a download: the compliance page looks for it.
 pub const COPIED: &str = "Scaricata una copia della configurazione";
 
+/// What no copy has, plain or encrypted.
+pub const SECRETS: &str = "le chiavi private di WireGuard, quelle precondivise di IPsec, la chiave dell'agente AI, i token delle notifiche e la password della copia esterna";
+
 /// 2026-12-29, for file names.
 pub fn day() -> String {
     let d = sys::date(sys::now());
@@ -199,7 +202,7 @@ pub fn backup(cx: &Ctx) -> Html {
         section.box {
             h2 { "Scarica" }
             p { "Un file JSON con la configurazione salvata: regole, nomi e indirizzi della tua rete. Tienilo su un'altra macchina: se resta solo qui, sparisce insieme al firewall." }
-            p { "Non contiene le chiavi private di WireGuard, quelle precondivise di IPsec, la chiave dell'agente AI, i token delle notifiche e la password della copia esterna. Su una macchina nuova vanno rifatte." }
+            p { "Non contiene " (SECRETS) ". Su una macchina nuova vanno rimesse a mano." }
             p { "Per mandarla fuori da sola, cifrata, c'è la " a href="/system/config/offsite" { "Copia esterna" } "." }
             p { @match &last { Some(l) => { "Ultima copia: " (ago(sys::now().saturating_sub(l.time))) " fa, scaricata da " bdi { b { (l.who) } } "." }, None => b { "Nessuna copia è mai stata scaricata." } } }
             p.hint { "SHA-256 del file: " code { (audit::sha256(saved(cx).as_bytes())) } }

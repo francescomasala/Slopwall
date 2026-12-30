@@ -24,11 +24,12 @@ class Machine:
         atexit.register(self.process.kill)
         self.seen = ""
 
-    def expect(self, text, timeout=1800):
+    def expect(self, text, timeout=1800, never=None):
         """Waits for the text and returns what came before it. The rest stays for the next call."""
         end = time.time() + timeout
         while text not in self.seen:
             assert time.time() < end, f"no {text!r} in {timeout} s"
+            assert not never or never not in self.seen, f"{never!r} instead of {text!r}"
             if select.select([self.process.stdout], [], [], 5)[0]:
                 chunk = os.read(self.process.stdout.fileno(), 65536)
                 assert chunk, f"the machine is off, and never said {text!r}"
@@ -91,7 +92,7 @@ m.type("slopwall-installa")
 for question, text in {"WAN, verso": wan, "LAN, la": lan, "MGMT, l'unica": mgmt, "sulla LAN": "10.40.3.1/24", "Primo": "", "Ultimo": "", "su MGMT": "", "Chiave": key, "Password di": password, "Di nuovo": password, "Nome del disco": disk, "scrivi di nuovo": disk}.items():
     m.answer(question, text)
 note("installing")
-m.expect("Fatto. Togli la chiavetta", timeout=5400); m.expect("$ ")
+m.expect("Fatto. Togli la chiavetta", timeout=5400, never="Installazione interrotta"); m.expect("$ ")
 note("installed")
 m.type("sudo reboot"); m.off()
 

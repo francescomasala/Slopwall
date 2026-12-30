@@ -270,13 +270,14 @@ flush set inet slopwall sites\n";
         // An exclusion names none, so it must not open more than the same rule without it.
         let to = if (r.dst == Addr::Any || r.dst_not) && r.action == Action::Accept { &*out_wan } else { "" };
         let real = format!("{from}{to}{m}");
-        // Chaos turns the verdict around only from the inside to the Internet. From the WAN and from other sites it can only drop.
+        // Chaos turns the verdict around only from the inside to the Internet. From the WAN and from other sites it can only drop,
+        // and from a site to the inside there are no dice at all.
         if &*r.iface != "wan" && !tunnels.iter().any(|t| t.0 == *r.iface) {
             let opposite = if r.action == Action::Accept { Action::Drop } else { Action::Accept };
             let inside_only = if &*r.iface == "any" { format!("iifname {insides} ") } else { from.clone() };
             out += &chaos(&format!("{inside_only}{out_wan}{m}"), opposite);
         } else if r.action == Action::Accept {
-            out += &chaos(&real, Action::Drop);
+            out += &chaos(&if &*r.iface == "wan" { real.clone() } else { format!("{from}{out_wan}{m}") }, Action::Drop);
         }
         out += &(log(r.log, &real, r.action, &id) + &verdict(&real, r.action, &id) + &stop6(&from, r, &id));
     }
@@ -445,6 +446,8 @@ mod tests {
         for l in dice.iter().filter(|l| l.contains(" accept ")) {
             assert!(l.contains("oifname \"w\"") && !l.contains("iifname \"w\"") && !l.contains("xf-torino") && l.contains("iifname "), "{l}");
         }
+        // Between two sites a rule is a rule.
+        assert!(dice.iter().filter(|l| l.contains("xf-torino")).all(|l| l.contains("oifname \"w\"")), "{text}");
         assert!(!render(&Config::new(&json!({"chaos": 0})).unwrap(), &s, &[]).contains("numgen"));
 
         // With a second WAN every line about the first one is about both, except what uses its addresses.

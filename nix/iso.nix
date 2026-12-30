@@ -7,7 +7,8 @@ let
 
   source = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ../host.nix ../slopwall.nix ../package.nix ../Cargo.toml ../Cargo.lock ../src ../rules ../LICENSE ];
+    # All that package.nix reads has to be here too: it is built again on the machine.
+    fileset = lib.fileset.unions [ ../host.nix ../slopwall.nix ../package.nix ../Cargo.toml ../Cargo.lock ../src ../rules ../docs/manuale.md ../LICENSE ];
   };
 
   # A system like the ones the installer builds. The ISO carries it, and what it takes to build the parts that change with the machine.

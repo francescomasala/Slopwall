@@ -34,6 +34,8 @@ has "strongSwan gets it as hex" "$(cat "$tmp/ipsec/swanctl.conf")" "secret = 0x$
 has "route into the tunnel, with an address of ours" "$(inside ip route)" "10.77.0.0/24 dev xf-torino proto 50 scope link src 10.92.0.1"
 r=$(rules)
 is "the WAN opens IKE and ESP for the other site only" "$(grep -c 'iifname "fw" ip saddr @sites .*accept' <<<"$r") $(inside nft list set inet slopwall sites | grep -o 'elements.*')" "2 elements = { 10.91.0.2 }"
+code "$U/firewall/log/oracle?esito=drop&regola=r0&riga=&ora=1798594237758&da=10.77.0.1&a=10.92.0.2&proto=6&sport=4000&dport=80&in=xf-torino&out=fl&byte=60&flag=S" >/dev/null
+has "the Oracle knows the tunnel" "$(cat "$tmp/out")" "l'altra sede del tunnel torino (xf-torino)"
 hasnt "no NAT into the tunnel" "$(grep -E 'masquerade|snat' <<<"$r")" 'oifname { "xf-torino'
 door() { inside nft list chain inet slopwall input | grep 'dport { 500, 4500 }' | grep -o 'packets [0-9]*'; }
 knock() { echo x | ip netns exec "$w" nc -u -w1 -s "$1" 10.91.0.1 500 || true; }

@@ -105,7 +105,7 @@ pub fn chaos(cx: &Ctx) -> Html {
             ul {
                 li { "Solo le connessioni nuove tirano il dado. Un tentativo scartato di solito viene ripetuto da solo, quindi quasi sempre è un secondo di ritardo." }
                 li { "Con UDP tira il dado ogni pacchetto finché non arriva una risposta: un blocco UDP perde più facilmente." }
-                li { "Può far passare solo dalle reti interne verso Internet. Dalla WAN può solo scartare. Non tocca SSH da Management, i ban, le regole verso il firewall e quelle tra reti interne." }
+                li { "Può far passare solo dalle reti interne verso Internet. Dalla WAN può solo scartare. Non tocca SSH da Management, i ban, le regole verso il firewall, quelle tra reti interne e quelle tra due sedi unite con IPsec." }
                 li { "Per la conformità ISO 27001 deve stare a 0." }
             }
             p { "Decisioni prese dal caos da quando girano queste regole: " b { (num(nft::hits().unwrap_or_default().get("chaos").copied().unwrap_or(0))) } }
