@@ -158,8 +158,8 @@ part=/dev/$disk; [[ $disk != *[0-9] ]] || part+=p
 while read -r name type; do
   [ -b "$name" ] || continue
   case $type in
-    lvm) dmsetup -q remove "$name" ;;
-    raid* | linear) mdadm -q --stop "$name" ;;
+    lvm) dmsetup remove "$name" ;;
+    raid* | linear) mdadm --stop "$name" ;;
     part) wipefs -qaf "$name" ;;
   esac
 done < <(lsblk -nrpo NAME,TYPE "/dev/$disk" | tac)
