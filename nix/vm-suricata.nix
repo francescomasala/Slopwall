@@ -30,6 +30,8 @@ base.extend {
       )
       healthy()
       tunnel()
+      # The DHCP server first looks whether the address is free: on a fast machine the tests are here before it.
+      fw.wait_until_succeeds("ip -4 addr show wan0 | grep -F 203.0.113.", timeout=300)
 
       with subtest("off: no process, no queue"):
           suricata(on=False)
@@ -38,7 +40,7 @@ base.extend {
 
       with subtest("IDS: warns, lets pass"):
           suricata()
-          fw.wait_until_succeeds(f"grep -F vieta {state}/slopwall.rules", timeout=300)
+          fw.wait_until_succeeds(f"grep -F 'parola vietata' {state}/slopwall.rules", timeout=300)
           for _ in range(60):
               world.succeed(bad)
               if fw.execute(f"grep -F 'parola vietata' {state}/run/eve.json")[0] == 0:
