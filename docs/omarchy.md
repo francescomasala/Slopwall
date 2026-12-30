@@ -137,7 +137,7 @@ sudo pacman -Rns slopwall
 sudo nmcli connection delete slopwall-lan slopwall-mgmt   # e slopwall-wan2, se l'hai creata
 ```
 
-VLAN, WireGuard, IPsec, shaper e la scelta tra due WAN spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard, IPsec, shaper e la scelta tra due WAN spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione, registri, password e chiavi private: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 
