@@ -203,7 +203,7 @@ fn look_up(cfg: &Config) {
         let mut found = FOUND.lock().unwrap();
         let entry = found.entry(host.clone()).or_default();
         // One that is not known yet is worth asking for at every round.
-        if sys::now() - entry.0 < if entry.1.is_empty() { 10 } else { 60 } {
+        if sys::now().abs_diff(entry.0) < if entry.1.is_empty() { 10 } else { 60 } {
             continue;
         }
         entry.0 = sys::now();
