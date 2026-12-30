@@ -48,7 +48,7 @@ in
 base.extend {
   modules = [{
     name = lib.mkForce "slopwall-ipsec";
-    nodes.fw.environment.systemPackages = [ pkgs.strongswan ];
+    nodes.fw.environment.systemPackages = [ pkgs.strongswan pkgs.nftables ];
     nodes.world.environment.systemPackages = [ pkgs.strongswan ];
     nodes.world.boot.kernelModules = [ "xfrm_user" "esp4" ];
     testScript = lib.mkForce (base.prelude + ''
