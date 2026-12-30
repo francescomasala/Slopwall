@@ -191,7 +191,7 @@ def noted(name):
     sets = json.loads(fw("nft", "-j", "list", "set", "inet", "probe", name).stdout)["nftables"]
     return [e["concat"] if isinstance(e, dict) else [e] for x in sets if "set" in x for e in x["set"].get("elem", [])]
 
-cases = wrong = dice = passed = moved = 0; reasons = {}
+cases = wrong = dice = passed = moved = 0; reasons = {}; strangers = set()
 today = int(time.strftime("%w")); other = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][(today + 3) % 7]
 for turn in range(configs):
     c = config(other); used.clear(); number = 0
@@ -208,11 +208,15 @@ for turn in range(configs):
     ids = [[send(p) for _ in range(24 if a[0] not in ("0", "100") else 1)] for p, a in zip(todo, answers)]
     # WireGuard itself refuses a sender that is not of the peer.
     known = lambda ip: ip == "10.40.3.2" or ip.startswith("192.168.50.")
-    due = sum(len(mine) for p, mine in zip(todo, ids) if p["iface"] != "casa" or known(p["src"]))
+    due = {n for p, mine in zip(todo, ids) if p["iface"] != "casa" or known(p["src"]) for n in mine}
     for _ in range(50):
-        if len(noted("seen")) == due: break
+        seen = {e[0] for e in noted("seen")}
+        if due <= seen: break
         time.sleep(.1)
-    else: sys.exit(f"packets lost on the way in: {len(noted('seen'))} of {due}")
+    else: sys.exit(f"packets lost on the way in: {len(due - seen)} of {len(due)}")
+    # Whatever else came in was sent by this machine, not by us. One of ours that WireGuard had to refuse is an error.
+    if odd := [p for p, mine in zip(todo, ids) if set(mine) & (seen - due)]: sys.exit(f"config {turn}, came out of the tunnel: {odd}")
+    strangers |= {(turn, n) for n in seen if n > number or n == 0}
     time.sleep(.2)
     ports = dict(noted("port")); real = {}
     for n, dev, src, dst in noted("out"): real[n] = [dev, src, dst, str(ports.get(n, 0))]
@@ -238,7 +242,7 @@ for turn in range(configs):
         if not good:
             wrong += 1
             if wrong < 6: print(f"config {turn}, {p}\n  page   {a}\n  kernel {len(went)} of {len(mine)}, {went[:1]}\n  {json.dumps({k: v for k, v in c.items() if k not in ('aliases', 'schedules')})}", file=sys.stderr)
-print(f"{cases} packets in {configs} configs, {passed} got through ({moved} with another address), {dice} up to the dice, {wrong} disagreements. Decided by: {dict(sorted(reasons.items()))}")
+print(f"{cases} packets in {configs} configs, {passed} got through ({moved} with another address), {dice} up to the dice, {wrong} disagreements, strangers {sorted(strangers)[:5]}. Decided by: {dict(sorted(reasons.items()))}")
 sys.exit(wrong > 0)
 P
 if said=$(python3 "$tmp/tracer.py" "$tmp" "$f" "$w" "$l" "$m" "wgt$$" "$PEER" 2>"$tmp/differences"); then ok "page and kernel agree: $said"; else cat "$tmp/differences"; bad "page and kernel agree: $said"; fi
