@@ -225,7 +225,7 @@ for turn in range(configs):
         for rule in (x["rule"] for x in json.loads(fw("nft", "-j", "list", "table", "inet", "slopwall").stdout)["nftables"] if "rule" in x):
             name = rule.get("comment", "").replace("scan", "wan_drop")
             for e in rule["expr"]:
-                if "counter" in e and not re.match(r"[fobs]\d", name): have[name] += e["counter"]["packets"]
+                if isinstance(e.get("counter"), dict) and not re.match(r"[fobs]\d", name): have[name] += e["counter"]["packets"]
         want = collections.Counter(a[5] for a in answers if len(a) == 6 and a[5] in have)
         if +have != want: wrong += 1; print(f"config {turn}, who decided: page {want - have}, kernel {have - want}\n  {json.dumps(c)}", file=sys.stderr)
     for p, a, mine in zip(todo, answers, ids):
