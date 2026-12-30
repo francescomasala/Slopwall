@@ -104,7 +104,7 @@ Firewall, audit, Suricata e sistema in un elenco solo, dal più recente, con ori
 
 Finché non salvi non succede niente. La regola nuova finisce in fondo: se a bloccare è stata un'altra regola, spostala sopra quella. Pensaci due volte prima di far passare qualcosa che arriva dalla WAN.
 
-La gravità di Suricata e del firewall la decide slopwall, e la pagina dice come. Un server syslog remoto riceve invece le righe del firewall sempre con gravità 6. Il registro del firewall sta in memoria: al riavvio sparisce.
+«Tradotto» è un port forward che ha cambiato la destinazione: se poi passa, lo dicono le regole. La gravità di Suricata e del firewall la decide slopwall, e la pagina dice come. Un server syslog remoto riceve invece le righe del firewall sempre con gravità 6. Il registro del firewall sta in memoria: al riavvio sparisce.
 
 ## Rapporti
 
@@ -548,7 +548,7 @@ Non guarda dentro i pacchetti. Un indirizzo sorgente si può falsificare, quindi
 
 Accende Suricata, che confronta il traffico già passato dal firewall con le firme di attacchi noti.
 
-1. Controlla di avere almeno 3 GB di RAM liberi, o spegni qualche raccolta.
+1. Con tutte le raccolte vuole circa 3 GB di RAM, e fino a 4,3 mentre le aggiorna. Se non li hai, spegnine qualcuna.
 2. Accendilo in modalità IDS, applica e conferma.
 3. Guarda per qualche giorno **Servizi: Suricata: Avvisi**.
 4. Se vuoi che blocchi, scegli IPS e metti su «Blocca» una raccolta alla volta.

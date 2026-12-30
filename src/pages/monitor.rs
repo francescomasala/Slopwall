@@ -93,25 +93,34 @@ fn end(e: Option<(IpAddr, Option<u16>)>) -> String {
     e.map_or(String::new(), |(ip, port)| at(ip, port))
 }
 
+/// The line of a port forward: before the rules, so they still decide, and still with the address of the firewall.
+fn translated(e: &nflog::Entry) -> bool {
+    e.prefix.starts_with("accept f")
+}
+
 /// The opposite of what happened to this packet, for this source and this destination only. IPv4, like the rules.
-fn rule(cx: &Ctx, e: &nflog::Entry) -> Option<String> {
-    if !e.src.is_ipv4() || !e.dst.is_ipv4() {
+/// `zones`: interfaces and what a rule calls them.
+fn rule(zones: &[(String, String)], e: &nflog::Entry) -> Option<String> {
+    if !e.src.is_ipv4() || !e.dst.is_ipv4() || translated(e) {
         return None;
     }
-    let s = &cx.e.settings;
-    let zone = if e.iif == *s.wan { "wan".into() } else { cx.e.view().running.inside(s).into_iter().find(|i| i.1 == e.iif)?.0 };
-    let (proto, port) = match (e.proto, e.dport) { (6, Some(p)) => ("tcp", p.to_string()), (17, Some(p)) => ("udp", p.to_string()), (1, _) => ("icmp", String::new()), _ => ("any", String::new()) };
+    let zone = &zones.iter().find(|z| z.0 == e.iif)?.1;
+    let (proto, port) = match (e.proto, e.dport) { (6, Some(p)) => ("tcp", p.to_string()), (17, Some(p)) => ("udp", p.to_string()), (1, _) => ("icmp", String::new()), _ => return None };
     // Without a way out the packet was for the firewall itself.
     let dst = if e.oif.is_empty() { "firewall".into() } else { e.dst.to_string() };
     Some(format!("/firewall/rules?edit=new&action={}&iface={zone}&proto={proto}&src={}&dst={dst}&port={port}&name={}", if e.verdict() == "accept" { "drop" } else { "accept" }, e.src, enc("Dal registro")))
 }
 
 fn firewall(cx: &Ctx) -> Vec<Msg> {
+    // Once for all the lines: every view copies the whole config.
+    let s = &cx.e.settings;
+    let mut zones = vec![(s.wan.to_string(), "wan".to_string())];
+    zones.extend(cx.e.view().running.inside(s).into_iter().map(|(name, dev, _)| (dev, name)));
     nflog::recent(READ, |_| true).into_iter().map(|e| {
-        let (level, what) = match e.verdict() { "accept" => (6, "Passato"), "reject" => (4, "Rifiutato"), _ => (4, "Bloccato") };
+        let (level, what) = match e.verdict() { _ if translated(&e) => (6, "Tradotto"), "accept" => (6, "Passato"), "reject" => (4, "Rifiutato"), _ => (4, "Bloccato") };
         let way = if e.oif.is_empty() { e.iif.clone() } else { format!("{} → {}", e.iif, e.oif) };
         Msg {
-            time: e.time, from: 0, level, src: Some((e.src, e.sport)), dst: Some((e.dst, e.dport)), text: format!("{what}: {}, {}, {way}", e.rule, e.protocol()), rule: rule(cx, &e),
+            time: e.time, from: 0, level, src: Some((e.src, e.sport)), dst: Some((e.dst, e.dport)), text: format!("{what}: {}, {}, {way}", e.rule, e.protocol()), rule: rule(&zones, &e),
             more: vec![("Regola", e.rule), ("Interfacce", way), ("Byte", e.len.to_string()), ("Flag TCP", e.flags)],
         }
     }).collect()
@@ -224,7 +233,7 @@ pub fn log(cx: &Ctx) -> Html {
                         @for (label, value) in m.more.iter().filter(|x| !x.1.trim().is_empty()) { dt { (label) } dd { bdi { (value) } } }
                     }
                     @if m.rule.is_some() {
-                        p { (follow(m)) ". Il modulo si apre già compilato, solo per questi due indirizzi e questa porta: finché non premi Salva non cambia niente." }
+                        p { (follow(m)) ". Il modulo si apre già compilato, solo per questi due indirizzi e questo servizio: finché non premi Salva non cambia niente." }
                         p.hint { "La regola nuova va in fondo all'elenco. Se a decidere è stata un'altra regola, poi spostala sopra quella." }
                     }
                 }
@@ -234,7 +243,7 @@ pub fn log(cx: &Ctx) -> Html {
             h2 { "Da dove viene la gravità" }
             ul {
                 li { b { "Sistema. " } "La scrive il programma che manda il messaggio. Chi non la scrive vale 6." }
-                li { b { "Firewall. " } "Un pacchetto bloccato o rifiutato vale 4, uno passato 6." }
+                li { b { "Firewall. " } "Un pacchetto bloccato o rifiutato vale 4, uno passato o tradotto da un port forward 6. Tradotto non vuol dire passato: le regole vengono dopo." }
                 li { b { "Audit. " } "Sempre 5: qualcuno ha fatto qualcosa, e non è detto che sia un problema." }
                 li { b { "Suricata. " } "Ha solo tre priorità sue. Qui alta vale 2, media 4 e bassa 5: la traduzione è nostra, il numero vero è nei dettagli." }
             }

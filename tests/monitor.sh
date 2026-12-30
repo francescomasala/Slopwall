@@ -67,6 +67,12 @@ hasnt "a forged link is escaped" "$(cat "$tmp/out")" "<script"; has "a box can b
 code "$U$L?from=firewall&addr=10.91.0.1" >/dev/null
 has "a packet for the firewall itself" "$(cat "$tmp/out")" "iface=wan&amp;proto=tcp&amp;src=10.91.0.2&amp;dst=firewall&amp;port=81"
 
+# A port forward is no verdict: a rule against that address of the firewall would block nothing, so none is offered.
+apply "{\"chaos\":0,\"forwards\":[${F/\"name\"/\"log\":true,\"name\"}]}"; confirm; can "$w" 10.91.0.1 8080
+soon "a port forward: translated, not passed" "text '$L?from=firewall'" "Tradotto: Port forward 1: web"
+code "$U$L?from=firewall&text=tradotto" >/dev/null; more=$(grep -o '/monitoring/log?[^"]*#riga' "$tmp/out" | head -1 | sed 's/&amp;/\&/g')
+code "$U${more%#riga}" >/dev/null; has "its details" "$(cat "$tmp/out")" "Flag TCP"; hasnt "and no rule that would do nothing" "$(cat "$tmp/out")" "edit=new"
+
 # The NAT page says what the kernel does, in its order.
 apply '{"chaos":0,"reflection":true,"forwards":[{"name":"uno","port":"8080","to":"10.92.0.2","to_port":80},{"name":"spento","on":false,"port":"82","to":"10.92.0.7"},{"name":"due","port":"8081","to":"10.92.0.3"}],
   "onetoone":[{"ext":"10.91.0.50","int":"10.92.0.9"}],"outbound":[{"src":"10.92.0.4","dst":"10.20.0.0/16","nonat":true},{"src":"10.92.0.5","to":"10.91.0.50"}]}'; confirm
