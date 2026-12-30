@@ -48,7 +48,7 @@ shut "on, waiting"
 # To the logs the reserve is the Internet too: a rule for its packets is a WAN rule.
 link() { for _ in $(seq 40); do code "$U/live/$1" >/dev/null; grep -o "$2[^\"]*" "$tmp/out" | sed 's/&amp;/\&/g' | grep "$3" | head -1 | grep . && return; sleep 0.2; done; }
 has "a rule for a packet on the reserve" "$(link messages /firewall/rules?edit=new src=10.94.0.2)" "iface=wan&"
-code "$U$(link log /firewall/log/oracle? in=fv)" >/dev/null; has "the Oracle knows the reserve" "$(cat "$tmp/out")" "Internet (fv)"
+code "$U$(link log /firewall/log/oracle? in=fv)" >/dev/null; has "the Oracle knows the reserve" "$(cat "$tmp/out")" "Internet, dalla WAN di riserva (fv)"
 is "the first WAN is used" "$(line)" prima
 in_ "port forward on the first" "$w" 10.91.0.1 8080
 in_ "port forward on the reserve: the answer leaves from there" "$v" 10.94.0.1 8080

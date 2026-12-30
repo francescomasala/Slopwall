@@ -8,7 +8,7 @@ let
     connections {
       fw {
         version = 2
-        local_addrs = 203.0.113.1
+        local_addrs = 203.0.113.1, 8.8.8.8
         proposals = aes256gcm16-prfsha384-ecp384
         local {
           auth = psk
@@ -49,7 +49,7 @@ base.extend {
   modules = [{
     name = lib.mkForce "slopwall-ipsec";
     nodes.fw.environment.systemPackages = [ pkgs.strongswan pkgs.nftables ];
-    nodes.world.environment.systemPackages = [ pkgs.strongswan ];
+    nodes.world.environment.systemPackages = [ pkgs.strongswan pkgs.nftables ];
     nodes.world.boot.kernelModules = [ "xfrm_user" "esp4" ];
     testScript = lib.mkForce (base.prelude + ''
       key = "Segreto-{40C3}#%"
@@ -177,6 +177,39 @@ base.extend {
           reaches(lan, far, 8000, 240)
           reaches(wan, near, 9000, 60)
 
+      with subtest("the first provider goes silent: the tunnel moves to the reserve, and back"):
+          spare = "ip netns exec spare "
+          world.succeed(
+              "ip netns add spare; ip link set spare1 netns spare; ip -n spare link set lo up; ip -n spare link set spare1 up",
+              "ip -n spare addr add 198.51.100.1/24 dev spare1; ip -n spare addr add 9.9.9.9/32 dev lo",
+              # Behind both providers there is the same Internet.
+              "ip link add back netns wan type veth peer name back netns spare; ip -n wan link set back up; ip -n spare link set back up",
+              "ip -n wan addr add 10.255.0.1/30 dev back; ip -n spare addr add 10.255.0.2/30 dev back",
+              f"ip -n wan route add 198.51.100.0/24 via 10.255.0.2; ip -n spare route add 8.8.8.8 via 10.255.0.1; {spare} sysctl -w net.ipv4.ip_forward=1",
+              f"systemd-run -E PATH {spare} dnsmasq -k -C /dev/null --user=root --port=0 --pid-file= --dhcp-range=198.51.100.50,198.51.100.60 --dhcp-leasefile=/tmp/spare-leases",
+          )
+          # An address that both lines lead to: 203.0.113.1 is a neighbour on the first one. Everything else is on too.
+          world.succeed("ip -n wan addr add 8.8.8.8/32 dev lo")
+          apply(wan2={"on": True, "iface": "spare0", "probe": "9.9.9.9", "failures": 2, "back": 5}, ipsec=[row | {"peer": "8.8.8.8", "peer_id": "203.0.113.1"}],
+                ipv6={"on": True, "prefix": "2001:db8:40c3::/56"}, wg=[{"name": "casa"}])
+          confirm()
+          fw.wait_until_succeeds("ip route show table 142 | grep -F 'dev spare0'", timeout=300)
+          reaches(lan, far, 8000)
+          world.succeed(f"{wan} nft 'table inet silent {{ chain in {{ type filter hook prerouting priority -300; iifname wan1 drop; }}; }}'")
+          fw.wait_until_succeeds("ip route get 8.8.8.8 | grep -F 'dev spare0'", timeout=120)
+          reaches(lan, far, 8000, 180)
+          reaches(wan, near, 9000, 60)
+          assert not can(spare, "192.168.99.1", 22)
+          world.succeed(f"{wan} nft delete table inet silent")
+          fw.wait_until_succeeds("ip route get 8.8.8.8 | grep -F 'dev wan0'", timeout=120)
+          reaches(lan, far, 8000, 180)
+          reaches(wan, near, 9000, 60)
+          fw.succeed("nft list chain inet slopwall forward | grep -F 'meta nfproto ipv6 drop'")
+          assert state()["problems"] == [], state()["problems"]
+          apply(wan2={"on": False}, ipsec=[row], ipv6={"on": False}, wg=[])
+          confirm()
+          reaches(lan, far, 8000)
+
       with subtest("another key: the page says why, and it comes back with the right one"):
           site("Sbagliata-40C3")
           fw.succeed("systemctl restart slopwall-ipsec")
@@ -214,11 +247,13 @@ base.extend {
               world.fail(f"{mgmt} {api}/apply -d '{json.dumps(config)}'")
           reaches(lan, far, 8000)
 
-      with subtest("the sandbox: three capabilities, its config and nothing else"):
+      with subtest("the sandbox: three capabilities at most, its config and nothing else"):
           p = fw.succeed("systemctl show -P MainPID slopwall-ipsec").strip()
           assert fw.succeed(f"nsenter -t {p} -m /bin/sh -c 'cd /var/lib/slopwall; echo *'").strip() == "ipsec"
           fw.succeed(f"nsenter -t {p} -m /bin/sh -c '[ ! -e /run/slopwall ] && [ ! -e /run/dbus ] && [ ! -e /run/systemd/private ]'")
-          assert fw.succeed(f"grep CapEff /proc/{p}/status").split()[1] == "0000000000003400"
+          # strongSwan gives some of the three back once it listens.
+          have = int(fw.succeed(f"grep CapEff /proc/{p}/status").split()[1], 16)
+          assert have & 0x1000 and not have & ~0x3400, hex(have)
 
       with subtest("after a reboot the daemon starts it"):
           fw.reboot()
