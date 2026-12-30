@@ -53,10 +53,25 @@ fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
 }
 
-/// The same after a change. An earlier part may need what a later one gives up, like the route of a site that moves from IPsec to
-/// WireGuard: a failure counts only if it is still there in a second round.
-fn settle(cfg: &Config, s: &Settings) -> Vec<String> {
-    if parts(cfg, s).is_empty() { vec![] } else { parts(cfg, s) }
+/// The same for a new config. Gives back the problems that are still there, and stops at one that is not among them.
+/// An earlier part may need what a later one gives up, like the route of a site that moves from IPsec to WireGuard: so there is a
+/// second round. Not after a command that hangs: until this ends nobody can confirm, and nothing rolls back.
+fn settle(cfg: &Config, s: &Settings, known: &[String]) -> Result<Vec<String>, String> {
+    let start = Instant::now();
+    for last in [false, true] {
+        let (mut found, mut again) = (vec![], false);
+        for (name, part) in PARTS {
+            let Err(e) = part(cfg, s) else { continue };
+            let e = format!("{name}: {e}");
+            if !known.contains(&e) {
+                if last || start.elapsed() > Duration::from_secs(3) { return Err(e) }
+                again = true;
+            }
+            found.push(e);
+        }
+        if !again { return Ok(found) }
+    }
+    unreachable!("the last round has no other end")
 }
 
 pub struct Engine {
@@ -122,7 +137,7 @@ impl Engine {
         let (active, broken) = load(&settings)?;
         let factory = broken.is_some() || !state_dir().join("config.json").exists();
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        let problems = settle(&active, &settings);
+        let problems = parts(&active, &settings);
         // No schedules yet: one may have changed since the rules went in, so the first round loads them again.
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules: vec![] }) });
         audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
@@ -227,12 +242,8 @@ impl Engine {
         // Read before the rules go in: one that changes from here on is for the next round of `tend`.
         let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
-        let known = settle(&cfg, &self.settings);
         // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
-        if let Some(e) = known.iter().find(|e| !st.problems.contains(e)) {
-            self.back_to(st.running());
-            return Err(e.clone());
-        }
+        let known = settle(&cfg, &self.settings, &st.problems).inspect_err(|_| self.back_to(st.running()))?;
         st.applies += 1;
         let id = st.applies;
         (st.schedules, st.problems) = (schedules, known);
@@ -255,7 +266,7 @@ impl Engine {
             eprintln!("rollback failed, restarting: {e}");
             std::process::exit(1);
         }
-        for e in settle(cfg, &self.settings) {
+        for e in parts(cfg, &self.settings) {
             eprintln!("rollback: {e}");
         }
     }

@@ -249,7 +249,7 @@ Avvisa su ntfy o in una stanza Matrix quando c'è un problema, quando le regole 
 3. Manda il messaggio di prova.
 4. Applica e conferma: solo le righe confermate mandano avvisi.
 
-Parte al massimo un messaggio al minuto. Su un server ntfy pubblico il nome dell'argomento vale come una password: sceglilo difficile. Se cade la linea, gli avvisi partono quando torna.
+Parte al massimo un messaggio al minuto. Su un server ntfy pubblico il nome dell'argomento vale come una password: sceglilo difficile. Se cade la linea, gli avvisi partono quando torna, o appena si esce dalla WAN di riserva.
 
 ### Sistema: Impostazioni: Pianificazioni
 
