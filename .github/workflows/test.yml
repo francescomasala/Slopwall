@@ -19,7 +19,7 @@ jobs:
   nixos:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { check: [vm, suricata] } }
+    strategy: { fail-fast: false, matrix: { check: [vm, suricata, iso] } }
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31

@@ -19,6 +19,7 @@ The user widened the brief at 40C3, and these count as much as the rest:
 - `src/engine.rs`: draft, apply, confirm, roll back. `PARTS` are the modules that bring Linux to what the config says, every 15 seconds and at every apply.
 - `src/nft.rs`: the whole ruleset, one transaction. `src/net.rs`, `dns.rs`, `wireguard.rs`, `shaper.rs`, `syslog.rs`, `nflog.rs`: the other parts.
 - `src/gui.rs`: layout, menu, grids, forms. `src/pages/mod.rs`: the menu, one line per page. `src/pages/*.rs`: the pages.
+- `nix/iso.nix`: the installer image. `nix/installa.sh` is the command on it, `nix/iso-test.py` drives it in QEMU over the serial port.
 - `tests/*.sh`: one part per module, sourced by `test.sh`, all run side by side.
 
 ## What to build
