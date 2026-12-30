@@ -208,9 +208,9 @@ in
         RuntimeDirectoryMode = "0700";
         UMask = "0077";
         # Root, but with three capabilities, and it sees its config and nothing else of slopwall. The empty /run hides the GUI,
-        # D-Bus and systemd, which would obey root. What it gets back: readiness, log, names.
+        # D-Bus and systemd, which would obey root. What it gets back: readiness and log.
         TemporaryFileSystem = sandbox.TemporaryFileSystem ++ [ "/run:ro" "/var/lib:ro" ];
-        BindReadOnlyPaths = [ ipsecDir "/run/systemd/notify" "/run/systemd/journal" "-/run/systemd/resolve" "-/run/nscd" ];
+        BindReadOnlyPaths = [ ipsecDir "/run/systemd/notify" "/run/systemd/journal" ];
         BindPaths = [ "/run/slopwall-ipsec" ];
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW";
         RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_UNIX";

@@ -2,7 +2,7 @@
 //! send there is not encrypted, what comes out of it was. strongSwan negotiates, interfaces and routes are ours.
 use crate::{audit::sha256, config::{Config, Ipsec, Net, Secret, Settings}, engine::state_dir, nft, sys};
 use serde_json::{Map, Value};
-use std::{collections::{BTreeMap, BTreeSet}, fs::{self, DirBuilder, Permissions}, io::{ErrorKind, Read}, iter::Peekable, net::{Ipv4Addr, ToSocketAddrs}, os::unix::fs::{DirBuilderExt, PermissionsExt}, path::{Path, PathBuf}, str::Chars, sync::Mutex, thread};
+use std::{collections::{BTreeMap, BTreeSet}, fs::{self, DirBuilder, Permissions}, io::{ErrorKind, Read}, iter::Peekable, net::{Ipv4Addr, ToSocketAddrs}, os::unix::fs::{DirBuilderExt, PermissionsExt}, path::{Path, PathBuf}, str::Chars, sync::{Mutex, mpsc::channel}, thread, time::Duration};
 
 const UNIT: &str = "slopwall-ipsec.service";
 const URI: &str = "unix:///run/slopwall-ipsec/charon.vici";
@@ -68,7 +68,8 @@ fn open(t: &Ipsec) -> Result<Vec<u8>, String> {
 // ---------------------------------------------------------------- checks
 
 pub fn check(cfg: &Config) -> Result<(), String> {
-    if let Some(t) = cfg.ipsec.iter().find(|t| ["lan", "wan", "mgmt", "any"].contains(&&*t.name) || cfg.networks.iter().any(|n| n.name == t.name) || cfg.wg.iter().any(|w| w.name == t.name)) {
+    // The files of strongSwan have an "include" of their own.
+    if let Some(t) = cfg.ipsec.iter().find(|t| ["lan", "wan", "mgmt", "any", "include"].contains(&&*t.name) || cfg.networks.iter().any(|n| n.name == t.name) || cfg.wg.iter().any(|w| w.name == t.name)) {
         return Err(format!("{TITLE}: il nome «{}» è già preso", t.name));
     }
     let mut taken: Vec<(Net, String)> = cfg.networks.iter().filter(|n| n.on).map(|n| (n.addr.net(), format!("la rete «{}»", n.name))).collect();
@@ -76,6 +77,7 @@ pub fn check(cfg: &Config) -> Result<(), String> {
     // A peer with 0.0.0.0/0 may send anything, but gets no route for it.
     taken.extend(cfg.peers.iter().filter(|p| p.on).flat_map(|p| &p.ips).filter(|n| n.1 > 0).map(|n| (*n, "un peer WireGuard".into())));
     let (mut peers, mut ids) = (BTreeSet::new(), BTreeSet::new());
+    let mut callers = BTreeSet::new();
     for t in on(cfg) {
         let at = format!("{TITLE}, «{}»", t.name);
         if t.psk.is_none() {
@@ -86,6 +88,10 @@ pub fn check(cfg: &Config) -> Result<(), String> {
         }
         if !peers.insert(&*t.peer) {
             return Err(format!("{at}: {} ha già un tunnel. Aggiungi le reti a quella riga", t.peer));
+        }
+        // It finds the key by this, so the second tunnel would try the key of the first.
+        if !callers.insert(theirs(t).to_ascii_lowercase()) {
+            return Err(format!("{at}: un altro tunnel ha già «{}» come identità dell'altra sede. Ne serve una diversa per ogni sede", theirs(t)));
         }
         if ids.replace(id(&t.name)).is_some() {
             return Err(format!("{at}: scegli un altro nome, questo si confonde con quello di un altro tunnel"));
@@ -109,14 +115,20 @@ fn id(name: &str) -> u32 {
     u32::from_str_radix(&sha256(name.as_bytes())[..8], 16).unwrap_or(0).max(1)
 }
 
+/// How the other site calls itself.
+fn theirs(t: &Ipsec) -> &str {
+    t.peer_id.as_deref().unwrap_or(&t.peer)
+}
+
 /// One pair of networks each: an ASA takes no more than one per child.
 fn children(t: &Ipsec) -> impl Iterator<Item = (String, &Net, &Net)> {
     t.local.iter().enumerate().flat_map(move |(a, l)| t.remote.iter().enumerate().map(move |(b, r)| (format!("{}-{a}-{b}", t.name), l, r)))
 }
 
-fn render(t: &Ipsec, key: &[u8]) -> String {
+/// With addresses in the place of a name: strongSwan would stop everything while it asks a DNS server that is down.
+fn render(t: &Ipsec, at: &[Ipv4Addr], key: &[u8]) -> String {
     let (_, ike, esp) = SUITES.iter().find(|s| s.0 == t.suite).unwrap_or(&SUITES[0]);
-    let (name, number, theirs) = (&t.name, id(&t.name), t.peer_id.as_deref().unwrap_or(&t.peer));
+    let (name, number, theirs) = (&t.name, id(&t.name), theirs(t));
     let ours = t.own_id.as_ref().map_or(String::new(), |i| format!("      id = \"{i}\"\n"));
     // With the trap as well a tunnel that was refused tries again at the next packet.
     let (start, closed, dead, tries) = if t.start == "start" { ("trap|start", "start", "restart", 0) } else { ("trap", "trap", "trap", 1) };
@@ -139,7 +151,7 @@ fn render(t: &Ipsec, key: &[u8]) -> String {
       id = \"{theirs}\"
     }}
     children {{
-", t.peer);
+", at.iter().map(Ipv4Addr::to_string).collect::<Vec<_>>().join(", "));
     for (child, local, remote) in children(t) {
         out += &format!("      {child} {{
         local_ts = {local}
@@ -191,14 +203,20 @@ charon-systemd {{
 /// Addresses behind the names, and when we last asked.
 static FOUND: Mutex<BTreeMap<String, (u64, Vec<Ipv4Addr>)>> = Mutex::new(BTreeMap::new());
 
-/// Addresses that the WAN opens IKE and ESP for.
-pub fn peers(cfg: &Config) -> BTreeSet<Ipv4Addr> {
-    let found = FOUND.lock().unwrap();
-    on(cfg).flat_map(|t| t.peer.parse().map_or_else(|_| found.get(&*t.peer).map_or(vec![], |f| f.1.clone()), |ip| vec![ip])).collect()
+/// Where a tunnel goes. Nothing yet for a name that DNS does not know.
+pub fn addresses(t: &Ipsec) -> Vec<Ipv4Addr> {
+    t.peer.parse().map_or_else(|_| FOUND.lock().unwrap().get(&*t.peer).map_or(vec![], |f| f.1.clone()), |ip| vec![ip])
 }
 
-/// Names can take long to resolve, so nobody waits for it: what it finds goes into the rules at the next round.
+/// Addresses that the WAN opens IKE and ESP for.
+pub fn peers(cfg: &Config) -> BTreeSet<Ipv4Addr> {
+    on(cfg).flat_map(addresses).collect()
+}
+
+/// Names can take long to resolve. The first time we wait a moment, or every restart would cut the tunnel; after that nobody waits,
+/// and what it finds goes in at the next round.
 fn look_up(cfg: &Config) {
+    let (asked, answers) = channel::<()>();
     for host in on(cfg).map(|t| t.peer.to_string()).filter(|h| h.parse::<Ipv4Addr>().is_err()) {
         let mut found = FOUND.lock().unwrap();
         let entry = found.entry(host.clone()).or_default();
@@ -206,19 +224,26 @@ fn look_up(cfg: &Config) {
         if sys::now().abs_diff(entry.0) < if entry.1.is_empty() { 10 } else { 60 } {
             continue;
         }
+        let first = (entry.0 == 0).then(|| asked.clone());
         entry.0 = sys::now();
         thread::spawn(move || {
-            let ips: Vec<_> = (&*host, 500).to_socket_addrs().into_iter().flatten().filter_map(|a| match a.ip() { std::net::IpAddr::V4(ip) => Some(ip), _ => None }).collect();
+            let mut ips: Vec<_> = (&*host, 500).to_socket_addrs().into_iter().flatten().filter_map(|a| match a.ip() { std::net::IpAddr::V4(ip) => Some(ip), _ => None }).collect();
+            // DNS servers like to shuffle them.
+            ips.sort();
+            ips.dedup();
             // A DNS server that is down is no reason to close the door.
             if !ips.is_empty() {
                 FOUND.lock().unwrap().entry(host).or_default().1 = ips;
             }
+            drop(first);
         });
     }
+    drop(asked);
+    // Nobody sends anything: it ends when the last one is done.
+    let _ = answers.recv_timeout(Duration::from_secs(2));
 }
 
 fn let_in(cfg: &Config) -> Result<(), String> {
-    look_up(cfg);
     let want = peers(cfg);
     let have: BTreeSet<Ipv4Addr> = nft::elements("sites").iter().filter_map(|(v, _)| v.as_str()?.parse().ok()).collect();
     if want == have {
@@ -261,13 +286,19 @@ fn up(t: &Ipsec, now: &Value) -> Result<(), String> {
         sys::run(&["ip", "route", "del", old, "dev", &dev, "proto", PROTO])?;
     }
     let all = sys::json(&["ip", "-j", "route", "show"])?;
-    for (new, src) in want.difference(&have) {
-        let net: Net = new.parse().map_err(|()| new.clone())?;
-        // Taking over a part of the LAN or of the management network would lock people out.
+    for new @ (to, src) in &want {
+        let net: Net = to.parse().map_err(|()| to.clone())?;
+        // Taking over a part of the LAN or of the management network would lock people out. Its cable may come back after we were here.
         if let Some(r) = rows(&all).find(|r| r["dev"] != *dev && r["dst"].as_str().and_then(|d| d.parse::<Net>().ok()).is_some_and(|d| d.overlaps(&net))) {
-            return Err(format!("la rete remota {new} si sovrappone a {}, che è collegata a {}", r["dst"].as_str().unwrap_or_default(), r["dev"].as_str().unwrap_or("un'altra porta")));
+            if have.contains(new) {
+                sys::run(&["ip", "route", "del", to, "dev", &dev, "proto", PROTO])?;
+            }
+            return Err(format!("la rete remota {to} si sovrappone a {}, che è collegata a {}", r["dst"].as_str().unwrap_or_default(), r["dev"].as_str().unwrap_or("un'altra porta")));
         }
-        let mut cmd = vec!["ip", "route", "add", new, "dev", &dev, "proto", PROTO];
+        if have.contains(new) {
+            continue;
+        }
+        let mut cmd = vec!["ip", "route", "add", to, "dev", &dev, "proto", PROTO];
         cmd.extend(src.iter().flat_map(|s| ["src", s]));
         sys::run(&cmd)?;
     }
@@ -279,6 +310,7 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     if on(cfg).next().is_none() && !dir().exists() {
         return Ok(());
     }
+    look_up(cfg);
     let mut wrong = vec![];
     let now = sys::json(&["ip", "-j", "-d", "addr"])?;
     for l in rows(&now).filter(|l| ours(l) && on(cfg).all(|t| l["ifname"] != *t.dev())) {
@@ -288,7 +320,10 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     for t in on(cfg) {
         // A tunnel without its interface is not even negotiated.
         match up(t, &now).and_then(|()| open(t)) {
-            Ok(key) => text += &render(t, &key),
+            Ok(key) => match addresses(t) {
+                at if at.is_empty() => {}
+                at => text += &render(t, &at, &key),
+            },
             Err(e) => wrong.push(format!("tunnel «{}»: {e}", t.name)),
         }
     }
@@ -370,6 +405,9 @@ fn parse(it: &mut Peekable<Chars>) -> Map<String, Value> {
 
 pub fn connect(cfg: &Config, name: &str) -> Result<(), String> {
     let t = on(cfg).find(|t| *t.name == *name).ok_or("Questo tunnel non è in funzione")?;
+    if addresses(t).is_empty() {
+        return Err(format!("«{name}» non si collega: {UNKNOWN}"));
+    }
     for (child, ..) in children(t) {
         swanctl(&["--initiate", "--ike", name, "--child", &child, "--timeout", "15"]).map_err(|_| format!("«{name}» non si collega: {}", trouble().get(name).map_or("nessuna risposta in 15 secondi", |e| e)))?;
     }
@@ -379,6 +417,8 @@ pub fn connect(cfg: &Config, name: &str) -> Result<(), String> {
 pub fn disconnect(name: &str) -> Result<(), String> {
     swanctl(&["--terminate", "--ike", name, "--timeout", "10"]).map(drop).map_err(|_| format!("«{name}» non era collegato"))
 }
+
+pub const UNKNOWN: &str = "il nome dell'altra sede non si trova nel DNS";
 
 /// What strongSwan writes, and what it means.
 const WHY: &[(&str, &str)] = &[
@@ -393,7 +433,6 @@ const WHY: &[(&str, &str)] = &[
     ("no acceptable traffic selectors", "le due sedi non hanno le stesse reti"),
     ("peer not responding", "l'altra sede non risponde"),
     ("giving up after", "l'altra sede non risponde"),
-    ("unable to resolve", "il nome dell'altra sede non si trova nel DNS"),
 ];
 
 /// Last trouble of every tunnel since it last came up. Under "" what strongSwan could not give to any of them.
@@ -404,6 +443,8 @@ pub fn trouble() -> BTreeMap<String, &'static str> {
         let (what, name) = (l["MESSAGE"].as_str().unwrap_or_default(), l["IKE_SA_NAME"].as_str().unwrap_or_default());
         if what.starts_with("CHILD_SA") && what.contains(" established") {
             out.remove(name);
+            // Who was refused calls again: if it still goes on, it is back in a moment.
+            out.remove("");
         } else if let Some((_, why)) = WHY.iter().find(|w| what.contains(w.0)) {
             out.insert(name.to_string(), *why);
         }
@@ -426,19 +467,23 @@ mod tests {
     fn overlaps_and_secrets_are_refused() {
         assert!(row(json!({})).is_ok());
         for bad in [json!({"remote": "10.1.0.128/25"}), json!({"remote": "10.0.0.0/8"}), json!({"remote": "10.9.0.7"}), json!({"remote": "0.0.0.0/0"}), json!({"remote": "203.0.113.0/24"}), json!({"remote": "10.2.0.0/24,10.2.0.9"}),
-            json!({"remote": ""}), json!({"local": ""}), json!({"psk": ""}), json!({"name": "ospiti"}), json!({"name": "wan"}), json!({"peer_id": "a\" b"}), json!({"suite": "des"})] {
+            json!({"remote": ""}), json!({"local": ""}), json!({"psk": ""}), json!({"name": "ospiti"}), json!({"name": "wan"}), json!({"name": "include"}), json!({"peer_id": "a\" b"}), json!({"suite": "des"})] {
             assert!(row(bad.clone()).is_err(), "{bad}");
         }
         // The key itself in the place of its name: refused, and not repeated in the error.
         assert!(!row(json!({"psk": "parola-segreta"})).unwrap_err().contains("segreta"));
+        // Two sites with one name: strongSwan could not tell their keys apart.
+        let site = |name, peer, remote, id: &str| json!({"name": name, "peer": peer, "peer_id": id, "psk": "psk-0123456789abcdef0123456789abcdef", "local": "10.1.0.0/24", "remote": remote});
+        let two = |id| Config::new(&json!({"ipsec": [site("a", "192.0.2.1", "10.2.0.0/24", "asa"), site("b", "192.0.2.2", "10.3.0.0/24", id)]}));
+        assert!(two("ASA").is_err() && two("altro").is_ok());
         assert!(row(json!({"on": false, "psk": "", "remote": "0.0.0.0/0"})).is_ok());
     }
 
     #[test]
     fn config_of_strongswan() {
         let cfg = row(json!({"peer_id": "sede.example", "start": "trap"})).unwrap();
-        let text = render(&cfg.ipsec[0], b"a\"}b");
-        for part in ["torino-0-1 {\n        local_ts = 10.1.0.0/24\n        remote_ts = 10.3.0.0/24\n", "id = \"sede.example\"\n    secret = 0x61227d62\n", "start_action = trap\n", "version = 2"] {
+        let text = render(&cfg.ipsec[0], &[Ipv4Addr::new(198, 51, 100, 1), Ipv4Addr::new(198, 51, 100, 2)], b"a\"}b");
+        for part in ["torino-0-1 {\n        local_ts = 10.1.0.0/24\n        remote_ts = 10.3.0.0/24\n", "id = \"sede.example\"\n    secret = 0x61227d62\n", "start_action = trap\n", "version = 2", "remote_addrs = 198.51.100.1, 198.51.100.2\n"] {
             assert!(text.contains(part), "{part}: {text}");
         }
         assert_eq!(text.matches('{').count(), text.matches('}').count());

@@ -10,7 +10,7 @@ pub fn tunnels(cx: &Ctx) -> Html {
         @if weak { p.warn { b { "Un tunnel usa la cifratura per ASA vecchi. " } "SHA-1 e il gruppo 5 sono sotto gli standard di oggi. Tienila solo finché l'altro apparato non sa fare di meglio." } }
         ul {
             li { "Solo IKEv2 con chiave precondivisa. Le due sedi devono avere la stessa chiave, la stessa cifratura e le stesse reti, scritte a rovescio." }
-            li { "Il tunnel nasce chiuso: dall'altra sede non si arriva a niente e nemmeno dalla LAN si va di là. Servono righe in " a href="/firewall/rules" { "Firewall: Regole" } ": per andare, interfaccia LAN e destinazione la rete remota; per far entrare, interfaccia con il nome del tunnel." }
+            li { "Il tunnel nasce chiuso: dall'altra sede risponde solo il firewall, e solo al ping, e nemmeno dalla LAN si va di là. Servono righe in " a href="/firewall/rules" { "Firewall: Regole" } ": per andare, interfaccia LAN e destinazione la rete remota; per far entrare, interfaccia con il nome del tunnel." }
             li { "La WAN si apre solo per l'indirizzo dell'altra sede: UDP 500, UDP 4500 ed ESP. Management resta fuori, da tutte e due le parti." }
             li { "Nel tunnel non c'è NAT. Il caos non lo tocca: tra le due sedi una regola è una regola. I limiti di banda nemmeno: valgono solo verso Internet." }
             li { "Cambiare una riga fa ripartire tutti i tunnel IPsec, per un paio di secondi." }
@@ -50,7 +50,7 @@ pub fn status_live(cx: &Ctx) -> Html {
     let mut rows = vec![];
     for t in cfg.ipsec.iter().filter(|t| t.on) {
         let mine: Vec<_> = sas.iter().filter(|s| s.0 == *t.name).map(|s| &s.1).collect();
-        let why = trouble.remove(&*t.name);
+        let why = if ipsec::addresses(t).is_empty() { Some(ipsec::UNKNOWN) } else { trouble.remove(&*t.name) };
         let last = || html! { @match why { Some(w) => span.block { (w) }, None => span.none { "–" } } };
         if mine.is_empty() {
             rows.push(vec![html! { b { (t.name) } }, html! { code { (t.peer) } }, html! { "scollegato" }, html! { span.none { "–" } }, html! {}, html! {}, html! {}, last()]);

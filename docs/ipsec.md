@@ -81,8 +81,8 @@ L'ultima è per gli ASA vecchi che non sanno fare altro. Il gruppo 5 è sotto gl
 
 ## Cosa apre e cosa no
 
-- Sulla WAN si aprono UDP 500, UDP 4500 ed ESP, solo per l'indirizzo dell'altra sede e solo se la riga è accesa. Se l'altra sede ha un nome, slopwall lo cerca nel DNS ogni minuto.
-- L'altra sede non riceve DNS, DHCP o Internet, e una regola fluttuante che fa passare non la riguarda. Vale solo quello che dice una riga con il nome del tunnel. Management è fuori portata da tutte e due le parti.
+- Sulla WAN si aprono UDP 500, UDP 4500 ed ESP, solo per l'indirizzo dell'altra sede e solo se la riga è accesa. Se l'altra sede ha un nome, slopwall lo cerca nel DNS ogni minuto, e se l'indirizzo cambia ripartono tutti i tunnel.
+- L'altra sede non riceve DNS, DHCP o Internet, e una regola fluttuante che fa passare non la riguarda. Vale solo quello che dice una riga con il nome del tunnel. Senza righe il firewall le risponde al ping e basta. Management è fuori portata da tutte e due le parti.
 - Nel tunnel non c'è NAT. Se il tunnel non c'è, i pacchetti per l'altra sede vengono scartati: non escono in chiaro.
 - **Caos**: tra le due sedi non tira i dadi. Se con una regola fai uscire l'altra sede su Internet da qui, può solo scartare, mai aprire.
 - **Shaper**: i tubi valgono per il traffico verso Internet. Quello del tunnel va a piena velocità e può occupare la WAN.
@@ -101,6 +101,7 @@ Si scrive nel modulo e poi non si rivede più. Sta in `/var/lib/slopwall/ipsec-k
 | la chiave precondivisa non è la stessa, l'altra sede rifiuta la chiave o l'identità | Una chiave copiata male, o un'identità: vedi sopra se slopwall è dietro un router |
 | non hanno le stesse cifrature | `policy` o `ipsec-proposal` diversi dalla tabella |
 | non ha le stesse reti | L'access-list non è lo specchio della riga di slopwall |
+| il nome dell'altra sede non si trova nel DNS | Un nome scritto male, o il DNS che non va. Il tunnel parte da solo quando il nome si trova |
 | non risponde | L'indirizzo, oppure qualcuno in mezzo che blocca UDP 500 e 4500 |
 | Collegato, ma non passa niente | Mancano le regole su slopwall, o la riga di NAT sull'ASA |
 

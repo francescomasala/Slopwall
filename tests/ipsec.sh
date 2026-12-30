@@ -64,10 +64,21 @@ has "refused: the good route stays" "$(inside ip route)" "10.77.0.0/24 dev xf-to
 is "a key that is not on this machine is refused" "$(code "${J[@]}" -d "$(conf "$(row | sed "s/$psk/psk-00000000000000000000000000000000/")")" $U/api/apply)" 400
 has "and it says so" "$(cat "$tmp/out")" "riscrivila nella riga"
 
+# The cable of the management network comes back after the tunnel took its addresses.
+ip -n "$f" link set fm down; apply "$(conf "$(row 10.93.0.0/24)")"
+has "a network without its cable goes unseen" "$(inside ip route)" "10.93.0.0/24 dev xf-torino"
+confirm; ip -n "$f" link set fm up; for _ in $(seq 40); do [[ $(inside ip route) == *"10.93.0.0/24 dev xf-"* ]] || break; sleep 0.5; done
+hasnt "the cable is back: the tunnel gives way" "$(inside ip route)" "10.93.0.0/24 dev xf-"
+allow "and MGMT gets in" "$m" 10.93.0.1 22; has "and the page says so" "$(api state | jq -c .problems)" "si sovrappone"
+apply "$(conf "$(row)")"; confirm
+
 two="$(row),$(row 10.78.0.0/24 | sed 's/torino/milano/; s/10.91.0.2/localhost/')"
 apply "$(conf "$two")"; has "a second tunnel" "$(inside ip route)" "10.78.0.0/24 dev xf-milano"
+has "strongSwan gets the address behind the name, so it never waits for DNS" "$(cat "$tmp/ipsec/swanctl.conf")" "remote_addrs = 127.0.0.1"
 expire
 hasnt "not confirmed: it is gone" "$(inside ip route; cat "$tmp/ipsec/swanctl.conf")" milano
+apply "$(conf "$(row | sed 's/10.91.0.2/sede.invalid/')")"; hasnt "a name that nobody knows: not for strongSwan" "$(cat "$tmp/ipsec/swanctl.conf")" remote_addrs
+is "connect to it is refused" "$(post /vpn/ipsec/status do=connect:torino)" 400; has "and it says why" "$(cat "$tmp/out")" "non si trova nel DNS"
 apply "$(conf "")"
 hasnt "no tunnel: interface and route gone" "$(inside ip link; inside ip route)" xf-torino
 hasnt "no tunnel: the WAN is closed again" "$(rules)" 4500
