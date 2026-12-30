@@ -57,6 +57,7 @@ class H(socketserver.StreamRequestHandler):
     def handle(self):
         for l in self.rfile: self.wfile.write(l)
 socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer.address_family = '"$([ "${3:-4}" = 6 ] && echo 10 || echo 2)"'
 socketserver.ThreadingTCPServer(("", '"$2"'), H).serve_forever()' & }
 eve() { sleep 0.5; cat "$tmp/suricata/run/eve.json" 2>/dev/null || true; }
 echoer "$w" 7000; echoer "$l" 7001
@@ -135,6 +136,18 @@ is "port forward" "$(say "$w" 10.91.0.1 8080 buongiorno)" buongiorno
 is "port forward: a drop rule drops" "$(say "$w" 10.91.0.1 8080 vietatissimo)" silence
 can "$w" 10.91.0.1 23 || true
 is "who touched a trap is banned" "$(say "$w" 10.91.0.1 8080 buongiorno)" silence
+
+if [ -e /proc/sys/net/ipv6 ]; then
+  ip -n "$l" addr add 2001:db8:40c3::2/64 dev e0 nodad; ip -n "$l" -6 route add default via 2001:db8:40c3::1
+  ip -n "$f" addr add 2001:db8:1::1/64 dev fw nodad; ip -n "$w" addr add 2001:db8:1::2/64 dev e0 nodad; ip -n "$w" -6 route add 2001:db8:40c3::/56 via 2001:db8:1::1
+  echoer "$w" 7006 6; sleep 0.5
+  apply "{\"chaos\":0,$S,\"suricata\":{\"on\":true,\"mode\":\"ips\",\"zones\":\"wan\"},\"ipv6\":{\"on\":true,\"prefix\":\"2001:db8:40c3::/56\"}}"; confirm; ready
+  for _ in $(seq 100); do grep -q 'HOME_NET: .*2001:db8:40c3::/64' "$tmp/suricata/suricata.yaml" && ready && break; sleep 0.3; done
+  has "IPv6: the LAN is at home" "$(grep HOME_NET: "$tmp/suricata/suricata.yaml")" "2001:db8:40c3::/64"
+  for _ in $(seq 50); do [ "$(say "$l" 2001:db8:1::2 7006 vietatissimo)" != silence ] || break; sleep 0.5; done
+  is "IPv6: a drop rule drops" "$(say "$l" 2001:db8:1::2 7006 vietatissimo)" silence
+  is "IPv6: the rest passes" "$(say "$l" 2001:db8:1::2 7006 buongiorno)" buongiorno
+fi
 
 speed() { ip netns exec "$l" iperf3 -4 -c 10.91.0.2 -t 2 -J | python3 -c 'import json, sys; print(round(json.load(sys.stdin)["end"]["sum_received"]["bits_per_second"] / 1e6))'; }
 ip netns exec "$w" iperf3 -s >/dev/null 2>&1 & sleep 0.3

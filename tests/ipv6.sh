@@ -100,6 +100,13 @@ if sys.argv[1] == "hear":
             if s.recv(999)[0] == kind: sys.exit(print("yes"))
         except TimeoutError: pass
     print("no")
+elif sys.argv[1] == "ask":
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255); s.settimeout(10)
+    s.sendto(struct.pack(">BBHI", 133, 0, 0, 0), ("ff02::2", 0, 0, socket.if_nametoindex(sys.argv[2])))
+    while (a := s.recv(999))[0] != 134: pass
+    i, options = 16, []
+    while i < len(a): options.append(a[i]); i += a[i + 1] * 8
+    print("lifetime", int.from_bytes(a[6:8]), "dns" if 25 in options else "no dns")
 else:
     s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
     while not os.path.exists(sys.argv[4]): time.sleep(0.05)
@@ -118,10 +125,10 @@ if command -v dig >/dev/null; then
   is "DNS over IPv6 from the LAN" "$(ask AAAA www.example)" 2a02:40c3::80
   is "a blocked name has no IPv6 address either" "$(status cattivo.example)" "status: NXDOMAIN"
 fi
-has "the LAN learns the DNS server" "$(ip netns exec "$l" timeout 70 tcpdump -lvni e0 -c1 'icmp6 and ip6[40] == 134' 2>/dev/null)" "rdnss"
+is "the LAN learns the DNS server, and to forget the router soon" "$(ip netns exec "$l" python3 "$tmp/ra.py" ask e0 0)" "lifetime 180 dns"
 
 # Rows that open something from the Internet are about IPv4.
-apply "$base,\"rules\":[{\"iface\":\"wan\",\"action\":\"accept\",\"dst\":\"firewall\"},{\"iface\":\"any\",\"action\":\"accept\"},{\"iface\":\"any\",\"action\":\"accept\",\"dst\":\"firewall\"}],\"forwards\":[{\"proto\":\"tcp\",\"port\":\"8000\",\"to\":\"10.92.0.2\",\"to_port\":80}],\"wg\":[{\"name\":\"tun\",\"port\":51820}]}"
+apply "$base,\"rules\":[{\"iface\":\"wan\",\"action\":\"accept\",\"dst\":\"firewall\"},{\"iface\":\"any\",\"action\":\"accept\"},{\"iface\":\"any\",\"action\":\"accept\",\"dst\":\"firewall\"}],\"forwards\":[{\"proto\":\"tcp\",\"port\":\"8000\",\"to\":\"10.92.0.2\",\"to_port\":80}]}"
 shut "everything open in IPv4"
 allow "everything open in IPv4: it is" "$w" 10.91.0.1 22
 allow "floating pass towards the firewall: from the LAN" "$l" 2001:db8:40c3::1 22
