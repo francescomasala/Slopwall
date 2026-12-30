@@ -205,6 +205,10 @@ base.extend {
           reaches(lan, far, 8000, 180)
           reaches(wan, near, 9000, 60)
           fw.succeed("nft list chain inet slopwall forward | grep -F 'meta nfproto ipv6 drop'")
+          for _ in range(20):  # the daemon looks every 15 seconds
+              if not state()["problems"]:
+                  break
+              fw.sleep(3)
           assert state()["problems"] == [], state()["problems"]
           apply(wan2={"on": False}, ipsec=[row], ipv6={"on": False}, wg=[])
           confirm()

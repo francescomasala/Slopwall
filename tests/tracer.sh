@@ -257,7 +257,7 @@ for turn in range(configs):
             for e in rule["expr"]:
                 if isinstance(e.get("counter"), dict) and not re.match(r"[fobs]\d", name): have[name] += e["counter"]["packets"]
         want = collections.Counter(a[5] for a in answers if len(a) == 6 and a[5] in have)
-        if +have != want: wrong += 1; print(f"config {turn}, who decided: page {want - have}, kernel {have - want}\n  {json.dumps(c)}", file=sys.stderr)
+        if +have != want: wrong += 1; print(f"config {turn}, who decided: page {want - have}, kernel {have - want}\n  not counted: {[(p, a) for p, a in zip(todo, answers) if len(a) != 6 or a[5] not in have]}\n  {json.dumps(c)}", file=sys.stderr)
     for p, a, mine in zip(todo, answers, ids):
         cases += 1
         went = [real[n] for n in mine if n in real]
