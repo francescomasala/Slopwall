@@ -155,7 +155,7 @@ echo "$good" > "$tmp/routing/sessions.conf"; gui; soon "again" learned "10.50.0.
 T=$(cat "$tmp/frr.pid"); touch "$tmp/activating"
 soon "FRR does not start: a problem" 'api state | jq -c .problems' "FRR non parte" 60; is "and nobody waits for it again" "$(cat "$tmp/frr.pid")" "$T"; rm "$tmp/activating"
 for p in $(ip netns pids "$f"); do [ "$(cat "/proc/$p/comm")" != bgpd ] || kill -STOP "$p"; done
-gone "bgpd hangs: its routes go away" learned "10.50.0.0/16"; soon "and it starts again" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
+gone "bgpd hangs: its routes go away" learned "10.50.0.0/16" 160; soon "and it starts again" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
 
 apply "$(conf)"; is "off: no route, no process" "$(learned)$(ls "$tmp/frr.pid" 2>/dev/null)" ""; hasnt "off: no door" "$(rules)" "179"
 [ ! -e "$tmp/routing/sessions.conf" ] && ok "off: FRR has no config" || bad "the config of FRR is still there"

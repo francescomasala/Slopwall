@@ -136,10 +136,10 @@ base.extend {
           fw.succeed("systemd-run -E PATH --unit=watch /bin/sh -c 'while sleep 0.2; do ip route show proto bgp | grep -q . || touch /tmp/gone; done'")
           fw.succeed("pkill -9 -x zebra")
           fw.wait_until_succeeds("[ -e /tmp/gone ]", timeout=60)
+          fw.succeed("systemctl stop watch")  # without KVM it leaves FRR too little of the machine
           assert can(mgmt, "192.168.99.1", 22)
           fw.wait_until_succeeds("ip route show proto bgp | grep -F 10.50.0.0/16", timeout=120)
           assert learned() == ["10.50.0.0/16"], learned()
-          fw.succeed("systemctl stop watch")
 
       with subtest("what nobody confirms goes away, and off leaves nothing"):
           apply(routing={"on": False})

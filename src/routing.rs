@@ -353,7 +353,7 @@ fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String>
     for name in all.iter().map(|a| a.0).filter(|n| *n != "mgmtd") {
         let hung = hung.clone();
         thread::spawn(move || {
-            while sys::run(&["vtysh", "-d", name, "-c", "show version"]).is_ok() { thread::sleep(Duration::from_secs(10)) }
+            while sys::run(&["vtysh", "-d", name, "-c", "show version"]).is_ok() { thread::sleep(Duration::from_secs(30)) }
             let _ = hung.send(name);
         });
     }
