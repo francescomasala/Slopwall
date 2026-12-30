@@ -104,7 +104,7 @@ pub fn tick(e: &Arc<Engine>) {
             }
         }
         if live.iter().any(|r| wants(r, "ban")) {
-            seen.banned(nft::elements("banned").iter().filter_map(|(ip, _)| ip.as_str().map(String::from)).collect());
+            seen.banned(nft::banned().into_iter().map(|b| b.0.to_string()).collect());
         } else {
             seen.banned = None;
         }

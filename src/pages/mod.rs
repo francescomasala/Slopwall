@@ -61,6 +61,7 @@ pub const MENU: &[Item] = &[
     Item { path: "/interfaces/overview", title: "Interfacce: Panoramica", icon: "🔌", show: Page, more: Some(interfaces::overview), post: None },
     Item { path: "/interfaces/networks", title: "Interfacce: Reti", icon: "", show: Grid("networks"), more: Some(interfaces::networks), post: None },
     Item { path: "/interfaces/wan2", title: "Interfacce: WAN di riserva", icon: "", show: Form("wan2", &[]), more: Some(interfaces::wan2), post: None },
+    Item { path: "/interfaces/ipv6", title: "Interfacce: IPv6", icon: "", show: Form("ipv6", &[]), more: Some(interfaces::ipv6), post: None },
     Item { path: "/interfaces/neighbors", title: "Interfacce: Vicini", icon: "", show: Grid("neighbors"), more: None, post: None },
     Item { path: "/interfaces/vips", title: "Interfacce: IP virtuali", icon: "", show: Grid("vips"), more: None, post: None },
     Item { path: "/interfaces/diag/arp", title: "Interfacce: Diagnostica: Tabella ARP", icon: "", show: Page, more: Some(diag::arp), post: None },

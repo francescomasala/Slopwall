@@ -169,9 +169,15 @@ fn conntrack(args: &[&str]) -> Result<String, String> {
     sys::run(&[&["conntrack"], args].concat()).map_err(|e| if e.starts_with(sys::MISSING) { "Manca il comando conntrack (pacchetto conntrack-tools)".into() } else { e })
 }
 
-/// IPv4 only: IPv6 does not cross this firewall.
+/// Older versions of conntrack show only IPv4 unless asked. A kernel without IPv6 has none to show.
 fn conns() -> Result<Vec<Conn>, String> {
-    Ok(conntrack(&["-L", "-o", "extended"])?.lines().filter_map(parse).collect())
+    let four = conntrack(&["-L", "-f", "ipv4", "-o", "extended"])?;
+    let six = conntrack(&["-L", "-f", "ipv6", "-o", "extended"]).unwrap_or_default();
+    Ok(four.lines().chain(six.lines()).filter_map(parse).collect())
+}
+
+fn family(ip: &str) -> &'static str {
+    if ip.contains(':') { "ipv6" } else { "ipv4" }
 }
 
 pub fn states(cx: &Ctx) -> Html {
@@ -270,23 +276,24 @@ pub fn states_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
         ["kill", proto, src, dst, sport, dport] => {
             let (proto, src, dst) = (proto.parse::<u8>().map_err(|_| "Protocollo sconosciuto")?.to_string(), ip(src)?, ip(dst)?);
             let ports = [sport, dport].map(|p| p.parse::<u16>().ok().map(|p| p.to_string()));
-            let mut args = vec!["-p", &proto, "-s", &src, "-d", &dst];
+            let mut args = vec!["-f", family(&src), "-p", &proto, "-s", &src, "-d", &dst];
             if let [Some(sport), Some(dport)] = &ports {
                 args.extend(["--sport", sport, "--dport", dport]);
             }
             delete(&args)?;
-            audit::log(&cx.who, &format!("Chiusa la connessione {}", args.join(" ")));
+            audit::log(&cx.who, &format!("Chiusa la connessione {}", args[2..].join(" ")));
         }
         ["from", ..] => {
             let src = ip(what.strip_prefix("from ").unwrap_or(get(form, "addr")))?;
-            delete(&["-s", &src])?;
+            delete(&["-f", family(&src), "-s", &src])?;
             audit::log(&cx.who, &format!("Chiuse tutte le connessioni aperte da {src}"));
         }
         ["reset"] if get(form, "sure") != "on" => return Err("Per azzerare la tabella spunta prima la casella".into()),
         ["reset"] => {
             // Here it helps: what the rules still allow goes on, first of all the SSH tunnel of whoever pressed the button.
             loose("1")?;
-            conntrack(&["-F"])?;
+            conntrack(&["-F", "-f", "ipv4"])?;
+            let _ = conntrack(&["-F", "-f", "ipv6"]); // not every kernel has it
             audit::log(&cx.who, "Azzerata la tabella delle connessioni");
         }
         _ => return Err("Questo pulsante non esiste".into()),

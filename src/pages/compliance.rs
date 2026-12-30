@@ -107,7 +107,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
             if who.starts_with("slopwall") && f[0] == "tcp" { return bad("La GUI risponde su una porta TCP, e non ha un login.") }
             let known = match (f[0], port) {
                 ("tcp", "22") => who == "sshd" || who == "systemd",
-                (_, "53") | ("udp", "67") => who == "dnsmasq",
+                (_, "53") | ("udp", "67" | "547") => who == "dnsmasq",
                 ("udp", "68" | "546") => ["dhcpcd", "systemd-network", "dhclient", "NetworkManager"].contains(&who),
                 ("udp", p) => c.wg.iter().any(|w| w.on && w.port.to_string() == p),
                 _ => false,

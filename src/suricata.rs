@@ -1,6 +1,6 @@
 //! Suricata: looks inside the traffic that the rules already let through. All we ask of it is to drop, never to open.
 //! The queue needs CAP_NET_ADMIN, and whoever took over the process could change the firewall with it and read the keys of WireGuard: see `Engine::tend`.
-use crate::{audit, config::{Config, Ids, Net, OnMatch, Settings}, engine::state_dir, health, nft, rulesets, sys};
+use crate::{audit, config::{Config, Ids, Net, Net6, OnMatch, Settings}, engine::state_dir, health, nft, rulesets, sys};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, os::{fd::FromRawFd, unix::{ffi::OsStrExt, net::UnixStream}}, path::{Path, PathBuf}, process::Output, sync::{Condvar, Mutex, MutexGuard, atomic::{AtomicU64, Ordering}}, thread, time::{Duration, Instant}};
@@ -341,6 +341,15 @@ const ANYWHERE: &str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 fn home(cfg: &Config, s: &Settings) -> Result<String, String> {
     let (wans, inside): (_, Vec<_>) = (cfg.wans(s), cfg.inside(s).into_iter().map(|i| i.1).collect());
     let mut nets = vec![];
+    // Only the addresses that the Internet can see: the others are the same on every interface.
+    let six = if cfg.ipv6.on { sys::json(&["ip", "-j", "-6", "addr", "show", "scope", "global"])? } else { Value::Null };
+    for i in six.as_array().into_iter().flatten().filter(|i| wans.iter().chain(&inside).any(|d| i["ifname"] == **d)) {
+        nets.extend(i["addr_info"].as_array().into_iter().flatten().filter_map(|a| {
+            let ip = a["local"].as_str()?;
+            let net = format!("{ip}/{}", a["prefixlen"]).parse::<Net6>().ok().filter(|_| inside.iter().any(|d| i["ifname"] == **d));
+            Some(net.map_or(format!("{ip}/128"), |n| n.to_string()))
+        }));
+    }
     for i in sys::json(&["ip", "-j", "-4", "addr"])?.as_array().into_iter().flatten() {
         let name = i["ifname"].as_str().unwrap_or_default();
         let wan = wans.iter().any(|w| w == name);

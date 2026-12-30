@@ -1,5 +1,5 @@
 //! DNS and DHCP: writes the config of dnsmasq and keeps its unit in the right state.
-use crate::{config::{Config, Host, Net, Settings}, engine::{state_dir, tag}, lists, sys};
+use crate::{config::{Config, Host, Net, Settings}, engine::{state_dir, tag}, ipv6, lists, sys};
 use serde_json::json;
 use std::{collections::{BTreeMap, BTreeSet, HashSet}, fmt::Write, fs, iter, net::{Ipv4Addr, UdpSocket}, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}, sync::Mutex, thread, time::Duration};
 
@@ -89,6 +89,12 @@ conf-file={2}
         }
         // No netmask: dnsmasq takes the one of the interface.
         add(format!("dhcp-range={},{},{}h", r.from, r.to, r.hours));
+    }
+    if cfg.ipv6.on && ipv6::supported() {
+        for (_, dev, _) in ipv6::networks(cfg, s) {
+            // It announces the network that it finds on the interface. A short life, so that devices soon forget IPv6 when it goes away, or the prefix of before when the provider changes it during a reboot.
+            add(format!("dhcp-range=::,constructor:{dev},ra-stateless,64,10m\nra-param={dev},60,180"));
+        }
     }
     let mut fixed: BTreeMap<Ipv4Addr, BTreeSet<String>> = BTreeMap::new();
     for (n, h) in cfg.hosts.iter().enumerate().filter(|(_, h)| h.on) {

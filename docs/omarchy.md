@@ -44,6 +44,15 @@ Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CA
 
    Non va scritta in `settings.json`: si accende nella GUI, in Interfacce: WAN di riserva. Finché è spenta quella scheda è chiusa. Se la riserva è un Wi-Fi che usi già, basta `sudo nmcli connection modify NOME ipv4.route-metric 2048`.
 
+   **IPv6, facoltativo.** NetworkManager non dà agli altri il prefisso che riceve dal provider, quindi serve un prefisso fisso: chiedilo al provider, o leggilo nel suo router se è lui a girarlo a questo computer. La WAN prende il suo indirizzo da sola (`ipv6.method auto`, il valore normale). LAN e altre porte interne invece vanno lasciate a slopwall, perché con `disabled` il kernel rifiuta ogni indirizzo IPv6:
+
+   ```sh
+   sudo nmcli connection modify slopwall-lan ipv6.method ignore
+   sudo nmcli connection up slopwall-lan
+   ```
+
+   Poi si accende nella GUI, in Interfacce: IPv6, scrivendo il prefisso a mano. Leggi prima cosa c'è scritto lì sulle regole che bloccano un IPv4. Su Arch questo non è stato provato con una linea vera.
+
 3. **ufw.** Va spento con il suo comando, altrimenti il primo `ufw reload` di uno script di Omarchy lo riaccende:
 
    ```sh
@@ -128,4 +137,4 @@ VLAN, WireGuard, shaper e la scelta tra due WAN spariscono dal kernel al riavvio
 
 ## Se ti sei chiuso fuori
 
-Dalla tastiera o dalla console seriale: `sudo systemctl stop slopwall-gui && sudo nft delete table inet slopwall`. Al riavvio slopwall torna; per tenerlo spento, `sudo systemctl disable slopwall-gui slopwall-load slopwall-dns`.
+Dalla tastiera o dalla console seriale: `sudo systemctl stop slopwall-gui && sudo nft delete table inet slopwall`. Se IPv6 era acceso aggiungi `sudo sysctl -w net.ipv6.conf.all.forwarding=0`, perché senza regole i dispositivi della LAN sarebbero aperti a tutta Internet. Al riavvio slopwall torna; per tenerlo spento, `sudo systemctl disable slopwall-gui slopwall-load slopwall-dns`.

@@ -185,7 +185,10 @@ impl<'a> Walk<'a> {
     /// One line of the ruleset: how it ends and its comment, if the packet matches and it decides something.
     fn rule(&mut self, line: &str) -> Result<Option<(End, String)>, String> {
         let unknown = |what: &str| format!("Il tracer non sa leggere «{what}» in questa regola: {line}");
-        let mut it = words(line).into_iter();
+        let all = words(line);
+        // The packet is IPv4: no line that looks into an IPv6 header can match it.
+        if all.iter().any(|w| matches!(*w, "ip6" | "icmpv6")) { return Ok(None) }
+        let mut it = all.into_iter();
         // The rest is read also after a "no": an unknown word must not hide behind it.
         let (mut hit, mut end, mut id, mut dice) = (true, None, String::new(), None);
         while let Some(w) = it.next() {
@@ -446,7 +449,7 @@ mod tests {
                 {"action": "drop", "dst": "firewall", "proto": "icmp"}, {"action": "accept", "iface": "wan", "dst": "10.0.0.2", "proto": "udp", "port": "1-5,9"}],
             "forwards": [{"port": "80", "to": "10.0.0.2", "to_port": 81, "src": "a", "log": true}, {"port": "p", "proto": "both", "to": "10.0.0.3"}],
             "onetoone": [{"ext": "198.51.100.9", "int": "10.0.0.9"}], "outbound": [{"nonat": true}, {"to": "198.51.100.7", "dst": "a"}, {"proto": "tcp", "port": "p"}],
-            "pipes": [{"name": "tubo"}], "shaper": [{"pipe": "tubo", "src": "m"}, {"pipe": "tubo", "proto": "tcp", "port": "443"}], "suricata": {"on": true, "zones": "wan"}})).unwrap()
+            "pipes": [{"name": "tubo"}], "shaper": [{"pipe": "tubo", "src": "m"}, {"pipe": "tubo", "proto": "tcp", "port": "443"}], "suricata": {"on": true, "zones": "wan"}, "ipv6": {"on": true}})).unwrap()
     }
 
     #[test]
@@ -461,7 +464,8 @@ mod tests {
         for line in all {
             if let Err(why) = w.rule(line) { panic!("{why}") }
         }
-        assert!(w.rule("ip6 saddr ::1 drop").is_err_and(|e| e.contains("ip6")));
+        assert!(w.rule("vlan id 3 drop").is_err_and(|e| e.contains("vlan")));
+        assert!(matches!(w.rule("ip6 saddr ::1 drop"), Ok(None)) && matches!(w.rule("meta nfproto ipv6 drop"), Ok(None)));
         assert!(w.rule("iifname \"nowhere\" ip saddr @nothing drop").is_err());
     }
 

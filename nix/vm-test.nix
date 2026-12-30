@@ -3,6 +3,13 @@
 { lib, pkgs, testers }:
 let
   keys = import (pkgs.path + "/nixos/tests/ssh-keys.nix") pkgs;
+  # The DHCPv6 of the provider: an address for the firewall and a prefix for what is behind it.
+  provider6 = pkgs.writeText "kea.json" (builtins.toJSON { Dhcp6 = {
+    interfaces-config.interfaces = [ "wan1" ];
+    lease-database = { type = "memfile"; persist = false; };
+    subnet6 = [ { id = 1; subnet = "2001:db8:1::/64"; interface = "wan1"; pools = [ { pool = "2001:db8:1::1000-2001:db8:1::1fff"; } ];
+      pd-pools = [ { prefix = "2001:db8:40c3::"; prefix-len = 48; delegated-len = 56; } ]; } ];
+  }; });
   wire = vlan: { inherit vlan; assignIP = false; };
   # Helpers, and the machines up with their wires. Also for vm-suricata.nix.
   prelude = ''
@@ -60,7 +67,7 @@ testers.runNixOSTest {
 
   nodes.fw = {
     imports = [ ../host.nix ];
-    services.slopwall = { wan = lib.mkForce "wan0"; wan2 = "spare0"; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
+    services.slopwall = { wan = lib.mkForce "wan0"; wan2 = "spare0"; ipv6 = true; lan = lib.mkForce "lan0"; mgmt = lib.mkForce "mgmt0"; };
     services.timesyncd.enable = lib.mkForce true; # the VM module turns it off
     users.users.admin.openssh.authorizedKeys.keys = lib.mkForce [ keys.snakeOilEd25519PublicKey ];
     virtualisation = {
@@ -74,7 +81,7 @@ testers.runNixOSTest {
     virtualisation.interfaces = { wan1 = wire 1; lan1 = wire 2; mgmt1 = wire 3; spare1 = wire 4; };
     networking.useDHCP = false;
     networking.firewall.enable = false;
-    environment.systemPackages = with pkgs; [ busybox curl dnsmasq dnsutils jq netcat-openbsd openssh socat ];
+    environment.systemPackages = with pkgs; [ busybox curl dnsmasq dnsutils jq kea netcat-openbsd openssh socat ];
   };
 
   passthru = { inherit prelude; };
@@ -120,6 +127,32 @@ testers.runNixOSTest {
         world.succeed("ip -n wan link set wan1 up")
         fw.wait_until_succeeds("ip route get 9.9.9.9 | grep -F 'dev wan0'", timeout=240)
         world.wait_until_succeeds(f"{lan} nc -z -w 5 203.0.113.1 80", timeout=60)
+
+    with subtest("IPv6: address and prefix from the provider, a /64 for the LAN, nothing comes in"):
+        world.succeed(
+            "mkdir -p /var/lib/kea; ip -n wan addr add 2001:db8:1::1/64 dev wan1 nodad",
+            f"systemd-run -E PATH {wan} dnsmasq -k -C /dev/null --user=root --port=0 --pid-file= --interface=wan1 --enable-ra --dhcp-range=2001:db8:1::,ra-only",
+            f"systemd-run -E PATH -E KEA_LOCKFILE_DIR=none -E KEA_PIDFILE_DIR=/run {wan} kea-dhcp6 -c ${provider6}",
+            f"systemd-run -E PATH {wan} socat TCP6-LISTEN:80,ipv6-v6only,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'",
+        )
+        def global6(run, dev, scope="global"):
+            return next(a["local"] for l in json.loads(run(f"-j -6 addr show {dev} scope {scope}")) for a in l["addr_info"] if "local" in a)
+        fw6, world6 = (lambda what: fw.succeed("ip " + what)), (lambda what: world.succeed("ip -n " + what))
+        def six():
+            fw.wait_until_succeeds("ip -6 addr show lan0 | grep -F 'inet6 2001:db8:40c3:'", timeout=240)
+            hop = global6(fw6, "wan0", "link")
+            world.succeed(f"ip -n wan route replace 2001:db8:40c3::/48 via {hop} dev wan1")
+            world.wait_until_succeeds("ip -n lan -6 addr show lan1 scope global | grep -F 'inet6 2001:db8:40c3:'", timeout=240)
+            world.wait_until_succeeds(f"{lan} socat - 'TCP6:[2001:db8:1::1]:80' | grep -F 2001:0db8:40c3", timeout=120)
+        six()
+        inside, lan6, wan6 = global6(lambda what: world6("lan " + what), "lan1"), global6(fw6, "lan0"), global6(fw6, "wan0")
+        world.succeed(f"systemd-run -E PATH {lan} nc -6 -lk 80", f"{lan} dig +short slop.test @{lan6} | grep -Fx 1.2.3.4")
+        assert can(lan, inside, 80)
+        assert not can(wan, inside, 80)
+        for ip in (wan6, lan6):
+            for port in (22, 53, 547):
+                assert not can(wan, ip, port), f"the Internet reaches {ip} port {port}"
+        fw.succeed("! ip -6 addr show mgmt0 | grep -F 2001:")
 
     with subtest("GUI over ssh -L"):
         tunnel()
@@ -168,5 +201,7 @@ testers.runNixOSTest {
         world.wait_until_succeeds(f"{lan} dig +short slop.test @192.168.10.1 | grep -Fx 1.2.3.4", timeout=300)
         world.succeed(f"{lan} dig +short frigo.lan @192.168.10.1 | grep -F 192.168.10.")
         fw.succeed("journalctl -b -1 -u slopwall-gui | grep -F audit:")
+        six()
+        assert not can(wan, global6(lambda what: world6("lan " + what), "lan1"), 80)
   '';
 }

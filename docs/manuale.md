@@ -334,6 +334,16 @@ Una seconda linea che subentra quando la prima non risponde. Non divide il traff
 
 Al cambio le connessioni aperte cadono e ripartono. I port forward valgono su tutte e due le linee, anche mentre la riserva aspetta. Il NAT uno a uno resta sulla prima. Per capire se una linea funziona il firewall fa un ping agli indirizzi di controllo ogni 5 secondi.
 
+### Interfacce: IPv6
+
+Porta IPv6 dalle reti interne a Internet, se il provider lo dà. È spento di fabbrica. Da Internet non entra niente, nemmeno con una regola WAN o un port forward.
+
+1. Controlla che la WAN abbia già un indirizzo IPv6. Su NixOS serve anche l'opzione `ipv6`.
+2. Accendi qui. Lascia vuoto il prefisso se lo dà il provider, scrivilo solo se te l'hanno comunicato a mano.
+3. Applica e guarda nella pagina quale indirizzo ha preso ogni rete, poi conferma.
+
+Una regola che blocca un IPv4 ferma l'IPv6 di tutta la rete da cui parte, perché non può riconoscere lo stesso dispositivo: la pagina elenca quali sono. Con la WAN di riserva in uso IPv6 si ferma e i dispositivi tornano a IPv4.
+
 ### Interfacce: Vicini
 
 Lega per sempre un indirizzo IP a un MAC. Serve quando un dispositivo non risponde alle domande ARP, o per non farsi rubare un indirizzo. Se cambi la scheda di rete di quel dispositivo, ricordati di questa riga.

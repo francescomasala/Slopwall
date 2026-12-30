@@ -66,6 +66,11 @@ in
       default = null;
       description = "Second Internet interface (DHCP), used when the first one does not answer. Once a config is confirmed in the GUI, it is switched on there: Interfacce: WAN di riserva.";
     };
+    ipv6 = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Ask the provider for IPv6 on the first WAN: an address and a prefix for the inside networks (DHCPv6-PD). Once a config is confirmed in the GUI, it is switched on there: Interfacce: IPv6.";
+    };
     lan = ifname "LAN interface.";
     mgmt = ifname "Management interface: the only one that accepts SSH.";
     lanAddress = str "LAN address, e.g. 192.168.10.1/24.";
@@ -108,7 +113,8 @@ in
     services.slopwall.initial = {
       dhcp = lib.mkDefault [ { iface = "lan"; inherit (cfg.dhcpRange) from to; } ];
       dns.upstream = lib.mkDefault cfg.dnsServers;
-    } // lib.optionalAttrs (cfg.wan2 != null) { wan2 = { on = lib.mkDefault true; iface = lib.mkDefault cfg.wan2; }; };
+    } // lib.optionalAttrs (cfg.wan2 != null) { wan2 = { on = lib.mkDefault true; iface = lib.mkDefault cfg.wan2; }; }
+      // lib.optionalAttrs cfg.ipv6 { ipv6.on = lib.mkDefault true; };
 
     environment.systemPackages = [ slopwall ]; # for: ssh admin@host slopwall mcp
 
@@ -119,7 +125,12 @@ in
     networking.useNetworkd = true;
     networking.useDHCP = false;
     systemd.network.networks = {
-      "10-wan" = { matchConfig.Name = cfg.wan; networkConfig.DHCP = "ipv4"; };
+      "10-wan" = { matchConfig.Name = cfg.wan; networkConfig.DHCP = "ipv4"; } // lib.optionalAttrs cfg.ipv6 {
+        # Said out loud, because a machine that forwards does not listen to routers by itself. Many providers do not say that they have DHCPv6.
+        networkConfig = { DHCP = "yes"; IPv6AcceptRA = true; };
+        ipv6AcceptRAConfig.DHCPv6Client = "always";
+        dhcpV6Config.PrefixDelegationHint = "::/56"; # slopwall gives it to the inside networks
+      };
       "10-lan" = { matchConfig.Name = cfg.lan; address = [ cfg.lanAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
       "10-mgmt" = { matchConfig.Name = cfg.mgmt; address = [ cfg.mgmtAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
     } // lib.optionalAttrs (cfg.wan2 != null) {

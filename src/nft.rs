@@ -1,11 +1,13 @@
 //! Config to nftables, and back: counters.
-use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, lists, shaper, suricata, sys};
+use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, ipv6, lists, shaper, suricata, sys};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, sync::Mutex};
 
 /// Mark on connections that came in through a port forward. Not just any DNAT: one-to-one needs a WAN rule, and Docker
 /// publishes ports of its own. The shaper uses 1 to 500.
 const FORWARDED: &str = "0x40c30";
+
+const NET6: &str = "ip6 saddr & ffff:ffff:ffff:ffff::";
 
 /// Is it time for the rules on this schedule?
 fn now_active(s: &Schedule, (day, minute): (usize, u16)) -> bool {
@@ -30,6 +32,15 @@ fn addr(cfg: &Config, dir: &str, a: &Addr, not: bool) -> String {
     }
 }
 
+pub fn is_mac(cfg: &Config, a: &Addr) -> bool {
+    matches!(a, Addr::Alias(n) if cfg.aliases.iter().any(|x| x.name == *n && x.kind == AliasKind::Mac))
+}
+
+/// Whether a rule names IPv4 addresses: it cannot see the same devices over IPv6. One that blocks then stops IPv6 for its whole network.
+pub fn blind(cfg: &Config, r: &Rule) -> bool {
+    [&r.src, &r.dst].into_iter().any(|a| matches!(a, Addr::Net(_) | Addr::Alias(_)) && !is_mac(cfg, a))
+}
+
 /// Interfaces for a match.
 pub fn names(devs: &[String]) -> String {
     match devs {
@@ -51,6 +62,7 @@ pub fn proto(p: Proto, ports: &Ports, side: &str) -> String {
         (Proto::Any, _) => String::new(),
         (Proto::Both, Ports::Any) => "meta l4proto { tcp, udp } ".into(),
         (Proto::Both, _) => format!("meta l4proto {{ tcp, udp }} th {side} {} ", set(ports)),
+        (Proto::Icmp, _) => "meta l4proto { icmp, icmpv6 } ".into(),
         (_, Ports::Any) => format!("meta l4proto {p} "),
         _ => format!("{p} {side} {} ", set(ports)),
     }
@@ -81,11 +93,17 @@ pub fn render(cfg: &Config, s: &Settings, stale: &[String]) -> String {
     let dice = format!("numgen random mod 100 <= {} ", cfg.chaos.max(1) - 1);
     let chaos = |m: &str, v: Action| if cfg.chaos == 0 { String::new() } else { format!("    {m}{dice}counter {v} comment \"chaos\"\n") };
     let ips = cfg.ids == Ids::Ips;
+    let v6 = cfg.ipv6.on;
 
     let mut out = String::from("table inet slopwall {\n");
     // Declaring what already exists changes nothing, so the bans and their timers survive.
     for (name, of, ttl) in [("banned", "ipv4_addr", cfg.ban_minutes), ("honeypot", "ipv4_addr . inet_service", 60), ("scanner", "ipv4_addr", 60), ("scan_meter", "ipv4_addr", 1)] {
         out += &format!("  set {name} {{ type {of}; size 65536; flags dynamic,timeout; timeout {ttl}m; }}\n");
+    }
+    if v6 {
+        for (name, of, ttl) in [("banned6", "ipv6_addr", cfg.ban_minutes), ("honeypot6", "ipv6_addr . inet_service", 60), ("scanner6", "ipv6_addr", 60), ("scan_meter6", "ipv6_addr", 1)] {
+            out += &format!("  set {name} {{ type {of}; size 65536; flags dynamic,timeout; timeout {ttl}m; }}\n");
+        }
     }
     out += "  chain wan_closed { }
   chain input { type filter hook input priority filter; policy drop; }
@@ -120,6 +138,17 @@ flush table inet slopwall\n";
     // Neighbours' broadcast chatter is not a scan. Adding to a full set ends that rule, so the ban has its own.
     out += "  chain wan_closed {\n    meta pkttype != host counter drop comment \"wan_drop\"\n";
     out += &log(cfg.log_default, "", Action::Drop, "wan_drop");
+    if v6 && cfg.ids != Ids::Off {
+        // The provider's router has such an address. Whoever has one IPv6 address has the whole /64, so that is what gets banned.
+        out += "    ip6 saddr fe80::/10 counter drop comment \"wan_drop\"\n";
+        let (m, ban) = ("meta nfproto ipv6 ", if ips { format!("add @banned6 {{ {NET6} }} ") } else { String::new() });
+        if cfg.trap_ports != Ports::Any {
+            let trap = proto(Proto::Tcp, &cfg.trap_ports, "dport");
+            out += &format!("    {m}{trap}update @honeypot6 {{ ip6 saddr . tcp dport }}\n    {m}{trap}{ban}counter drop comment \"honeypot\"\n");
+        }
+        out += &format!("    {m}update @scan_meter6 {{ {NET6} limit rate over {0}/minute burst {0} packets }} {ban}update @scanner6 {{ ip6 saddr }} counter drop comment \"scan\"\n", cfg.scan_rate);
+        out += &format!("    {m}counter drop comment \"wan_drop\"\n");
+    }
     if cfg.ids != Ids::Off {
         if cfg.trusted != Addr::Any {
             out += &format!("    {}counter drop comment \"wan_drop\"\n", addr(cfg, "saddr", &cfg.trusted, false));
@@ -135,6 +164,10 @@ flush table inet slopwall\n";
 
     let not_trusted = if cfg.trusted == Addr::Any { String::new() } else { addr(cfg, "saddr", &cfg.trusted, true) };
     let mut banned = if ips { format!("    iifname {wan} {not_trusted}ip saddr @banned counter drop comment \"banned\"\n") } else { String::new() };
+    if ips && v6 {
+        let spared = if is_mac(cfg, &cfg.trusted) { &*not_trusted } else { "" };
+        banned += &format!("    iifname {wan} {spared}{NET6} @banned6 counter drop comment \"banned\"\n");
+    }
     if cfg.block_bogons {
         banned += &format!("    iifname {wan} ip saddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }} counter drop comment \"bogon\"\n");
     }
@@ -149,25 +182,46 @@ flush table inet slopwall\n";
         "wan" => Some(format!("iifname {wan} ")),
         z => cfg.dev(s, z).map(|d| format!("iifname \"{d}\" ")),
     };
+    // What stands in for a rule that cannot see IPv6. Chaos does not touch it.
+    let stop6 = |from: &str, r: &Rule, id: &str| {
+        if !v6 || r.action == Action::Accept || !blind(cfg, r) { return String::new() }
+        let mac = if is_mac(cfg, &r.src) { addr(cfg, "saddr", &r.src, r.src_not) } else { String::new() };
+        let m = format!("{from}meta nfproto ipv6 {mac}{}", proto(r.proto, &r.port, "dport"));
+        log(r.log, &m, r.action, id) + &verdict(&m, r.action, id)
+    };
     let body = |r: &Rule| format!("{}{}{}", addr(cfg, "saddr", &r.src, r.src_not), addr(cfg, "daddr", &r.dst, r.dst_not), proto(r.proto, &r.port, "dport"));
 
     // The sender has to be behind the interface that it came from. With two WANs the mark says which default route to look at.
     let mark = if cfg.spare().is_some() { " . mark" } else { "" };
     // Established comes before the ban check: sources can be forged, and a forged ban on 9.9.9.9 must not kill DNS.
     // SSH from MGMT comes before the source check: a routing mistake must not lock the admin out.
+    // The addresses of the neighbours, checked by the kernel to come from next door: no rule and no ban may stop them.
+    // Only the provider may say where the Internet is, and only its DHCP answers.
+    let (first, next_door, icmp, wan_shut) = if v6 {
+        (format!("    icmpv6 type {{ nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert }} accept
+    iifname \"{0}\" icmpv6 type nd-router-advert accept
+    iifname \"{0}\" ip6 saddr fe80::/10 udp dport 546 accept\n", s.wan),
+            format!("    iifname {} udp dport 547 accept\n", names(&ipv6::networks(cfg, s).into_iter().map(|n| n.1).collect::<Vec<_>>())),
+            "meta l4proto icmp accept comment \"ping\"
+    icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report } accept comment \"ping\"",
+            // No row can name an IPv6 address, so none can open this.
+            format!("    iifname {wan} meta nfproto ipv6 jump wan_closed\n"))
+    } else {
+        (String::new(), String::new(), "meta l4proto { icmp, icmpv6 } accept comment \"ping\"", String::new())
+    };
     out += &format!("  chain input {{
     iifname \"lo\" accept
     ct state established,related accept
     ct state invalid drop
     iifname \"{mgmt}\" tcp dport 22 accept comment \"ssh\"
     iifname {insides} udp dport 67 accept comment \"dhcp\"
-    fib saddr{mark} . iif oif missing drop comment \"source\"
-{banned}    meta l4proto {{ icmp, icmpv6 }} accept comment \"ping\"
-");
+{first}{next_door}    fib saddr{mark} . iif oif missing drop comment \"source\"
+{banned}    {icmp}
+{wan_shut}");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst == Addr::Me) {
         let Some(from) = from(r) else { continue };
-        let m = from + &body(r);
-        out += &(log(r.log, &m, r.action, &format!("r{n}")) + &verdict(&m, r.action, &format!("r{n}")));
+        let (id, m) = (format!("r{n}"), format!("{from}{}", body(r)));
+        out += &(log(r.log, &m, r.action, &id) + &verdict(&m, r.action, &id) + &stop6(&from, r, &id));
     }
     out += &format!("    iifname {insides} meta l4proto {{ tcp, udp }} th dport 53 accept comment \"dns\"\n");
     for w in cfg.wg.iter().filter(|w| w.on) {
@@ -175,15 +229,22 @@ flush table inet slopwall\n";
     }
     out += &format!("    iifname {wan} jump wan_closed\n  }}\n");
 
-    // MGMT forwards nothing. IPv6 is not routed: a block on an IPv4 address would not see it.
+    // MGMT forwards nothing. IPv6 is routed only if somebody switched it on, and only between the inside networks that have it and the first WAN.
+    // It comes first: switched off, it stops what was open too.
+    let routed = if v6 {
+        let on = names(&[s.wan.to_string()].into_iter().chain(ipv6::networks(cfg, s).into_iter().map(|n| n.1)).collect::<Vec<_>>());
+        format!("iifname != {on} meta nfproto ipv6 drop\n    oifname != {on} meta nfproto ipv6 drop")
+    } else {
+        "meta nfproto ipv6 drop".into()
+    };
     out += &format!("  chain forward {{
+    {routed}
     ct state established,related accept
     ct state invalid drop
     iifname \"{mgmt}\" drop comment \"mgmt\"
     oifname \"{mgmt}\" drop comment \"mgmt\"
-    meta nfproto ipv6 drop
     fib saddr{mark} . iif oif missing drop comment \"source\"
-{banned}");
+{banned}{wan_shut}");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst != Addr::Me) {
         let Some(from) = from(r) else { continue };
         let (id, m) = (format!("r{n}"), body(r));
@@ -200,7 +261,7 @@ flush table inet slopwall\n";
         } else if r.action == Action::Accept {
             out += &chaos(&real, Action::Drop);
         }
-        out += &(log(r.log, &real, r.action, &id) + &verdict(&real, r.action, &id));
+        out += &(log(r.log, &real, r.action, &id) + &verdict(&real, r.action, &id) + &stop6(&from, r, &id));
     }
     // One-to-one only translates: a WAN rule decides who gets in.
     let forwarded = format!("iifname {wan} oifname {insides} ct status dnat ct mark {FORWARDED} ");
@@ -221,10 +282,10 @@ flush table inet slopwall\n";
     for (n, f) in cfg.forwards.iter().enumerate().filter(|(_, f)| f.on) {
         let m = format!("{}{}", addr(cfg, "saddr", &f.src, false), proto(f.proto, &f.port, "dport"));
         let to = f.to_port.map_or(String::new(), |p| format!(":{p}"));
-        out += &log(f.log, &format!("iifname {wan} fib daddr type local {m}"), Action::Accept, &format!("f{n}"));
-        out += &format!("    iifname {wan} fib daddr type local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
+        out += &log(f.log, &format!("meta nfproto ipv4 iifname {wan} fib daddr type local {m}"), Action::Accept, &format!("f{n}"));
+        out += &format!("    meta nfproto ipv4 iifname {wan} fib daddr type local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
         if cfg.reflection {
-            out += &format!("    iifname {insides} fib daddr type local fib daddr . iif type != local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
+            out += &format!("    meta nfproto ipv4 iifname {insides} fib daddr type local fib daddr . iif type != local {m}counter ct mark set {FORWARDED} dnat ip to {}{to} comment \"f{n}\"\n", f.to);
         }
     }
     for (n, o) in cfg.onetoone.iter().enumerate().filter(|(_, o)| o.on) {
@@ -319,6 +380,12 @@ pub fn elements(set: &str) -> Vec<(Value, u64)> {
         .map(|e| (if e["elem"].is_object() { e["elem"]["val"].clone() } else { e.clone() }, e["elem"]["expires"].as_u64().unwrap_or(0))).collect()
 }
 
+/// Who is banned and for how many seconds, IPv6 with its /64.
+pub fn banned() -> Vec<(String, u64)> {
+    let text = |set: &str, tail: &str| elements(set).into_iter().filter_map(|(ip, left)| Some((format!("{}{tail}", ip.as_str()?), left))).collect::<Vec<_>>();
+    [text("banned", ""), text("banned6", "/64")].concat()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,6 +422,26 @@ mod tests {
         let both = render(&Config::new(&more).unwrap(), &s, &[]);
         assert!(both.lines().filter(|l| l.contains("\"w\"") && !l.contains("ct label") && !l.contains("meta mark")).all(|l| l.contains("{ \"w\", \"w2\" }")), "{both}");
         assert_eq!(one.matches("\"w\"").count(), both.matches("{ \"w\", \"w2\" }").count());
+
+        // With IPv6 its packets from the Internet meet nothing that lets them in, and rules that cannot see them stop them all.
+        more["ipv6"] = json!({"on": true});
+        more["aliases"] = json!([{"name": "tv", "kind": "mac", "content": "02:00:00:00:00:01"}, {"name": "cattivi", "content": "1.2.3.0/24"}]);
+        more["rules"].as_array_mut().unwrap().extend([json!({"action": "accept", "iface": "wan", "dst": "firewall"}), json!({"action": "drop", "src": "tv"}), json!({"action": "drop", "src": "tv", "dst": "cattivi"}),
+            json!({"action": "drop", "src": "10.0.0.9", "src_not": true, "proto": "tcp", "port": 80}), json!({"action": "accept", "src": "10.0.0.9"})]);
+        let six = render(&Config::new(&more).unwrap(), &s, &[]);
+        for chain in ["input", "forward"] {
+            let lines: Vec<_> = six.split(&format!("  chain {chain} {{\n")).nth(1).unwrap().lines().take_while(|l| *l != "  }").collect();
+            let shut = lines.iter().position(|l| *l == "    iifname { \"w\", \"w2\" } meta nfproto ipv6 jump wan_closed").unwrap();
+            let open: Vec<_> = lines[..shut].iter().map(|l| l.split(" comment ").next().unwrap()).filter(|l| l.ends_with("accept") && !l.contains("icmp") && !l.contains("established")).map(|l| l.trim()).collect();
+            assert_eq!(open, if chain == "input" { vec!["iifname \"lo\" accept", "iifname \"m\" tcp dport 22 accept", "iifname { \"l\", \"e4.20\", \"wg-tunnel\" } udp dport 67 accept", "iifname \"w\" ip6 saddr fe80::/10 udp dport 546 accept", "iifname { \"l\", \"e4.20\" } udp dport 547 accept"] } else { vec![] });
+        }
+        assert!(six.split("chain wan_closed {\n").nth(1).unwrap().split("  }").next().unwrap().lines().all(|l| !l.contains("accept")));
+        let twin = |id: &str| six.lines().filter(|l| l.contains("meta nfproto ipv6") && l.contains(&format!("comment \"{id}\""))).map(|l| l.trim().split(" counter").next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(twin("r3"), ["iifname \"l\" meta nfproto ipv6 meta l4proto tcp", "iifname \"l\" meta nfproto ipv6"], "reject to a network");
+        assert_eq!([twin("r6"), twin("r7"), twin("r8"), twin("r9")], [vec![], vec!["iifname \"l\" meta nfproto ipv6 ether saddr @a_tv".to_string()], vec!["iifname \"l\" meta nfproto ipv6 tcp dport { 80 }".into()], vec![]]);
+        more["ipv6"]["on"] = json!(false);
+        assert!(!render(&Config::new(&more).unwrap(), &s, &[]).contains("ip6"));
+        (more["rules"], more["aliases"]) = (cfg.json["rules"].clone(), json!([]));
         more["wan2"]["on"] = json!(false);
         assert_eq!(render(&Config::new(&more).unwrap(), &s, &[]), one);
     }

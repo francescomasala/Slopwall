@@ -3,7 +3,7 @@
 use crate::rulesets;
 use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, env, fmt, net::Ipv4Addr, path::PathBuf, str::FromStr};
+use std::{collections::HashSet, env, fmt, net::{Ipv4Addr, Ipv6Addr}, path::PathBuf, str::FromStr};
 
 // ---------------------------------------------------------------- typed values
 
@@ -40,7 +40,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig, Recipient, Https, Login, Room);
+from_text!(Net, Net6, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig, Recipient, Https, Login, Room);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -68,6 +68,33 @@ impl fmt::Display for Net {
 impl Net {
     pub fn has(&self, ip: Ipv4Addr) -> bool {
         ip.to_bits() & mask(self.1) == self.0.to_bits()
+    }
+}
+
+/// An IPv6 network of the public Internet, big enough for a /64. Also the address of the firewall in one of its /64.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Net6(pub Ipv6Addr, pub u32);
+
+impl FromStr for Net6 {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        let (addr, bits) = s.split_once('/').ok_or(())?;
+        let (addr, bits) = (addr.parse::<Ipv6Addr>().map_err(drop)?, bits.parse::<u32>().map_err(drop)?);
+        if !(16..=64).contains(&bits) || addr.segments()[0] >> 13 != 1 { return Err(()) }
+        Ok(Net6((addr.to_bits() & u128::MAX << (128 - bits)).into(), bits))
+    }
+}
+
+impl fmt::Display for Net6 {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/{}", self.0, self.1)
+    }
+}
+
+impl Net6 {
+    /// The first address of its /64 number `n`, if it has that many.
+    pub fn router(&self, n: u64) -> Option<Net6> {
+        (u128::from(n) < 1 << (64 - self.1)).then(|| Net6((self.0.to_bits() | u128::from(n) << 64 | 1).into(), 64))
     }
 }
 
@@ -264,6 +291,7 @@ pub enum Kind {
     Ip,
     OptIp,
     Net,
+    OptNet6,
     Cidr,
     Port,
     OptPort,
@@ -401,6 +429,10 @@ pub const SECTIONS: &[Section] = &[
         f("failures", "Prove fallite prima di passare", Kind::Num(1, 60), "3", "Una prova ogni 5 secondi circa"),
         f("back", "Secondi prima di tornare", Kind::Num(5, 86400), "60", "Per quanto la prima WAN deve rispondere senza interruzioni prima che si torni a usarla"),
     ] },
+    Section { key: "ipv6", title: "Interfacce: IPv6", one: "", cols: &[], fields: &[
+        f("on", "Acceso", Kind::Bool, "false", "LAN e altre reti escono su Internet anche in IPv6. Da fuori non entra niente di nuovo. Le regole che bloccano un IPv4 fermano tutto l'IPv6 della loro rete: l'elenco è qui sotto"),
+        f("prefix", "Prefisso a mano", Kind::OptNet6, "", "Vuoto = quello che il provider assegna da solo (DHCPv6-PD, con systemd-networkd). Altrimenti la rete che ti ha dato, tipo 2001:db8:40c3::/56"),
+    ] },
     Section { key: "vips", title: "Interfacce: IP virtuali", one: "IP virtuale", cols: &["iface", "addr"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "wan", ""), f("addr", "Indirizzo", Kind::Cidr, "", "203.0.113.10/32")] },
     Section { key: "neighbors", title: "Interfacce: Vicini", one: "vicino", cols: &["iface", "ip", "mac"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "lan", ""), f("ip", "Indirizzo IP", Kind::Ip, "", ""), f("mac", "Indirizzo MAC", Kind::Mac, "", "")] },
     Section { key: "routes", title: "Sistema: Rotte: Configurazione", one: "rotta", cols: &["net", "via"], fields: &[ON, NAME, f("net", "Rete", Kind::Net, "", "10.20.0.0/16"), f("via", "Gateway", Kind::Ip, "", "Deve stare in una rete collegata")] },
@@ -506,7 +538,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
     }
     Ok(json!(match kind {
         Kind::Bool => unreachable!(),
-        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptRecipient | Kind::OptHttps | Kind::OptLogin | Kind::OptRoom | Kind::OptIface if s.is_empty() => String::new(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptRecipient | Kind::OptHttps | Kind::OptLogin | Kind::OptRoom | Kind::OptIface | Kind::OptNet6 if s.is_empty() => String::new(),
         Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
         Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
         Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
@@ -523,6 +555,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Addr => typed::<Addr>(s, "non è un IPv4, una rete tipo 10.0.0.0/24 o il nome di un alias")?,
         Kind::Ip | Kind::OptIp => typed::<Ipv4Addr>(s, "serve un IPv4")?,
         Kind::Net => typed::<Net>(s, "serve una rete tipo 10.0.0.0/24")?,
+        Kind::OptNet6 => typed::<Net6>(s, "serve una rete IPv6 pubblica da /16 a /64, tipo 2001:db8:40c3::/56")?,
         Kind::Cidr => typed::<Cidr>(s, "serve un indirizzo con la rete, tipo 192.168.20.1/24")?,
         Kind::Port | Kind::OptPort => number(s, 1, 65535)?,
         Kind::Ports => typed::<Ports>(s, "servono porte da 1 a 65535: 443, 80,443 o 8000-8100, senza sovrapposizioni")?,
@@ -693,6 +726,13 @@ pub struct Wan2 {
     pub failures: u32,
     #[serde(deserialize_with = "num")]
     pub back: u64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Ipv6 {
+    pub on: bool,
+    #[serde(deserialize_with = "opt")]
+    pub prefix: Option<Net6>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -895,6 +935,7 @@ pub struct Config {
     pub shaper: Vec<Shape>,
     pub networks: Vec<Network>,
     pub wan2: Wan2,
+    pub ipv6: Ipv6,
     pub vips: Vec<Vip>,
     pub neighbors: Vec<Neighbor>,
     pub routes: Vec<Route>,
@@ -1277,6 +1318,7 @@ mod tests {
             json!({"notify": [{"url": "https://ntfy.sh"}]}), json!({"notify": [{"url": "https://ntfy.sh/"}]}), json!({"notify": [{"url": "https://io:segreto@ntfy.sh/a"}]}), json!({"notify": [{"url": "https://ntfy.sh/a?auth=x"}]}),
             json!({"notify": [{"kind": "matrix", "url": "https://m.example"}]}), json!({"notify": [{"kind": "matrix", "url": "https://m.example", "room": "#casa:m.example"}]}), json!({"notify": [{"url": "https://ntfy.sh/a", "token": "x"}]}),
             json!({"wan2": {"on": true}}), json!({"wan2": {"on": true, "iface": "x", "probe": ""}}), json!({"wan2": {"iface": "x y"}}), json!({"wan2": {"probe": "casa"}}),
+            json!({"ipv6": {"on": true, "prefix": "2001:db8::"}}), json!({"ipv6": {"prefix": "fd00::/48"}}), json!({"ipv6": {"prefix": "2001:db8::/65"}}), json!({"ipv6": {"prefix": "10.0.0.0/8"}}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
             json!({"offsite": {"url": "http://a.example/dav"}}), json!({"offsite": {"url": "https://u:p@a.example/dav"}}), json!({"offsite": {"url": "https:///dav"}}), json!({"offsite": {"url": "https://a.example:84430/dav"}}), json!({"offsite": {"url": "https://a.example:/dav"}}), json!({"offsite": {"user": "a:b"}}),
             json!({"offsite": {"recipient": "AGE-SECRET-KEY-1QQQQ"}}), json!({"offsite": {"recipient": format!("age1{}", "-".repeat(58))}}),

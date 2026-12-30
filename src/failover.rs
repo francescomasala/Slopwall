@@ -119,7 +119,13 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
             }
             match (gateway(&routes, &Value::Null, dev), gateway(&routes, &table.into(), dev)) {
                 (new, now) if new == now => {}
-                (Some(new), _) => wrong.extend(ip(&["route", "replace", "default", "table", table, "proto", MARK, "onlink"][..if new[0] == "via" { 8 } else { 7 }], &new).err()),
+                (Some(new), now) => {
+                    // While it had none, what left took the reserve: those connections cannot go on from here.
+                    if n == 0 && now.is_none() && same && !second {
+                        wrong.extend(cut(spare, false).err());
+                    }
+                    wrong.extend(ip(&["route", "replace", "default", "table", table, "proto", MARK, "onlink"][..if new[0] == "via" { 8 } else { 7 }], &new).err());
+                }
                 (None, _) => wrong.extend(ip(&["route", "flush", "table", table], &[]).err()),
             }
         }

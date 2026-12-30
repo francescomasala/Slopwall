@@ -300,6 +300,8 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
         // A mark on every new name would hide the lines that count.
         _ if bare(sec, old) == bare(sec, new) => false,
         "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
+        // One more road to the Internet, and to it our rules with an IPv4 address are no use.
+        "ipv6" => new["on"] != false,
         // One more way in, probes to strangers, or no spare line any more.
         "wan2" => new["failures"].is_null() && new["back"].is_null(),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
@@ -728,7 +730,7 @@ mod tests {
         let edited = cfg(json!({"rules": [{"name": "stampante", "src": "10.0.0.8"}, {"name": "b"}]}));
         assert!(changes(&old, &edited).into_string().contains("Cambia"));
         for (from, to, alarm) in [(json!({"chaos": 1}), json!({"chaos": 5}), true), (json!({"chaos": 5}), json!({"chaos": 0}), false), (json!({"ids": "ips"}), json!({"ids": "off"}), true),
-            (json!({}), json!({"wan2": {"on": true, "iface": "x"}}), true), (json!({}), json!({"wan2": {"back": 90}}), false), (json!({}), json!({"ids": "ips"}), false), (json!({}), json!({"offsite": {"user": "ada"}}), true), (json!({}), json!({"offsite": {"at": "05:00"}}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
+            (json!({}), json!({"wan2": {"on": true, "iface": "x"}}), true), (json!({}), json!({"wan2": {"back": 90}}), false), (json!({}), json!({"ipv6": {"on": true}}), true), (json!({"ipv6": {"on": true}}), json!({}), false), (json!({}), json!({"ids": "ips"}), false), (json!({}), json!({"offsite": {"user": "ada"}}), true), (json!({}), json!({"offsite": {"at": "05:00"}}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
             (json!({"rulesets": [{"url": "https://a.example/a.rules", "action": "drop"}]}), json!({"rulesets": []}), true), (json!({"rules": [{"action": "drop"}]}), json!({"rules": [{"action": "drop", "on": false}]}), true)] {
             assert_eq!(changes(&cfg(from), &cfg(to)).into_string().contains("Controlla bene"), alarm);
         }

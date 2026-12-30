@@ -16,6 +16,7 @@
     # Find the others by moving a cable: ip monitor link. Never enp18s0 (Management): it needs Cisco firmware.
     wan = lib.mkDefault "enp6s0"; # CHANGE after checking
     # wan2 = "enp7s0"; # a second provider as a reserve, if you have one
+    # ipv6 = true; # if the provider has it. Read Interfacce: IPv6 in the GUI first
     lan = lib.mkDefault "enp3s0"; # CHANGE after checking
     mgmt = lib.mkDefault "enp4s0"; # CHANGE after checking
     lanAddress = lib.mkDefault "192.168.10.1/24";

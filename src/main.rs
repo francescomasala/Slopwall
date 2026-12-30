@@ -8,6 +8,7 @@ mod engine;
 mod failover;
 mod gui;
 mod health;
+mod ipv6;
 mod jobs;
 mod lists;
 mod mcp;
