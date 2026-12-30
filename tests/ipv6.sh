@@ -178,13 +178,12 @@ apply "${base/\"ids\":\"off\"/\"ids\":\"ips\"}}"; confirm
 from6 2001:db8:67::2 2001:db8:1::1 23 || true
 is "IPS: the trap bans the whole /64" "$(banned)" "2001:db8:67::/64"
 from6 2001:db8:67::2 2001:db8:1::1 9999 || true
-has "IPS: it is out" "$(rules | grep '@banned6')" 'comment "banned"'
-hasnt "IPS: and gets counted" "$(rules | grep '@banned6 counter')" "packets 0 "
+is "IPS: it is out" "$(rules | grep '@banned6.*comment "banned"' | grep -vc 'packets 0 ')" 1
 allow "IPS: answers from a banned network still come" "$l" 2001:db8:67::2 80
 for p in $(seq 7000 7030); do from6 2001:db8:68::2 2001:db8:1::1 "$p" & done; wait $(jobs -p | tail -31) 2>/dev/null || true
 has "IPS: a scan bans" "$(banned)" "2001:db8:68::/64"
 # The trap from the address of the provider's router: a ban on fe80:: would cut the line.
-ip netns exec "$w" nc -6 -z -w1 "$(ip -n "$f" -j -6 addr show fw scope link | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["addr_info"][0]["local"])')%e0" 23 2>/dev/null || true
+ip netns exec "$w" nc -6 -z -w1 "$(ip -n "$f" -j -6 addr show fw scope link | python3 -c 'import json,sys; print(*[a["local"] for l in json.load(sys.stdin) for a in l.get("addr_info",[]) if "local" in a])')%e0" 23 2>/dev/null || true
 hasnt "link-local addresses are never banned" "$(banned)" "fe80"
 is "ban by hand" "$(post /services/ids do=ban ip=2001:db8:77::5)" 303
 has "ban by hand: the /64" "$(banned)" "2001:db8:77::/64"
@@ -211,12 +210,20 @@ ip -n "$f" addr del 2001:db8:2::1/64 dev fv
 
 # Whoever is connected when it goes off is out too: no address, no way back.
 api state | grep -q '"pending":null' || confirm
-ip netns exec "$l" python3 -c 'import socket,sys,time
-s = socket.create_connection(("2001:db8:1::2", 80)); print("in", flush=True); sys.stdin.readline(); s.settimeout(2); s.send(b"x"); time.sleep(1)
-import struct; print("acked" if s.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)[24:28] == bytes(4) else "stuck")' < <(sleep 3; echo) > "$tmp/held" &
-held=$!; sleep 1
-apply "$off"; wait $held || true
-is "off: who was connected is not any more" "$(xargs < "$tmp/held")" "in stuck"
+cat > "$tmp/hold.py" <<'PY'
+import os, socket, sys, time
+s = socket.create_connection(("2001:db8:1::2", 80))
+def send(): # whether the other side still answers
+    s.send(b"x"); time.sleep(1.5)
+    return "acked" if s.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)[24:28] == bytes(4) else "stuck"
+print(send(), flush=True)
+while not os.path.exists(sys.argv[1]): time.sleep(0.1)
+print(send())
+PY
+ip netns exec "$l" python3 "$tmp/hold.py" "$tmp/go" > "$tmp/held" & held=$!
+for _ in $(seq 100); do [ ! -s "$tmp/held" ] || break; sleep 0.1; done
+apply "$off"; touch "$tmp/go"; wait $held || true
+is "off: who was connected is not any more" "$(xargs < "$tmp/held")" "acked stuck"
 deny "off again: LAN -> Internet" "$l" 2001:db8:1::2 80
 shut "off again"
 is "off again: no address of ours" "$(global "$f" fl)" ""
@@ -227,6 +234,8 @@ is "off again: no forwarding" "$(ip netns exec "$f" cat /proc/sys/net/ipv6/conf/
 apply "{\"chaos\":0,\"ids\":\"off\",$N,\"ipv6\":{\"on\":true}}"
 is "no prefix yet: no addresses" "$(global "$f" fl)" ""
 code $U/interfaces/ipv6 >/dev/null; has "no prefix yet: the page says so" "$(cat "$tmp/out")" "il provider non l'ha dato"
+# The device still has the addresses of the old prefix, for ten minutes at most.
+ip -n "$l" -6 addr flush dev e0 scope global
 touch "$tmp/delegated"
 for _ in $(seq 40); do [ -z "$(global "$f" fl)" ] || break; sleep 0.5; done
 is "a /64 from the provider: for the LAN" "$(global "$f" fl)" "2001:db8:dead::1"

@@ -92,8 +92,8 @@ conf-file={2}
     }
     if cfg.ipv6.on && ipv6::supported() {
         for (_, dev, _) in ipv6::networks(cfg, s) {
-            // It announces the network that it finds on the interface. A short life, so that devices soon forget IPv6 when it goes away.
-            add(format!("dhcp-range=::,constructor:{dev},ra-stateless,64,1h\nra-param={dev},60,180"));
+            // It announces the network that it finds on the interface. A short life, so that devices soon forget IPv6 when it goes away, or the prefix of before when the provider changes it during a reboot.
+            add(format!("dhcp-range=::,constructor:{dev},ra-stateless,64,10m\nra-param={dev},60,180"));
         }
     }
     let mut fixed: BTreeMap<Ipv4Addr, BTreeSet<String>> = BTreeMap::new();
