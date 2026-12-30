@@ -1,4 +1,4 @@
-# Installs from the ISO in QEMU, without KVM and without a network: about half an hour, not timed yet. See iso-test.py.
+# Installs from the ISO in QEMU, without KVM and without a network: hours on a busy machine, never seen to the end. See iso-test.py.
 # nix build -L .#checks.x86_64-linux.iso
 { runCommand, python3, qemu_test, openssh, OVMF, iso }:
 runCommand "slopwall-iso-test" { nativeBuildInputs = [ python3 qemu_test openssh ]; } ''
