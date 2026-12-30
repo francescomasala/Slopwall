@@ -53,6 +53,8 @@ if ! [ -x "$FRR/bgpd" ] || ! command -v vtysh capsh >/dev/null; then echo "skip 
 kill -9 "$pid"; wait "$pid" 2>/dev/null || true; rm -rf "$tmp/routing"
 echo "note $part: $("$FRR/zebra" --version | head -1)"
 export tmp bin FRR; mkdir -p "$tmp/bin" "$tmp/far" /run/frr /var/lib/frr /run/slopwall-routing; PATH=$tmp/bin:$PATH
+# In the cage root cannot open the home of somebody else, and the sources may live there.
+cp "$bin" "$tmp/bin/slopwall"
 # There is no systemd here: this one does what the unit does. The capabilities are those of the unit.
 cat > "$tmp/bin/cage" <<'SH'
 #!/bin/bash
@@ -74,7 +76,7 @@ case $1 in
     rm -f "$tmp/ready" /run/slopwall-routing/*
     NOTIFY_SOCKET=$tmp/ready python3 -Ic 'import os,socket,sys; s=socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind(os.environ["NOTIFY_SOCKET"]); s.settimeout(15); sys.stdout.write("x"); s.recv(20); open(os.environ["NOTIFY_SOCKET"]+"-yes","w")' >/dev/null 2>&1 & wait=$!
     rm -f "$tmp/ready-yes"; while [ ! -S "$tmp/ready" ]; do sleep 0.02; done
-    NOTIFY_SOCKET=$tmp/ready setsid bash -c '"$tmp/bin/cage" /run/slopwall-routing "$tmp/routing/group" "$bin" routing "$FRR"; "$bin" routing flush' >>"$tmp/frr.log" 2>&1 </dev/null & echo $! > "$tmp/frr.pid"
+    NOTIFY_SOCKET=$tmp/ready setsid bash -c '"$tmp/bin/cage" /run/slopwall-routing "$tmp/routing/group" "$tmp/bin/slopwall" routing "$FRR"; "$bin" routing flush' >>"$tmp/frr.log" 2>&1 </dev/null & echo $! > "$tmp/frr.pid"
     wait $wait; [ ! -e "$tmp/late" ] || { touch "$tmp/activating"; mv "$tmp/late" "$tmp/was-late"; (sleep 3; rm -f "$tmp/activating") >/dev/null 2>&1 & exit 1; }; [ -e "$tmp/ready-yes" ] ;;
 esac
 SH
