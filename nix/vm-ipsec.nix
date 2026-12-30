@@ -141,12 +141,13 @@ base.extend {
           reaches(lan, far, 8000)
           assert world.succeed(f"{lan} socat - TCP:{far}:8000").strip() == near
           assert world.succeed(f"{wan} socat - TCP:{near}:9000").strip() == far
-          for ip, port in (("192.168.10.1", 22), ("192.168.10.1", 53), ("192.168.99.1", 22), (near, 22)):
-              assert not can(wan, ip, port), f"the other site reaches {ip}:{port}"
           fw.sleep(2)
           fw.succeed("systemctl stop dump")
           seen = fw.succeed("${lib.getExe pkgs.tcpdump} -n -r /tmp/dump")
           assert "ESP" in seen and far not in seen and near not in seen, seen
+          # Not while it looks at the wire: what is for MGMT leaves the other site in the clear, no tunnel carries it.
+          for ip, port in (("192.168.10.1", 22), ("192.168.10.1", 53), ("192.168.99.1", 22), (near, 22)):
+              assert not can(wan, ip, port), f"the other site reaches {ip}:{port}"
 
       with subtest("only the other site may knock"):
           before, dropped = hits("ipsec"), hits("wan_drop")
