@@ -56,7 +56,7 @@ cat > "$tmp/bin/cage" <<'SH'
 run=$1 group=$2; shift 2
 drop=$(capsh --print | sed -n 's/^Bounding set =//p' | tr , '\n' | grep -vxE 'cap_net_admin|cap_net_raw|cap_net_bind_service|cap_sys_admin' | paste -sd,)
 export run group drop
-exec unshare -m bash -c 'mount --bind "$run" /run/frr; mount --bind "$group" /etc/group; mount -t tmpfs none /var/lib/frr; mount -t tmpfs none /var/tmp; exec setsid capsh --drop="$drop" -- -c "exec \"\$@\"" - "$@"' - "$@"
+exec unshare -m bash -c 'mount --bind "$run" /run/frr; mount --bind "$group" /etc/group; mount -t tmpfs none /var/lib/frr; mount -t tmpfs none /var/tmp; exec capsh --drop="$drop" -- -c "exec \"\$@\"" - "$@"' - "$@"
 SH
 cat > "$tmp/bin/systemctl" <<'SH'
 #!/bin/bash
@@ -70,7 +70,7 @@ case $1 in
     rm -f "$tmp/ready" /run/slopwall-routing/*
     NOTIFY_SOCKET=$tmp/ready python3 -Ic 'import os,socket,sys; s=socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind(os.environ["NOTIFY_SOCKET"]); s.settimeout(15); sys.stdout.write("x"); s.recv(20); open(os.environ["NOTIFY_SOCKET"]+"-yes","w")' >/dev/null 2>&1 & wait=$!
     rm -f "$tmp/ready-yes"; while [ ! -S "$tmp/ready" ]; do sleep 0.02; done
-    NOTIFY_SOCKET=$tmp/ready "$tmp/bin/cage" /run/slopwall-routing "$tmp/routing/group" "$bin" routing "$FRR" >>"$tmp/frr.log" 2>&1 </dev/null & echo $! > "$tmp/frr.pid"
+    NOTIFY_SOCKET=$tmp/ready setsid bash -c '"$tmp/bin/cage" /run/slopwall-routing "$tmp/routing/group" "$bin" routing "$FRR"; "$bin" routing flush' >>"$tmp/frr.log" 2>&1 </dev/null & echo $! > "$tmp/frr.pid"
     wait $wait; [ -e "$tmp/ready-yes" ] ;;
 esac
 SH
@@ -80,10 +80,10 @@ halt() { [ ! -e "$tmp/frr.pid" ] || kill -9 -- "-$(cat "$tmp/frr.pid")" 2>/dev/n
 trap 'halt; cleanup' EXIT
 # The neighbour starts again, with these files: far bgpd.conf ospfd.conf
 far() {
-  for p in "$tmp"/far/*.pid; do [ ! -e "$p" ] || kill -9 -- "-$(cat "$p")" 2>/dev/null || true; rm -f "$p"; done; rm -rf "$tmp/far/run"; mkdir -p "$tmp/far/run"; ip -n "$l" route flush proto 188; ip -n "$l" route flush proto 186
+  for p in "$tmp"/far/*.pid; do [ ! -e "$p" ] || kill -9 -- "-$(cat "$p")" 2>/dev/null || true; rm -f "$p"; done; rm -rf "$tmp/far/run"; mkdir -p "$tmp/far/run"; for p in 188 186; do ip -n "$l" route flush proto $p 2>/dev/null || true; done
   for d in zebra bgpd ospfd; do
     [ $d = zebra ] || [ -e "$tmp/far/$d.conf" ] || continue; file=$tmp/far/$d.conf; [ $d != zebra ] || file=/dev/null
-    ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" "$FRR/$d" -u root -g root -P 0 --log stdout -f "$file" >>"$tmp/far/$d.log" 2>&1 </dev/null & echo $! > "$tmp/far/$d.pid"
+    ip netns exec "$l" setsid "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" "$FRR/$d" -u root -g root -P 0 --log stdout -f "$file" >>"$tmp/far/$d.log" 2>&1 </dev/null & echo $! > "$tmp/far/$d.pid"
     sleep 0.7
   done
 }
@@ -111,7 +111,7 @@ confirm
 is "of all that it says only what a row names gets in" "$(learned | cut -d' ' -f1 | sort | xargs)" "10.50.0.0/16 10.51.3.0/24"
 is "the routes of the platform and ours are as before" "$(kernel | grep -v 'proto bgp' | sort | xargs -0)" "$( (grep -v lookup <<<"$before"; echo "10.44.0.0/16 via 10.92.0.2 dev fl proto 140 ") | sort | xargs -0)"
 is "forwarding is not touched" "$(fw sysctl -n net.ipv4.ip_forward)" "$forwarding"
-is "it hears only what its row says" "$(ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" vtysh -c 'show bgp ipv4 unicast neighbors 10.92.0.1 routes json' | jq -r '.routes | keys[]' | xargs)" "10.92.0.0/24"
+is "it hears only what its row says" "$(ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" vtysh -c 'show bgp ipv4 unicast neighbors 10.92.0.1 routes json' 2>/dev/null | jq -r '.routes | keys[]' | xargs)" "10.92.0.0/24"
 allow "Management gets in" "$m" 10.93.0.1 22
 is "FRR has no door of its own" "$(fw ss -Hltn | awk '{print $4}' | grep -vE ':(22|53|179)$' | xargs)" ""
 soon "the page has the session" live "▶ collegato"; has "and its routes" "$(live)" "10.51.3.0/24"
@@ -119,7 +119,7 @@ code $U/system/routes/status >/dev/null; has "the table of routes knows where it
 
 deny "a learned route opens nothing" "$w" 10.50.0.1 80
 from() { ip netns exec "$l" nc -z -w1 -s 10.50.0.1 10.91.0.2 80; }
-if from; then ok "a network behind the neighbour goes out: source check and NAT know the route"; else bad "a network behind the neighbour does not go out"; fi
+if from 2>/dev/null; then ok "a network behind the neighbour goes out: source check and NAT know the route"; else bad "a network behind the neighbour does not go out"; fi
 code "$U/firewall/diag/tracer?iface=wan&proto=tcp&src=10.91.0.2&sport=1&dst=10.50.0.1&dport=80" >/dev/null; has "the tracer follows the route" "$(cat "$tmp/out")" "imparata con BGP"; has "and stops at the rules" "$(cat "$tmp/out")" 'value="0 fl'
 O=',"rules":[{"action":"accept","iface":"wan","dst":"10.50.0.1","proto":"tcp","port":"80"}]'
 R=',"routes":[{"net":"10.44.0.0/16","via":"10.92.0.2"}]'
@@ -135,6 +135,7 @@ is "and the sessions never stopped" "$(cat "$tmp/frr.pid")" "$T"
 kill -9 "$(for p in $(ip netns pids "$f"); do [ "$(cat "/proc/$p/comm")" != zebra ] || echo "$p"; done | head -1)"
 for _ in $(seq 40); do kill -0 "$(cat "$tmp/frr.pid")" 2>/dev/null || break; sleep 0.1; done
 if kill -0 "$(cat "$tmp/frr.pid")" 2>/dev/null; then bad "zebra died and the rest goes on"; else ok "zebra dies: everything of FRR stops with it"; fi
+is "and no route is left" "$(learned)" ""
 deny "a crash does not open anything" "$w" 10.92.0.1 22; allow "a crash does not shut Management out" "$m" 10.93.0.1 22
 soon "it comes back by itself, with its routes" 'cat "$tmp/frr.pid"; learned' "10.50.0.0/16" 100
 is "and with its filters" "$(learned | cut -d' ' -f1 | sort | xargs)" "10.50.0.0/16 10.51.3.0/24"
@@ -151,7 +152,6 @@ says "" 65002 10.50.0.0/16; far; sleep 5; is "it stays shut" "$(learned)" ""
 is "until somebody presses the button" "$(post /routing/status do=restart:core)" 303; soon "then it is back" learned "10.50.0.0/16"
 is "a button for a neighbour that is not there" "$(post /routing/status do=restart:altro)" 400
 
-far_gone() { kill -9 -- "-$(cat "$tmp/far/$1.pid")"; }
 ip -n "$l" link set e0 down; gone "the neighbour is gone: its routes too" learned "10.50.0.0/16" 90; ip -n "$l" link set e0 up; ip -n "$l" route replace default via 10.92.0.1
 soon "it comes back" learned "10.50.0.0/16"
 says "" 65009 10.50.0.0/16; far; soon "another AS: the page says so" live "numeri di AS non corrispondono"
@@ -164,7 +164,8 @@ hasnt "the password is not in the config, the history, the log" "$(cat "$tmp"/*.
 
 # OSPF, on the LAN only. The neighbour also tells about what is ours.
 rm "$tmp/far/bgpd.conf"
-A=",\"ospf\":{\"accept\":\"10.0.0.0/8\",\"announce\":\"10.91.0.0/24,0.0.0.0/0\"},\"ospf_ifaces\":[{\"iface\":\"lan\",\"key\":\"$ospsk\"}$( :)]"
+cage() { ip netns exec "$l" "$tmp/bin/cage" "$tmp/far/run" "$tmp/group" vtysh -c "$1" 2>/dev/null; }
+A=",\"routing\":{\"on\":true,\"router_id\":\"10.92.0.1\"},\"ospf\":{\"accept\":\"10.0.0.0/8\",\"announce\":\"10.91.0.0/24,0.0.0.0/0\"},\"ospf_ifaces\":[{\"iface\":\"lan\",\"key\":\"$ospsk\"}]"
 for n in w m; do ip netns exec "${!n}" tcpdump -Z root -n -i e0 -U -w "$tmp/$n.pcap" ip proto 89 2>/dev/null & done
 ospf_far() { printf 'interface e0\n ip ospf area 0\n ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 %s\nexit\nrouter ospf\n ospf router-id 10.92.0.2\n redistribute connected\n redistribute kernel\n default-information originate always\nexit\n' "$1" > "$tmp/far/ospfd.conf"; far; }
 for a in 10.52.0.1/24 10.93.0.77/32 10.92.0.200/32 99.0.0.1/32; do ip -n "$l" addr add $a dev lo; done
@@ -172,7 +173,7 @@ ospf_far Segreto-ospf; apply "$(conf "" "$A")"; confirm
 r=$(rules); is "OSPF has one door" "$(grep -c '"ospf"' <<<"$r") $(grep -c 'iifname "fl" meta l4proto .*"ospf"' <<<"$r")" "1 1"
 soon "OSPF: they are neighbours" live "Full" 160; soon "and there is a route" kernel "10.50.0.1 via 10.92.0.2 dev fl proto ospf"
 sleep 2; is "only what a row names gets in" "$(learned | cut -d' ' -f1 | sort | xargs)" "10.50.0.1 10.52.0.0/24"
-soon "what we announce arrives" heard "10.91.0.0/24"; has "the default route too" "$(heard)" "default via 10.92.0.1"; hasnt "and Management does not" "$(heard)" "10.93.0.0/24"
+soon "what we announce arrives" heard "10.91.0.0/24"; has "the default route too" "$(cage 'show ip ospf database external 0.0.0.0')" "Advertising Router: 10.92.0.1"; hasnt "and Management does not" "$(heard)" "10.93.0.0/24"
 apply "$(conf "" "$A$O")"; confirm; allow "a rule over an OSPF route" "$w" 10.50.0.1 80; allow "Management gets in with OSPF" "$m" 10.93.0.1 22
 post /routing/status do=restart:ospf >/dev/null; soon "button: OSPF again" live "Full" 160
 ospf_far sbagliata; gone "another key: no neighbour, no route" learned "10.50.0.1" 140

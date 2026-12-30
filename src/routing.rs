@@ -258,10 +258,9 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
 
 /// zebra takes its routes back when it stops, but not when it is killed.
 pub fn flush() -> Result<(), String> {
-    for proto in PROTOS {
-        sys::run(&["ip", "-4", "route", "flush", "proto", proto])?;
-    }
-    Ok(())
+    // All of them, also after one that fails.
+    let done = PROTOS.map(|proto| sys::run(&["ip", "-4", "route", "flush", "proto", proto]).map(drop));
+    done.into_iter().collect()
 }
 
 // ---------------------------------------------------------------- the unit
@@ -283,7 +282,9 @@ pub fn supervise(bin: &str) -> Result<(), String> {
 fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String> {
     let start = |name: &'static str| {
         let mut cmd = Command::new(bin.join(name));
-        cmd.args(["-u", "root", "-g", "root", "-P", "0", "--log", "stdout"]).stdin(Stdio::null());
+        cmd.args(["-u", "root", "-g", "root", "-P", "0", "--log", "stdout"]).stdin(Stdio::null())
+            // With it FRR looks for the journal, which is not in here, and falls over.
+            .env_remove("JOURNAL_STREAM");
         // It has no file of its own.
         if name != "mgmtd" { cmd.args(["-f", "/dev/null"]); }
         cmd.spawn().map(|c| (name, c)).map_err(|e| format!("{name}: {e}"))
@@ -296,7 +297,7 @@ fn watch(bin: &Path, all: &mut Vec<(&'static str, Child)>) -> Result<(), String>
     // Since FRR 10 it holds the filters of the others.
     if bin.join("mgmtd").exists() { all.push(start("mgmtd")?) }
     all.push(start("zebra")?);
-    let give_up = Instant::now() + Duration::from_secs(10);
+    let give_up = Instant::now() + Duration::from_secs(20);
     let patiently = |f: &dyn Fn() -> Result<(), String>| loop {
         match f() {
             Err(e) if Instant::now() > give_up => return Err(e),
@@ -368,6 +369,8 @@ pub fn learned() -> Vec<Value> {
     rows(&all).filter(|r| r["protocol"].as_str().and_then(origin).is_some()).cloned().collect()
 }
 
+const NO_WAY: &str = "non c'è una strada verso quell'indirizzo";
+
 /// Why a session is not up, in the words of a person.
 const WHY: &[(&str, &str)] = &[
     ("Reached received prefix count", "ha mandato più rotte del massimo: resta chiusa finché non la riavvii"),
@@ -379,8 +382,8 @@ const WHY: &[(&str, &str)] = &[
     ("Connection Rejected", "di là rifiutano la sessione: forse manca la riga per questo firewall"),
     ("Interface down", "la porta è scollegata"),
     ("Neighbor address lost", "la porta è scollegata"),
-    ("No path to specified Neighbor", "non c'è una strada verso quell'indirizzo"),
-    ("Waiting for peer address", "non c'è una strada verso quell'indirizzo"),
+    ("No path to specified Neighbor", NO_WAY),
+    ("Waiting for peer address", NO_WAY),
     ("User reset", "l'hai riavviata tu"),
     ("Admin. shutdown", "l'hai fermata tu"),
     ("Peer closed the session", "il vicino ha chiuso la sessione"),
@@ -391,7 +394,9 @@ pub fn why(neighbor: &Value) -> Option<&'static str> {
     // The first text says that a message was sent, the second one which.
     let text = format!("{} {}", said("lastResetDueTo"), if said("lastResetDueTo").contains("Notification") { said("lastNotificationReason") } else { "" });
     if neighbor["prefixesConfigExceedMax"] == true { return Some(WHY[0].1) }
-    WHY.iter().find(|w| text.contains(w.0)).map(|w| w.1)
+    // It knocks, so there is a way by now: FRR 10 still says how it was when it started.
+    let knocks = neighbor["bgpState"] != "Idle";
+    WHY.iter().find(|w| text.contains(w.0) && !(knocks && w.1 == NO_WAY)).map(|w| w.1)
         .or((neighbor["bgpState"] != "Established").then_some("non risponde: controlla indirizzo e password, e che di là ci sia «ttl-security hops 1» se è collegato direttamente"))
 }
 
@@ -495,7 +500,7 @@ mod tests {
     #[test]
     fn reasons_in_plain_words() {
         for (given, want) in [(json!({"bgpState": "Idle", "lastResetDueTo": "BGP Notification send", "lastNotificationReason": "OPEN Message Error/Bad Peer AS"}), "AS"), (json!({"bgpState": "Idle", "lastResetDueTo": "Reached received prefix count"}), "massimo"),
-            (json!({"bgpState": "Active", "lastResetDueTo": "Waiting for peer OPEN"}), "ttl-security"), (json!({"bgpState": "Idle", "lastResetDueTo": "Interface down", "lastNotificationReason": "OPEN Message Error/Bad Peer AS"}), "scollegata")] {
+            (json!({"bgpState": "Active", "lastResetDueTo": "Waiting for peer OPEN"}), "ttl-security"), (json!({"bgpState": "Connect", "lastResetDueTo": "No path to specified Neighbor"}), "password"), (json!({"bgpState": "Idle", "lastResetDueTo": "No path to specified Neighbor"}), "strada"), (json!({"bgpState": "Idle", "lastResetDueTo": "Interface down", "lastNotificationReason": "OPEN Message Error/Bad Peer AS"}), "scollegata")] {
             assert!(why(&given).unwrap().contains(want), "{given}");
         }
         assert_eq!(why(&json!({"bgpState": "Established", "lastResetDueTo": "Waiting for peer OPEN"})), None);

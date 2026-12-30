@@ -67,12 +67,13 @@ base.extend {
           return sorted(r["dst"] for p in ("bgp", "ospf") for r in json.loads(fw.succeed(f"ip -j -4 route show proto {p}") or "[]"))
 
       def neighbour(conf):
-          for d in ("zebra", "bgpd", "ospfd"):
+          for d in ("mgmtd", "zebra", "bgpd", "ospfd"):
               world.execute(f"systemctl stop far-{d}; systemctl reset-failed far-{d}")
           world.execute("mkdir -p /run/frr /var/lib/frr; rm -f /run/frr/*; ip -n lan route flush proto bgp; ip -n lan route flush proto ospf")
-          for d, file in (("zebra", "/dev/null"), conf):
-              world.succeed(f"systemd-run --unit=far-{d} {lan} ${frr}/{d} -u root -g root -P 0 --log stdout -f {file}")
-              world.sleep(3)
+          for d, file in (("mgmtd", ""), ("zebra", "-f /dev/null"), conf):
+              world.succeed(f"systemd-run --unit=far-{d} {lan} env -u JOURNAL_STREAM ${frr}/{d} -u root -g root -P 0 --log stdout {file}")
+              world.wait_for_file(f"/run/frr/{d}.vty")
+              world.succeed("sleep 2")
 
       healthy()
       tunnel()
@@ -97,7 +98,7 @@ base.extend {
           assert post("/routing/ospf/interfaces", do="row-save", row="new", iface="lan", area="0", cost="", key="Segreto-ospf", note="") == "303", world.succeed("cat /tmp/out")
           peer, port = state()["draft"]["bgp_peers"][0], state()["draft"]["ospf_ifaces"][0]
           on = dict(routing={"on": True}, bgp=state()["draft"]["bgp"], bgp_peers=[peer])
-          neighbour(("bgpd", "${bgp}"))
+          neighbour(("bgpd", "-f ${bgp}"))
           apply(**on)
           confirm()
           for path in ("/", "/routing/bgp/neighbors", "/routing/bgp/neighbors?edit=0", "/routing/status", "/live/routing", "/system/log/audit", "/system/config/history", "/api/state"):
@@ -157,13 +158,13 @@ base.extend {
           world.wait_until_succeeds(f"{wan} nc -z -w 3 10.50.0.1 9000", timeout=60)
 
       with subtest("OSPF with a key"):
-          neighbour(("ospfd", "${ospf}"))
-          apply(bgp_peers=[], ospf={"accept": "10.0.0.0/8", "announce": "0.0.0.0/0"}, ospf_ifaces=[port | {"on": True}])
+          neighbour(("ospfd", "-f ${ospf}"))
+          apply(bgp_peers=[], routing={"on": True, "router_id": "192.168.10.1"}, ospf={"accept": "10.0.0.0/8", "announce": "0.0.0.0/0"}, ospf_ifaces=[port | {"on": True}])
           confirm()
           shows("Full", 240)
           fw.wait_until_succeeds("ip route show proto ospf | grep -F 10.50.0.1", timeout=120)
           assert learned() == ["10.50.0.1"], learned()
-          world.wait_until_succeeds("ip -n lan route show proto ospf | grep -F 'default via 192.168.10.1'", timeout=120)
+          world.wait_until_succeeds(f"{lan} vtysh -c 'show ip ospf database external 0.0.0.0' | grep -F 'Advertising Router: 192.168.10.1'", timeout=120)
           world.wait_until_succeeds(f"{wan} nc -z -w 3 10.50.0.1 9000", timeout=60)
           for _ in range(20):  # the daemon looks every 15 seconds
               if not state()["problems"]:

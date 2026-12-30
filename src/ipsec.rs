@@ -352,9 +352,17 @@ impl Program {
                     private(&dir.join(name), text)?;
                 }
             }
-        } else {
+        }
+        let done = self.switch(on, files);
+        // Not before: what the unit does at its end may still need them.
+        if !on {
             files.iter().for_each(|f| { let _ = fs::remove_file(dir.join(f.0)); });
         }
+        done
+    }
+
+    fn switch(&self, on: bool, files: &[(&str, &str)]) -> Result<(), String> {
+        let dir = (self.dir)();
         let state = match sys::run(&["systemctl", "show", "--property=ActiveState", "--value", self.unit]) {
             Ok(s) => s.trim().to_string(),
             // No systemd at all: a container, where there is no unit to start either.
