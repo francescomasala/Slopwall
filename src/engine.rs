@@ -53,6 +53,12 @@ fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
 }
 
+/// The same after a change. An earlier part may need what a later one gives up, like the route of a site that moves from IPsec to
+/// WireGuard: a failure counts only if it is still there in a second round.
+fn settle(cfg: &Config, s: &Settings) -> Vec<String> {
+    if parts(cfg, s).is_empty() { vec![] } else { parts(cfg, s) }
+}
+
 pub struct Engine {
     pub settings: Settings,
     confirm: Duration,
@@ -116,7 +122,7 @@ impl Engine {
         let (active, broken) = load(&settings)?;
         let factory = broken.is_some() || !state_dir().join("config.json").exists();
         let confirm = Duration::from_secs(env::var("SLOPWALL_CONFIRM_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60));
-        let problems = parts(&active, &settings);
+        let problems = settle(&active, &settings);
         // No schedules yet: one may have changed since the rules went in, so the first round loads them again.
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules: vec![] }) });
         audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
@@ -221,17 +227,11 @@ impl Engine {
         // Read before the rules go in: one that changes from here on is for the next round of `tend`.
         let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
-        let mut known = vec![];
-        for (name, part) in PARTS {
-            if let Err(e) = part(&cfg, &self.settings) {
-                let e = format!("{name}: {e}");
-                // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
-                if !st.problems.contains(&e) {
-                    self.back_to(st.running());
-                    return Err(e);
-                }
-                known.push(e);
-            }
+        let known = settle(&cfg, &self.settings);
+        // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
+        if let Some(e) = known.iter().find(|e| !st.problems.contains(e)) {
+            self.back_to(st.running());
+            return Err(e.clone());
         }
         st.applies += 1;
         let id = st.applies;
@@ -255,7 +255,7 @@ impl Engine {
             eprintln!("rollback failed, restarting: {e}");
             std::process::exit(1);
         }
-        for e in parts(cfg, &self.settings) {
+        for e in settle(cfg, &self.settings) {
             eprintln!("rollback: {e}");
         }
     }
