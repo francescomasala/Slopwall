@@ -18,7 +18,8 @@ tmp=$(mktemp -d)
 f=sw$run-$part-f w=sw$run-$part-w l=sw$run-$part-l m=sw$run-$part-m # firewall, WAN, LAN, management
 cleanup() { for n in "$f" "$w" "$l" "$m"; do ip netns pids "$n" 2>/dev/null | xargs -r kill 2>/dev/null || true; ip netns del "$n" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
-for n in "$f" "$w" "$l" "$m"; do ip netns add "$n"; ip -n "$n" link set lo up; done
+# A new namespace takes these from the machine, and Docker turns forwarding on: the pretended Internet would send our answers back to us.
+for n in "$f" "$w" "$l" "$m"; do ip netns add "$n"; ip -n "$n" link set lo up; ip netns exec "$n" sysctl -qw net.ipv4.ip_forward=0; done
 net=1
 for n in w l m; do
   ip link add "f$n" netns "$f" type veth peer name e0 netns "${!n}"
