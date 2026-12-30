@@ -114,8 +114,10 @@ fn rule(zones: &[(String, String)], e: &nflog::Entry) -> Option<String> {
 fn firewall(cx: &Ctx) -> Vec<Msg> {
     // Once for all the lines: every view copies the whole config.
     let s = &cx.e.settings;
-    let mut zones = vec![(s.wan.to_string(), "wan".to_string())];
-    zones.extend(cx.e.view().running.inside(s).into_iter().map(|(name, dev, _)| (dev, name)));
+    let cfg = cx.e.view().running;
+    // A rule for the WAN is for both.
+    let mut zones: Vec<_> = cfg.wans(s).into_iter().map(|dev| (dev, "wan".to_string())).collect();
+    zones.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev)).chain(cfg.tunnels()).map(|(name, dev)| (dev, name)));
     nflog::recent(READ, |_| true).into_iter().map(|e| {
         let (level, what) = match e.verdict() { _ if translated(&e) => (6, "Tradotto"), "accept" => (6, "Passato"), "reject" => (4, "Rifiutato"), _ => (4, "Bloccato") };
         let way = if e.oif.is_empty() { e.iif.clone() } else { format!("{} → {}", e.iif, e.oif) };

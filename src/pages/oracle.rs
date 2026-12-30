@@ -1,6 +1,6 @@
 //! The Oracle: a horoscope for a blocked packet, and next to it the true reason. The packet comes in the address of the page,
 //! where every field is parsed into its type: nothing else of the address is shown.
-use crate::{config::{Action, Config, Ids, Iface, Name, section}, engine::tag, gui::{Ctx, describe, get, num, table}, memes, nflog::{self, Entry}, pages::{fwlog::{at, enc, trouble}, tracer}, sys};
+use crate::{config::{Action, Config, Ids, Iface, Name, section}, engine::tag, gui::{Ctx, describe, get, num, table}, memes, nflog::{self, Entry}, nft, pages::{fwlog::{at, enc, trouble}, tracer}, sys};
 use maud::{Html, html};
 use serde_json::json;
 
@@ -57,7 +57,9 @@ fn truth(cx: &Ctx, e: &Entry) -> Html {
     let zone = |dev: &str| match dev {
         "" => "il firewall stesso".to_string(),
         d if *d == *s.wan => format!("Internet ({d})"),
-        d => cfg.inside(s).iter().find(|i| i.1 == d).map_or(d.into(), |i| format!("la rete {} ({d})", i.0)),
+        d if cfg.spare().is_some_and(|w| *d == **w) => format!("Internet, dalla WAN di riserva ({d})"),
+        d => cfg.inside(s).iter().find(|i| i.1 == d).map(|i| format!("la rete {} ({d})", i.0))
+            .or_else(|| cfg.tunnels().iter().find(|t| t.1 == d).map(|t| format!("l'altra sede del tunnel IPsec {} ({d})", t.0))).unwrap_or(d.into()),
     };
     let port = e.dport.map_or("nessuna: il protocollo non ne ha, o era un pezzo di un pacchetto più grande".into(), |p| p.to_string());
     html! { section.box {
@@ -98,9 +100,15 @@ fn reason(cfg: &Config, e: &Entry) -> Html {
             @if trap {
                 p { "Ha toccato una " a href="/services/ids" { "porta trappola" } ". " @if cfg.ids == Ids::Ips { "In modalità IPS l'indirizzo viene bandito per " (cfg.ban_minutes) " minuti, se non è tra i «Mai bannati»." } @else { "In modalità IDS finisce tra gli allarmi e basta, se non è tra i «Mai bannati»." } }
             }
-            p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." }
+            @if !cfg.tunnels().is_empty() && (e.proto == 50 || e.proto == 17 && matches!(e.dport, Some(500 | 4500))) {
+                p { "È traffico IPsec, ma non dall'altra sede: quella porta è aperta solo per l'indirizzo scritto nella riga del " a href="/vpn/ipsec/tunnels" { "tunnel" } "." }
+            }
+            p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. "
+                @if e.src.is_ipv6() { "Se invece aspettavi questa connessione, falla arrivare in IPv4: da Internet in IPv6 qui non entra nessuno, e nessuna regola può aprirgli." }
+                @else { "Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." } }
         } @else if let Some((n, row)) = n.and_then(|n| Some((n, cfg.json["rules"].get(n)?))).filter(|(n, _)| !e.rule.is_empty() && cfg.rules[*n].action != Action::Accept) {
             p { b { "Lo ha fermato una delle tue regole: " bdi { (e.rule) } ". " } "Adesso dice: " (describe(section("rules"), row)) "." }
+            @if e.src.is_ipv6() && nft::blind(cfg, &cfg.rules[n]) { p { "Il pacchetto è IPv6 e la regola nomina un indirizzo IPv4: in IPv6 non può riconoscerlo, quindi lì blocca qualsiasi indirizzo." } }
             p { b { "Cosa fare: " } "se doveva passare, in " a href="/firewall/rules" { "Firewall: Regole" } " spegni la regola " (n + 1) ", oppure mettine sopra una più precisa che lo lascia passare: vale la prima che corrisponde. Se non ne corrisponde nessuna decide il verdetto di base, e da Internet di solito è un blocco: lì spegnerla non basta." }
         } @else if n.is_some() {
             p { b { "Lo ha fermato una regola che non è più quella di allora. " } "Dopo quel pacchetto le regole sono state cambiate o riordinate: il testo di prima è nello " a href="/system/config/history" { "storico" } "." }
