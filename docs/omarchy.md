@@ -109,6 +109,10 @@ Poi si accende dalla GUI, in Servizi: Suricata: Amministrazione. Il servizio è 
 
 Con tutte le raccolte gratuite vuole circa 3 GB di RAM, e fino a 4,3 per qualche minuto quando le aggiorna. Non può prendersi più di tre quarti di quella che c'è. Se le regole vecchie e quelle nuove insieme non ci stanno, a ogni aggiornamento riparte, e per qualche minuto nessuno guarda. Con 4 GB tieni accese solo le raccolte che ti servono, con meno lasciala spenta. Se si ferma, la rete va avanti e nessuno la guarda.
 
+## IPsec, se ti serve
+
+`sudo pacman -S strongswan`, poi *VPN: IPsec: Site-to-Site*. Il servizio è `slopwall-ipsec` e lo accende slopwall: `strongswan.service`, che arriva con il pacchetto, deve restare spento, perché usa le stesse porte. Il resto è in [ipsec.md](ipsec.md).
+
 ## Cosa cambia rispetto a ufw
 
 - **LocalSend** non riceve più. Per riaprirlo: Firewall: Regole, interfaccia WAN, destinazione `firewall`, porta 53317, TCP e UDP, accetta.
@@ -133,7 +137,7 @@ sudo pacman -Rns slopwall
 sudo nmcli connection delete slopwall-lan slopwall-mgmt   # e slopwall-wan2, se l'hai creata
 ```
 
-VLAN, WireGuard, shaper e la scelta tra due WAN spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard, IPsec, shaper e la scelta tra due WAN spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 

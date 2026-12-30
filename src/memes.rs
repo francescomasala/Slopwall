@@ -310,6 +310,8 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("VPN: WireGuard: Peer", "\"Peer\" vuol dire che siamo tutti pari. Poi però uno fa il gateway"),
     ("VPN: WireGuard: Generatore di peer", "Un minuto per creare il peer, un pomeriggio per spiegarlo al collega"),
     ("VPN: WireGuard: Stato", "Dall'ultimo handshake si capisce chi ha chiuso il portatile e chi finge"),
+    ("VPN: IPsec: Site-to-Site", "Due uffici, una chiave e un foglio Excel con scritto \"definitivo_3\""),
+    ("VPN: IPsec: Stato", "Fase 1 sì, fase 2 no: come i lavori in bagno"),
     ("Servizi: Rilevamento intrusioni", "Esche e contatori sul lato WAN. Dentro i pacchetti non guarda: per i pettegolezzi c'è il suricato"),
     ("Servizi: Suricata: Amministrazione", "Un suricato in piedi, di vedetta. Lui i pacchetti li annusa davvero"),
     ("Servizi: Suricata: Raccolte", "Figurine rare di malware, ne mancano sempre trecento"),
@@ -473,6 +475,15 @@ pub const DHCP: &[&str] = &[
     "Quando l'intervallo è pieno si viaggia in piedi vicino alla porta, come sul regionale",
     "Dopo le feste la bilancia ha rilasciato il lease e ha chiesto di non essere cercata",
     "Il DHCP non è superstizioso, però il .17 lo dà sempre al microonde",
+];
+
+/// IPsec pages.
+pub const IPSEC: &[&str] = &[
+    "IPsec ha due fasi: nella prima si litiga sulle cifrature, nella seconda sulle reti",
+    "La chiave precondivisa è precondivisa con te, con l'altra sede e con il post-it sul monitor",
+    "L'altra sede dice che da loro è tutto a posto. Lo dice anche l'altra altra sede",
+    "Un tunnel unisce due uffici che si parlavano benissimo via piccione",
+    "Il gruppo 5 di Diffie-Hellman si è sciolto anni fa, ma in provincia suona ancora",
 ];
 
 /// WireGuard pages.
@@ -780,7 +791,7 @@ pub const FORGED: &[&str] = &[
 
 /// What the useless assistant has to say, by the start of the page title.
 const NOTES: &[(&str, &[&str])] = &[
-    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Suricata", SURICATA), ("Servizi: Wake on LAN", WOL),
+    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN: IPsec", IPSEC), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Suricata", SURICATA), ("Servizi: Wake on LAN", WOL),
     ("Sistema: Gateway", GATEWAY), ("Sistema: Rotte", GATEWAY), ("Firewall: Shaper", SHAPER), ("Sistema: Configurazione: Storico", HISTORY),
     ("Sistema: Configurazione: Procedura guidata", WIZARD), ("Sistema: Conformità", COMPLIANCE), ("Rapporti: Traffico", NOC), ("Aiuto: Supporto", SUPPORT),
     ("Firewall: File di log: Oracolo", ORACLE), ("Lobby: Modalità Congress", CONGRESS), ("Lobby", ESC), ("Aiuto", ESC), ("", ASSISTANT),
@@ -805,7 +816,7 @@ mod tests {
 
     #[test]
     fn lists_are_filled_and_lines_are_short() {
-        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA, LOVE, WORK, HEALTH, ADVICE, ORACLE, CONGRESS, OFFSEASON, CEREMONY, WINNER, LOSER, TIE, FORGED, TRACE].into_iter().chain(DAYS) {
+        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, IPSEC, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA, LOVE, WORK, HEALTH, ADVICE, ORACLE, CONGRESS, OFFSEASON, CEREMONY, WINNER, LOSER, TIE, FORGED, TRACE].into_iter().chain(DAYS) {
             assert!(!list.is_empty());
             assert!(list.contains(&pick(list)));
             for line in list {

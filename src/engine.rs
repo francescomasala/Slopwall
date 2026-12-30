@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, failover, health, ipv6, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, failover, health, ipsec, ipv6, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -46,7 +46,7 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("IPv6", ipv6::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("IPv6", ipv6::activate), ("IPsec", ipsec::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
     ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
@@ -338,6 +338,7 @@ impl Engine {
         // A name with a space: no network can have it.
         roles.extend(cfg.spare().map(|w| ("wan 2".into(), w.to_string())));
         roles.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev)));
+        roles.extend(cfg.tunnels());
         let mut found = vec![];
         for i in sys::json(&["ip", "-j", "-s", "addr"])?.as_array().into_iter().flatten() {
             let name = i["ifname"].as_str().unwrap_or_default();

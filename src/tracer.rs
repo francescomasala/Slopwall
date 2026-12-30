@@ -66,16 +66,18 @@ pub struct Trace {
     /// Rule of the translation on the way out, and the sender after it. No address: the firewall has none, and the kernel drops.
     pub snat: Option<(String, Option<Ipv4Addr>)>,
     pub shaper: Option<String>,
-    /// It goes into a tunnel where no peer has the destination: WireGuard drops it.
+    /// It goes into a tunnel that does not carry it.
     pub nobody: bool,
 }
 
-/// The way of a packet that WireGuard drops when it comes out of the tunnel.
+/// The way of a packet that WireGuard or IPsec drops when it comes out of the tunnel.
 pub const NO_PEER: &str = "no peer";
 
-/// `dev` is a tunnel, and none of its peers may have this address.
-fn stranger(cfg: &Config, dev: &str, ip: Ipv4Addr) -> bool {
-    cfg.wg.iter().find(|w| w.on && w.dev() == dev).is_some_and(|w| !wireguard::peers(cfg, w).any(|p| p.ips.iter().any(|n| n.has(ip))))
+/// `dev` is a tunnel that carries nothing between these two: in WireGuard no peer may have the far address, in IPsec the pair is not agreed.
+fn stranger(cfg: &Config, dev: &str, far: Ipv4Addr, near: Ipv4Addr) -> bool {
+    let has = |nets: &[Net], ip| nets.iter().any(|n| n.has(ip));
+    if let Some(t) = cfg.ipsec.iter().find(|t| t.on && t.dev() == dev) { return !has(&t.remote, far) || !has(&t.local, near) }
+    cfg.wg.iter().find(|w| w.on && w.dev() == dev).is_some_and(|w| !wireguard::peers(cfg, w).any(|p| has(&p.ips, far)))
 }
 
 enum End { Verdict(Act), Return, Jump(String), Dnat(String), Snat(String), Masquerade, Queue }
@@ -312,7 +314,7 @@ pub fn trace(cfg: &Config, s: &Settings, world: &dyn World, p: &Packet) -> Resul
         out.dst = (w.p.dst, w.p.dport);
         out.dnat = Some(id);
     }
-    out.way = if stranger(cfg, &p.iif, p.src) { Err(NO_PEER.into()) } else { world.route(&w.p, w.mark) };
+    out.way = if stranger(cfg, &p.iif, p.src, p.dst) { Err(NO_PEER.into()) } else { world.route(&w.p, w.mark) };
     let Ok(way) = &out.way else { return Ok(out) };
 
     w.oif = way.dev.clone().unwrap_or_default();
@@ -345,7 +347,7 @@ pub fn trace(cfg: &Config, s: &Settings, world: &dyn World, p: &Packet) -> Resul
             Some((_, id)) => Some((id, Some(p.src))),
             None => None,
         };
-        out.nobody = stranger(cfg, dev, w.p.dst);
+        out.nobody = stranger(cfg, dev, w.p.dst, w.p.src);
     }
     Ok(out)
 }
@@ -445,11 +447,22 @@ mod tests {
         Config::new(&json!({"chaos": 5, "ids": "ips", "reflection": true, "mss_clamp": true, "block_bogons": true, "log_default": true, "trusted": "9.9.9.0/24",
             "aliases": [{"name": "a", "content": "10.0.0.0/8\n1.1.1.1"}, {"name": "p", "kind": "port", "content": "80\n8000-8100"}, {"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}],
             "networks": [{"name": "ospiti", "port": "e4", "addr": "10.0.20.1/24", "verdict": "drop"}], "wan2": {"on": true, "iface": "w2"}, "wg": [{"name": "tunnel"}],
+            "ipsec": [{"name": "torino", "peer": "192.0.2.1", "psk": "psk-0123456789abcdef0123456789abcdef", "local": "10.0.0.0/24", "remote": "10.7.0.0/24"}],
             "rules": [{"action": "drop", "src": "m"}, {"action": "reject", "src": "m", "src_not": true, "log": true}, {"action": "accept", "iface": "any", "dst": "a", "dst_not": true, "proto": "both", "port": "p"},
                 {"action": "drop", "dst": "firewall", "proto": "icmp"}, {"action": "accept", "iface": "wan", "dst": "10.0.0.2", "proto": "udp", "port": "1-5,9"}],
             "forwards": [{"port": "80", "to": "10.0.0.2", "to_port": 81, "src": "a", "log": true}, {"port": "p", "proto": "both", "to": "10.0.0.3"}],
             "onetoone": [{"ext": "198.51.100.9", "int": "10.0.0.9"}], "outbound": [{"nonat": true}, {"to": "198.51.100.7", "dst": "a"}, {"proto": "tcp", "port": "p"}],
             "pipes": [{"name": "tubo"}], "shaper": [{"pipe": "tubo", "src": "m"}, {"pipe": "tubo", "proto": "tcp", "port": "443"}], "suricata": {"on": true, "zones": "wan"}, "ipv6": {"on": true}})).unwrap()
+    }
+
+    #[test]
+    fn ipsec_carries_only_the_agreed_pairs() {
+        let (cfg, at) = (everything(), |s: &str| s.parse::<Ipv4Addr>().unwrap());
+        let dev = cfg.tunnels()[0].1.clone();
+        for (far, near, no) in [("10.7.0.5", "10.0.0.2", false), ("10.7.0.5", "10.0.20.2", true), ("10.8.0.5", "10.0.0.2", true)] {
+            assert_eq!(stranger(&cfg, &dev, at(far), at(near)), no, "{far} {near}");
+        }
+        assert!(!stranger(&cfg, "l", at("8.8.8.8"), at("10.0.0.2")));
     }
 
     #[test]

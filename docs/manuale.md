@@ -39,7 +39,7 @@ Le funzioni sono quelle, i posti no. Questa tabella dice dove cercare. «Manca»
 | Service Policy Rules, ispezione dei protocolli | Manca. **Servizi: Suricata: Amministrazione** confronta il traffico con delle firme, che è un'altra cosa |
 | Botnet Traffic Filter, URL Filtering | In parte, con i domini: **Servizi: DNS e DHCP: Blocklist** |
 | AAA Rules, Identity Options | Manca |
-| Site-to-Site VPN | Con WireGuard: **VPN: WireGuard: Istanze** e **VPN: WireGuard: Peer**. Per IPsec guarda **Aiuto: Cosa manca** |
+| Site-to-Site VPN | **VPN: IPsec: Site-to-Site** (solo IKEv2). Tra due slopwall è più semplice WireGuard: **VPN: WireGuard: Istanze** e **VPN: WireGuard: Peer** |
 | Remote Access VPN, AnyConnect | Con WireGuard: **VPN: WireGuard: Generatore di peer** |
 | Certificate Management | Manca |
 | Static Routes | **Sistema: Rotte: Configurazione** |
@@ -592,6 +592,20 @@ La chiave privata si vede una volta sola. Se chiudi la pagina troppo presto, rig
 ### VPN: WireGuard: Stato
 
 Le sessioni: chi è collegato, da dove, l'ultimo handshake e quanto ha trasferito. «Silenzioso» senza traffico è normale. «Mai visto» vuol dire che non ci siete ancora parlati: controlla chiavi, porta UDP e nome pubblico.
+
+### VPN: IPsec: Site-to-Site
+
+Unisce la tua rete a quella di un'altra sede, con IKEv2 e una chiave precondivisa. L'altro apparato può essere uno slopwall, un router o un Cisco ASA. Con un ASA vero non è mai stato provato: la configurazione da mettere di là è in `docs/ipsec.md`.
+
+1. Aggiungi un tunnel: nome, indirizzo dell'altra sede, chiave, reti di qua e reti di là. Le reti non devono sovrapporsi.
+2. In **Firewall: Regole** apri il traffico. Senza righe non passa niente: serve una riga sulla LAN per andare di là, e una riga sull'interfaccia del tunnel per far entrare.
+3. Applica, guarda **VPN: IPsec: Stato** e poi conferma.
+
+La cifratura deve essere la stessa sulle due sedi. La chiave non si rilegge più e non finisce nei backup: conservala altrove. Se il tunnel cade, il traffico per l'altra sede si ferma e non esce in chiaro. Ogni modifica a un tunnel li fa ripartire tutti, un paio di secondi.
+
+### VPN: IPsec: Stato
+
+Dice quali tunnel sono collegati, da quanto, quanto è passato e l'ultimo errore. **Collega** prova subito, **Scollega** chiude. «Collegato» con «nessuna rete collegata» vuol dire che la chiave va bene ma le reti scritte sulle due sedi non sono uguali.
 
 ## Servizi
 

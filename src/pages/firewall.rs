@@ -66,6 +66,8 @@ pub fn stats(cx: &Ctx) -> Html {
             "bogon" => Some("Reti private dalla WAN".into()),
             "chaos" => Some("Decisi dal caos".into()),
             _ if id.starts_with("default_") => Some(format!("Regola finale di {}", &id[8..])),
+            "ipsec" => Some("IPsec dalle altre sedi".into()),
+            "ipsec_leak" => Some("Per un'altra sede, ma fuori dal tunnel".into()),
             _ if id.starts_with("wg_") => Some(format!("WireGuard {}", &id[3..])),
             _ if id.starts_with('r') => row("rules", "Regola"),
             _ if id.starts_with('f') => row("forwards", "Port forward"),

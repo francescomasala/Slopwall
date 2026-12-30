@@ -47,7 +47,7 @@ fn again(cx: &Ctx, form: Html, done: Result<Html, String>) -> Reply {
 pub fn ifaces(cx: &Ctx) -> Vec<(String, String)> {
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
     let inside = cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev));
-    [("wan".to_string(), s.wan.to_string())].into_iter().chain(cfg.spare().map(|w| ("wan 2".to_string(), w.to_string()))).chain(inside).chain([("mgmt".to_string(), s.mgmt.to_string())]).collect()
+    [("wan".to_string(), s.wan.to_string())].into_iter().chain(cfg.spare().map(|w| ("wan 2".to_string(), w.to_string()))).chain(inside).chain(cfg.tunnels()).chain([("mgmt".to_string(), s.mgmt.to_string())]).collect()
 }
 
 /// None: the routing table decides.

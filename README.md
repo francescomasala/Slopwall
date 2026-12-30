@@ -13,11 +13,11 @@ Un firewall con i menu e le funzioni di OPNsense, su NixOS e su Omarchy, sloppat
 | **Firewall** | Regole per interfaccia (passa, blocca, rifiuta), alias (reti, porte, MAC, liste da URL), categorie, orari, port forward, NAT uno a uno e in uscita, reflection, shaper, registro dal vivo, stati, Packet Tracer che dice prima che strada farebbe un pacchetto e chi lo fermerebbe |
 | **Monitoraggio** | Processore, memoria, interfacce, connessioni nuove al secondo e sessioni VPN dal vivo, tutti i registri in un elenco solo con gravità e regola già compilata |
 | **Interfacce** | LAN, WAN, una seconda WAN di riserva, IPv6 in uscita (spento di fabbrica), Management separata, altre porte e VLAN, IP virtuali, rotte, vicini, diagnostica (ping, traceroute, DNS, porte, cattura) |
-| **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR |
+| **Servizi** | DNS e DHCP con blocklist, Suricata con le raccolte di regole gratuite e le tue (IDS o IPS), porte trappola e scansioni su nftables con ban di un'ora, Wake on LAN, WireGuard con generatore di peer e codice QR, IPsec (IKEv2) tra due sedi |
 | **Sistema** | Cruscotto, grafici, backup (anche cifrato con age su un tuo server WebDAV), storico con ripristino, registro di audit con il nome di chi ha fatto cosa, quattro occhi, syslog remoto, notifiche su ntfy o Matrix, pianificazioni, pagina di conformità ISO 27001 |
 | **Slop** | Caos dallo 0 al 5 %, SlopChain (Web3: un file, un nodo, nessuna moneta) da sfidare contro quella di un altro firewall, senza rete, Oracolo che spiega perché un pacchetto è stato bloccato e gli fa l'oroscopo, Modalità Congress dal 26 al 31 dicembre, agente AI, server MCP, Lame Software, meme del Congress |
 
-Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: IPsec, OpenVPN, captive portal, alta disponibilità, bilanciamento tra più WAN, regole con indirizzi IPv6 e altro.
+Quello che OPNsense ha e slopwall no è scritto in *Aiuto: Cosa manca*: OpenVPN, captive portal, alta disponibilità, bilanciamento tra più WAN, regole con indirizzi IPv6 e altro.
 
 ## Le tre reti
 
@@ -52,7 +52,7 @@ Con i flake:
 
 `firewall.nix` è una copia di [host.nix](host.nix) senza la riga `imports`: cambia tutto quello che è segnato `CHANGE`. Senza flake: copia questa cartella in `/etc/nixos/slopwall` e importa `./slopwall/host.nix`.
 
-Su un Cisco ASA 5525-X: [docs/asa-5525x.md](docs/asa-5525x.md). Su Omarchy: [docs/omarchy.md](docs/omarchy.md).
+Su un Cisco ASA 5525-X: [docs/asa-5525x.md](docs/asa-5525x.md). Su Omarchy: [docs/omarchy.md](docs/omarchy.md). Un tunnel IPsec, anche con un ASA che fa ancora l'ASA: [docs/ipsec.md](docs/ipsec.md).
 
 ## Usarlo
 
@@ -79,6 +79,7 @@ Usa una chiave SSH dedicata che possa fare solo questo (*Servizi: MCP* spiega co
 - Un nuovo blocco non chiude le connessioni già aperte: si tagliano in *Firewall: Diagnostica: Stati*.
 - Suricata è spento di fabbrica, ma `host.nix` lo accende in modalità IDS (solo avvisi). Con tutte le raccolte vuole circa 3 GB di RAM, fino a 4,3 per qualche minuto quando le aggiorna. Se la CPU non sta al passo, parte del traffico passa senza ispezione e la pagina di Suricata lo dice. Vede solo il traffico che le regole lasciano passare e può solo scartarlo. Non legge il traffico cifrato, e se si ferma la rete va avanti senza ispezione.
 - Suricata legge traffico ostile e ha bisogno di `CAP_NET_ADMIN`: chi ne prendesse il controllo potrebbe cambiare il firewall e leggere le chiavi di WireGuard. Gira senza essere root e vede solo la sua cartella, ma è una porta in più.
+- IPsec parla con l'altra sede da root, con tre permessi e senza vedere il resto di slopwall. È spento finché non c'è un tunnel. Non è mai stato provato contro un Cisco vero.
 - Il «Rilevamento intrusioni» è un'altra cosa: conta i tocchi sulle porte dal lato Internet e non guarda dentro i pacchetti.
 - L'agente AI manda la configurazione e i nomi dei dispositivi in LAN all'API di Claude. Senza una chiave API resta spento.
 - Le notifiche passano da un server ntfy o Matrix scelto da te, e chi lo gestisce le legge. Su un ntfy pubblico basta indovinare il nome dell'argomento. Di fabbrica non ce ne sono.
@@ -112,6 +113,12 @@ L'installazione dalla ISO, in QEMU e solo dalla seriale:
 
 ```bash
 nix build -L .#checks.x86_64-linux.iso
+```
+
+Il tunnel IPsec tra due macchine:
+
+```bash
+nix build -L .#checks.x86_64-linux.ipsec
 ```
 
 ## Licenza

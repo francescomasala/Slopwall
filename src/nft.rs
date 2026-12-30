@@ -1,5 +1,5 @@
 //! Config to nftables, and back: counters.
-use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, ipv6, lists, shaper, suricata, sys};
+use crate::{config::{Action, Addr, AliasKind, Config, Ids, Ports, Proto, Rule, Schedule, Settings}, failover, ipsec, ipv6, lists, shaper, suricata, sys};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, sync::Mutex};
 
@@ -88,6 +88,8 @@ fn verdict(m: &str, v: Action, id: &str) -> String {
 pub fn render(cfg: &Config, s: &Settings, stale: &[String]) -> String {
     let (wan, mgmt) = (names(&cfg.wans(s)), &*s.mgmt);
     let inside = cfg.inside(s);
+    let tunnels = cfg.tunnels();
+    let (far, callers) = (format!("{{ {} }}", tunnels.iter().map(|t| format!("\"{}\"", t.1)).collect::<Vec<_>>().join(", ")), ipsec::peers(cfg));
     let insides = format!("{{ {} }}", inside.iter().map(|i| format!("\"{}\"", i.1)).collect::<Vec<_>>().join(", "));
     // nft refuses "< 100", and the tests need 100.
     let dice = format!("numgen random mod 100 <= {} ", cfg.chaos.max(1) - 1);
@@ -105,7 +107,8 @@ pub fn render(cfg: &Config, s: &Settings, stale: &[String]) -> String {
             out += &format!("  set {name} {{ type {of}; size 65536; flags dynamic,timeout; timeout {ttl}m; }}\n");
         }
     }
-    out += "  chain wan_closed { }
+    out += "  set sites { type ipv4_addr; }
+  chain wan_closed { }
   chain input { type filter hook input priority filter; policy drop; }
   chain forward { type filter hook forward priority filter; policy drop; }
   chain mangle { type filter hook forward priority mangle; }
@@ -116,11 +119,15 @@ pub fn render(cfg: &Config, s: &Settings, stale: &[String]) -> String {
   chain new_in { type filter hook input priority 300; }
   chain new_out { type filter hook postrouting priority 300; }
 }
-flush table inet slopwall\n";
+flush table inet slopwall
+flush set inet slopwall sites\n";
     for name in stale {
         out += &format!("delete set inet slopwall {name}\n");
     }
     out += "table inet slopwall {\n";
+    if !callers.is_empty() {
+        out += &format!("  set sites {{ type ipv4_addr; elements = {{ {} }} }}\n", callers.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", "));
+    }
     for a in &cfg.aliases {
         let (of, items): (_, Vec<String>) = match a.kind {
             AliasKind::Net => ("ipv4_addr", a.content.lines().map(String::from).collect()),
@@ -227,6 +234,11 @@ flush table inet slopwall\n";
     for w in cfg.wg.iter().filter(|w| w.on) {
         out += &format!("    iifname {wan} udp dport {} counter accept comment \"wg_{}\"\n", w.port, w.name);
     }
+    if !tunnels.is_empty() {
+        for what in ["udp dport { 500, 4500 }", "meta l4proto esp"] {
+            out += &format!("    iifname {wan} ip saddr @sites {what} counter accept comment \"ipsec\"\n");
+        }
+    }
     out += &format!("    iifname {wan} jump wan_closed\n  }}\n");
 
     // MGMT forwards nothing. IPv6 is routed only if somebody switched it on, and only between the inside networks that have it and the first WAN.
@@ -237,9 +249,14 @@ flush table inet slopwall\n";
     } else {
         "meta nfproto ipv6 drop".into()
     };
+    // Without its interface the route is gone too, and the packets for the other site would go out in the clear.
+    let there: Vec<_> = cfg.ipsec.iter().filter(|t| t.on).flat_map(|t| &t.remote).map(|n| n.to_string()).collect();
+    let leak = if there.is_empty() { String::new() } else {
+        format!("    oifname {wan} ip daddr {{ {} }} counter drop comment \"ipsec_leak\"\n", there.join(", "))
+    };
     out += &format!("  chain forward {{
     {routed}
-    ct state established,related accept
+{leak}    ct state established,related accept
     ct state invalid drop
     iifname \"{mgmt}\" drop comment \"mgmt\"
     oifname \"{mgmt}\" drop comment \"mgmt\"
@@ -253,8 +270,8 @@ flush table inet slopwall\n";
         // An exclusion names none, so it must not open more than the same rule without it.
         let to = if (r.dst == Addr::Any || r.dst_not) && r.action == Action::Accept { &*out_wan } else { "" };
         let real = format!("{from}{to}{m}");
-        // Chaos turns the verdict around only from the inside to the Internet. From the WAN it can only drop.
-        if &*r.iface != "wan" {
+        // Chaos turns the verdict around only from the inside to the Internet. From the WAN and from other sites it can only drop.
+        if &*r.iface != "wan" && !tunnels.iter().any(|t| t.0 == *r.iface) {
             let opposite = if r.action == Action::Accept { Action::Drop } else { Action::Accept };
             let inside_only = if &*r.iface == "any" { format!("iifname {insides} ") } else { from.clone() };
             out += &chaos(&format!("{inside_only}{out_wan}{m}"), opposite);
@@ -277,6 +294,9 @@ flush table inet slopwall\n";
     out += &format!("    iifname {wan} jump wan_closed\n    counter drop comment \"inside_drop\"\n  }}\n  chain mangle {{\n");
     if cfg.mss_clamp {
         out += &format!("    oifname {wan} tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n    iifname {wan} tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n");
+        if !tunnels.is_empty() {
+            out += &format!("    oifname {far} tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n    iifname {far} tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n");
+        }
     }
     out += "  }\n  chain prerouting {\n";
     for (n, f) in cfg.forwards.iter().enumerate().filter(|(_, f)| f.on) {
@@ -306,6 +326,9 @@ flush table inet slopwall\n";
         out += &format!("    meta nfproto ipv4 oifname {out_wan} iifname {insides} {}{}{}counter {how} comment \"o{n}\"\n", addr(cfg, "saddr", &o.src, false), addr(cfg, "daddr", &o.dst, false), proto(o.proto, &o.port, "dport"));
     }
     out += &format!("    meta nfproto ipv4 iifname {insides} oifname {wan} masquerade\n");
+    if !tunnels.is_empty() {
+        out += &format!("    meta nfproto ipv4 iifname {far} oifname {wan} masquerade\n");
+    }
     if cfg.reflection {
         out += &format!("    meta nfproto ipv4 iifname {insides} oifname {insides} ct status dnat ct mark {FORWARDED} masquerade\n");
     }
@@ -344,7 +367,12 @@ static LOADED: Mutex<Option<String>> = Mutex::new(None);
 
 /// Our rules in the kernel, without counters and without what is in the sets.
 fn print() -> Option<String> {
-    sys::run(&["nft", "-s", "-t", "list", "table", "inet", "slopwall"]).ok()
+    sys::run(&["nft", "-s", "-t", "list", "table", "inet", "slopwall"]).ok().map(|t| uncounted(&t))
+}
+
+/// nft 1.1 writes how full a set is, so every stranger who knocks would look like somebody who changed the rules.
+fn uncounted(text: &str) -> String {
+    text.lines().map(|l| l.split("# count ").next().unwrap_or(l).trim_end()).collect::<Vec<_>>().join("\n")
 }
 
 /// Whether the rules in the kernel are still the ones that we loaded.
@@ -392,6 +420,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_set_that_fills_up_is_not_another_ruleset() {
+        assert_eq!(uncounted("set banned {\n\t\tsize 65536\t# count 2\n}"), uncounted("set banned {\n\t\tsize 65536\n}"));
+        assert_ne!(uncounted("counter drop"), uncounted("counter accept"));
+    }
+
+    #[test]
     fn schedules_can_pass_midnight() {
         let s = |from, to| Schedule { name: "x".parse().unwrap(), days: "mon".into(), from, to };
         assert!(now_active(&s(480, 1080), (0, 480)) && !now_active(&s(480, 1080), (0, 1080)) && !now_active(&s(480, 1080), (1, 600)));
@@ -401,14 +435,15 @@ mod tests {
     #[test]
     fn chaos_never_opens_the_wan_the_firewall_or_another_inside_network() {
         let cfg = Config::new(&json!({"chaos": 5, "ids": "ips", "reflection": true, "networks": [{"name": "ospiti", "port": "e4", "tag": 20, "addr": "10.0.20.1/24", "verdict": "drop"}],
-            "rules": [{"action": "drop", "iface": "wan"}, {"action": "drop", "dst": "firewall"}, {"action": "drop", "iface": "any"}, {"action": "reject", "dst": "10.0.20.0/24"}, {"action": "accept", "iface": "wan", "dst": "10.0.0.2"}],
+            "ipsec": [{"name": "torino", "peer": "192.0.2.1", "psk": "psk-0123456789abcdef0123456789abcdef", "local": "10.0.0.0/24", "remote": "10.7.0.0/24"}],
+            "rules": [{"action": "drop", "iface": "wan"}, {"action": "drop", "iface": "torino"}, {"action": "accept", "iface": "torino", "dst": "10.0.0.2"}, {"action": "drop", "dst": "firewall"}, {"action": "drop", "iface": "any"}, {"action": "reject", "dst": "10.0.20.0/24"}, {"action": "accept", "iface": "wan", "dst": "10.0.0.2"}],
             "forwards": [{"port": 80, "to": "10.0.0.2"}]})).unwrap();
         let s: Settings = serde_json::from_value(json!({"wan": "w", "lan": "l", "mgmt": "m", "leases": "x"})).unwrap();
         let text = render(&cfg, &s, &[]);
         let dice: Vec<_> = text.lines().filter(|l| l.contains("numgen")).collect();
         assert!(dice.len() >= 6, "{text}");
         for l in dice.iter().filter(|l| l.contains(" accept ")) {
-            assert!(l.contains("oifname \"w\"") && !l.contains("iifname \"w\"") && l.contains("iifname "), "{l}");
+            assert!(l.contains("oifname \"w\"") && !l.contains("iifname \"w\"") && !l.contains("xf-torino") && l.contains("iifname "), "{l}");
         }
         assert!(!render(&Config::new(&json!({"chaos": 0})).unwrap(), &s, &[]).contains("numgen"));
 
@@ -437,8 +472,8 @@ mod tests {
         }
         assert!(six.split("chain wan_closed {\n").nth(1).unwrap().split("  }").next().unwrap().lines().all(|l| !l.contains("accept")));
         let twin = |id: &str| six.lines().filter(|l| l.contains("meta nfproto ipv6") && l.contains(&format!("comment \"{id}\""))).map(|l| l.trim().split(" counter").next().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(twin("r3"), ["iifname \"l\" meta nfproto ipv6 meta l4proto tcp", "iifname \"l\" meta nfproto ipv6"], "reject to a network");
-        assert_eq!([twin("r6"), twin("r7"), twin("r8"), twin("r9")], [vec![], vec!["iifname \"l\" meta nfproto ipv6 ether saddr @a_tv".to_string()], vec!["iifname \"l\" meta nfproto ipv6 tcp dport { 80 }".into()], vec![]]);
+        assert_eq!(twin("r5"), ["iifname \"l\" meta nfproto ipv6 meta l4proto tcp", "iifname \"l\" meta nfproto ipv6"], "reject to a network");
+        assert_eq!([twin("r8"), twin("r9"), twin("r10"), twin("r11")], [vec![], vec!["iifname \"l\" meta nfproto ipv6 ether saddr @a_tv".to_string()], vec!["iifname \"l\" meta nfproto ipv6 tcp dport { 80 }".into()], vec![]]);
         more["ipv6"]["on"] = json!(false);
         assert!(!render(&Config::new(&more).unwrap(), &s, &[]).contains("ip6"));
         (more["rules"], more["aliases"]) = (cfg.json["rules"].clone(), json!([]));

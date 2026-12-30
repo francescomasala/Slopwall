@@ -16,6 +16,7 @@
         iso = pkgs.callPackage ./nix/iso-test.nix { iso = self.packages.x86_64-linux.iso; };
         vm = pkgs.callPackage ./nix/vm-test.nix { };
         suricata = pkgs.callPackage ./nix/vm-suricata.nix { };
+        ipsec = pkgs.callPackage ./nix/vm-ipsec.nix { };
       };
     };
 }

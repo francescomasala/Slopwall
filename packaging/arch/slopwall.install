@@ -15,7 +15,7 @@ post_upgrade() {
 }
 
 pre_remove() {
-  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service slopwall-suricata.service
+  systemctl disable --now slopwall-gui.service slopwall-dns.service slopwall-load.service slopwall-ipsec.service slopwall-suricata.service
 }
 
 post_remove() {
@@ -27,5 +27,5 @@ post_remove() {
   echo '==> Regole tolte. SE UFW È SPENTO, ADESSO QUESTO COMPUTER NON HA NESSUN FIREWALL. Per tornare a ufw:'
   echo '    sudo systemctl enable ufw && sudo ufw enable'
   echo '==> Restano la configurazione e i registri in /var/lib/slopwall e /var/lib/slopwall-dns.'
-  echo '    VLAN, WireGuard, shaper e la scelta tra due WAN spariscono dal kernel al prossimo riavvio.'
+  echo '    VLAN, WireGuard, IPsec, shaper e la scelta tra due WAN spariscono dal kernel al prossimo riavvio.'
 }

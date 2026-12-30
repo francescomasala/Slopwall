@@ -10,6 +10,7 @@ let
   dnsConf = "/var/lib/slopwall/dnsmasq.conf"; # written by the daemon
   dnsDir = "/var/lib/slopwall-dns";
   suricataDir = "/var/lib/slopwall/suricata"; # written by the daemon, only run/ in it by Suricata
+  ipsecDir = "/var/lib/slopwall/ipsec"; # written by the daemon
   run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
   # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
   closed = pkgs.writeText "closed.nft" ''
@@ -46,7 +47,7 @@ let
   common = {
     # What the pages call by bare name.
     path = with pkgs; [
-      age nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata
+      age nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata strongswan
       config.systemd.package config.services.openssh.package config.nix.package
     ];
     serviceConfig = hardening // {
@@ -119,7 +120,7 @@ in
     environment.systemPackages = [ slopwall ]; # for: ssh admin@host slopwall mcp
 
     # The service cannot load modules itself, and some are only asked for by rtnetlink.
-    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" "nfnetlink_queue" "nft_queue" ];
+    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" "nfnetlink_queue" "nft_queue" "xfrm_user" "xfrm_interface" "esp4" ];
 
     networking.firewall.enable = false; # slopwall replaces it
     networking.useNetworkd = true;
@@ -204,6 +205,34 @@ in
         ReadWritePaths = [ dnsDir ];
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID";
         RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_UNIX";
+        MemoryDenyWriteExecute = true;
+      };
+    };
+
+    # No wantedBy: the daemon starts it when there is a tunnel, after a reboot too.
+    systemd.services.slopwall-ipsec = {
+      description = "slopwall IPsec";
+      after = [ "slopwall-load.service" ];
+      unitConfig.ConditionPathExists = "${ipsecDir}/swanctl.conf";
+      environment.STRONGSWAN_CONF = "${ipsecDir}/strongswan.conf";
+      serviceConfig = sandbox // {
+        Type = "notify";
+        ExecStart = "${pkgs.strongswan}/bin/charon-systemd";
+        ExecStartPost = "${pkgs.strongswan}/bin/swanctl --load-all --noprompt --file ${ipsecDir}/swanctl.conf --uri unix:///run/slopwall-ipsec/charon.vici";
+        Restart = "on-failure";
+        RestartSec = 3;
+        TimeoutStartSec = 15; # the daemon waits for it
+        TimeoutStopSec = 5;
+        RuntimeDirectory = "slopwall-ipsec";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+        # Root, but with three capabilities, and it sees its config and nothing else of slopwall. The empty /run hides the GUI,
+        # D-Bus and systemd, which would obey root. What it gets back: readiness and log.
+        TemporaryFileSystem = sandbox.TemporaryFileSystem ++ [ "/run:ro" "/var/lib:ro" ];
+        BindReadOnlyPaths = [ ipsecDir "/run/systemd/notify" "/run/systemd/journal" ];
+        BindPaths = [ "/run/slopwall-ipsec" ];
+        CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW";
+        RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_UNIX";
         MemoryDenyWriteExecute = true;
       };
     };

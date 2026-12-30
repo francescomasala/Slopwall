@@ -116,6 +116,8 @@ impl Reasons<'_> {
             "honeypot" => (html! { "Nessuna regola lo fa entrare, e la " b { "porta " (p.dport) " è una trappola" } "." @if t.bans { " Con IPS il mittente viene bandito per " (self.cfg.ban_minutes) " minuti." } @else { " Con IDS si registra e basta." } }, Some(("/services/ids".into(), "Porte trappola"))),
             "inside_drop" => (html! { "Le reti interne si parlano solo se una regola nomina la destinazione, e qui non c'è." }, rules),
             "forwarded" => (html! { "Nessuna regola lo ferma, e il port forward basta per entrare." }, None),
+            "ipsec" => (html! { "Viene dall'altra sede di un tunnel IPsec, e su questa porta si mettono d'accordo." }, Some(("/vpn/ipsec/tunnels".into(), "Tunnel"))),
+            "ipsec_leak" => (html! { "È per l'altra sede di un tunnel IPsec, ma il tunnel non c'è: uscire in chiaro su Internet non può." }, Some(("/vpn/ipsec/status".into(), "Stato"))),
             "ssh" => (html! { "SSH dalla rete di management entra sempre, prima di ogni altro controllo." }, None),
             "dhcp" => (html! { "Le richieste DHCP dalle reti interne entrano sempre." }, None),
             "ping" => (html! { "Al ping il firewall risponde sempre. Le regole per il firewall vengono dopo, quindi non lo fermano." }, None),
@@ -140,9 +142,10 @@ impl Reasons<'_> {
             None => ("Port forward e NAT uno a uno", Off, html! { "Nessuna riga corrisponde: la destinazione resta quella." }, None),
         });
 
+        let site = |dev: &str| cfg.tunnels().iter().any(|i| i.1 == dev);
         let way = match &t.way {
             Err(why) => {
-                let why = if why == tracer::NO_PEER { html! { "WireGuard lo scarta appena arriva: in " (name(&p.iif)) " nessun peer può avere l'indirizzo " b { (p.src) } "." } }
+                let why = if why == tracer::NO_PEER { if site(&p.iif) { html! { "IPsec lo scarta appena arriva: in " (name(&p.iif)) " non è previsto traffico da " b { (p.src) } " a " (p.dst) "." } } else { html! { "WireGuard lo scarta appena arriva: in " (name(&p.iif)) " nessun peer può avere l'indirizzo " b { (p.src) } "." } } }
                     else if why.contains("nreachable") || why.contains("No route") { html! { "Nessuna rotta porta a " (t.dst.0) "." } }
                     else if why.contains("cross-device") { html! { "Il kernel lo scarta: le risposte a " (p.src) " uscirebbero da un'altra interfaccia." } }
                     else if why.contains("Invalid argument") { html! { "Il kernel lo scarta prima delle regole: un mittente " (p.src) " verso " (t.dst.0) " non può arrivare da qui. Succede con gli indirizzi del firewall, 127.0.0.0/8 e il multicast." } }
@@ -152,8 +155,8 @@ impl Reasons<'_> {
             Ok(tracer::Way { dev: None, .. }) => (Yes, html! { (t.dst.0) " è un indirizzo del firewall: il pacchetto si ferma qui, non attraversa." }),
             Ok(tracer::Way { dev: Some(dev), via }) => (Yes, html! { "Si esce da " b { (name(dev)) } @if let Some(ip) = via { ", passando da " (ip) } "." @if cfg.spare().is_some_and(|w| **w == **dev) { " È la WAN di riserva." } }),
         };
-        let peers = || Some(("/vpn/wireguard/peers".to_string(), "Peer"));
-        out.push(("Rotta", way.0, way.1, if t.way.as_ref().is_err_and(|e| e == tracer::NO_PEER) { peers() } else { Some(("/system/routes/status".into(), "Rotte")) }));
+        let peers = |dev: &str| Some(if site(dev) { ("/vpn/ipsec/tunnels".to_string(), "Tunnel") } else { ("/vpn/wireguard/peers".to_string(), "Peer") });
+        out.push(("Rotta", way.0, way.1, if t.way.as_ref().is_err_and(|e| e == tracer::NO_PEER) { peers(&p.iif) } else { Some(("/system/routes/status".into(), "Rotte")) }));
         let routed = t.way.is_ok();
 
         // The checks in the order of the chains. Whoever decides stops the rest.
@@ -233,7 +236,7 @@ impl Reasons<'_> {
             Some(rule) => { let (why, to) = self.numbered(rule, 's', "shaper", "/firewall/shaper/rules", "Riga").unwrap_or_default(); ("Shaper", Yes, why, to) }
         });
         out.push(match &t.way {
-            Ok(tracer::Way { dev: Some(dev), .. }) if !gone && !lost && t.nobody => ("Uscita", No, html! { "Si ferma sulla porta del tunnel: in " b { (name(dev)) } " nessun peer ha l'indirizzo " (t.dst.0) ", e WireGuard lo scarta." }, peers()),
+            Ok(tracer::Way { dev: Some(dev), .. }) if !gone && !lost && t.nobody => ("Uscita", No, html! { "Si ferma sulla porta del tunnel: in " b { (name(dev)) } @if site(dev) { " non è previsto traffico da " (p.src) " a " (t.dst.0) ", e IPsec lo scarta." } @else { " nessun peer ha l'indirizzo " (t.dst.0) ", e WireGuard lo scarta." } }, peers(dev)),
             Ok(tracer::Way { dev: Some(dev), via }) if !gone && !lost => ("Uscita", Yes, html! { "Esce da " b { (name(dev)) } " verso " (via.unwrap_or(t.dst.0)) ". Se dall'altra parte c'è qualcuno, da qui non si vede." }, None),
             _ => ("Uscita", Never, never(), None),
         });
@@ -247,7 +250,7 @@ fn run(cx: &Ctx, q: &Pairs) -> Result<Html, String> {
     let draft = match get(q, "rules") { "running" | "" => false, "draft" => true, _ => return Err("Regole: scegli una voce dell'elenco".into()) };
     let cfg = if draft { &v.draft } else { &v.running };
     let kernel = Kernel::new()?;
-    if cfg.wg.iter().chain(&v.running.wg).any(|w| w.dev() == p.iif) {
+    if cfg.wg.iter().chain(&v.running.wg).any(|w| w.dev() == p.iif) || cfg.tunnels().iter().chain(&v.running.tunnels()).any(|t| t.1 == p.iif) {
         p.mac = Mac::Without;
     } else if p.mac == Mac::Unknown {
         p.mac = kernel.mac(p.src, &p.iif).map_or(Mac::Unknown, Mac::Is);
@@ -266,7 +269,7 @@ fn run(cx: &Ctx, q: &Pairs) -> Result<Html, String> {
     let ports = p.proto != "icmp";
     let sender = t.snat.as_ref().and_then(|n| n.1).unwrap_or(p.src);
     // Networks of the draft are not in the kernel yet.
-    let moved = draft && ["networks", "vips", "routes", "wg", "peers", "wan2"].iter().any(|k| v.draft.json[k] != v.running.json[k]);
+    let moved = draft && ["networks", "vips", "routes", "wg", "peers", "ipsec", "wan2"].iter().any(|k| v.draft.json[k] != v.running.json[k]);
     Ok(html! { section.box {
         h2 { "Il verdetto" }
         p.verdict { data id="esito" value={ (pass) " " (out.as_deref().unwrap_or("firewall")) " " (sender) " " (t.dst.0) " " (t.dst.1) " " (t.verdict.1) } { @match pass { 0 => "Bloccato", 100 if judge => "Passa le regole, poi decide Suricata", 100 => "Passa", _ => "Dipende dal dado" } } }

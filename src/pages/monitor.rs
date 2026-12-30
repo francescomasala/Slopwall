@@ -6,7 +6,7 @@ use std::net::IpAddr;
 
 const MINUTES: (&str, &str) = ("5 minuti fa", "adesso");
 
-pub fn live(_cx: &Ctx) -> Html {
+pub fn live(cx: &Ctx) -> Html {
     let part = |title: &str, path: &str, name: &str, class: &str, wide: bool| html! { section.box.wide[wide] { h2 { a href=(path) { (title) } } (frame(name, class)) } };
     html! {
         div.widgets.pair {
@@ -14,8 +14,8 @@ pub fn live(_cx: &Ctx) -> Html {
             (part("Connessioni nuove", "/firewall/diag/states", "opened", "tall", false))
             (part("Interfacce", "/interfaces/overview", "links", "low", true))
             (part("Connessioni aperte", "/firewall/diag/states", "states", "h-s", true))
-            // Sessions of another kind of VPN, IPsec for one, get a line of their own here.
             (part("Sessioni WireGuard", "/vpn/wireguard/status", "vpn", "low", true))
+            @if !cx.e.view().running.tunnels().is_empty() { (part("Tunnel IPsec", "/vpn/ipsec/status", "ipsec", "low", true)) }
             (part("Ultimi messaggi", "/monitoring/log", "messages", "h-l", true))
         }
     }

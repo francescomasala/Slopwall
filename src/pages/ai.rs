@@ -48,7 +48,7 @@ pub fn agent(cx: &Ctx) -> Html {
                 p { "Il primo comando aspetta la chiave: incollala, premi Invio, poi Ctrl+D. Così non resta nella cronologia della shell. Il file lo legge solo root, e systemd lo passa a slopwall quando parte." }
             }
             p { b { "Cosa esce di casa. " } "A ogni richiesta la configurazione, lo stato della rete e i nomi dei dispositivi della LAN vengono inviati all'API di Claude (" code { (s.api_url) } ", modello " code { (s.model) } "). "
-                "Le chiavi private di WireGuard, la password della copia esterna e i token delle notifiche non sono nella configurazione e non partono. Il nome di un argomento ntfy sì. Se l'indirizzo di una lista contiene una password, parte anche quella." }
+                "Le chiavi private di WireGuard, quelle precondivise di IPsec, la password della copia esterna e i token delle notifiche non sono nella configurazione e non partono. Il nome di un argomento ntfy sì. Se l'indirizzo di una lista contiene una password, parte anche quella." }
         }
         section.box { h2 { "Risposta" } (frame("agent", "mid")) }
     }

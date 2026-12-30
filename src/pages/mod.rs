@@ -12,6 +12,7 @@ pub mod fwlog;
 mod help;
 mod history;
 mod interfaces;
+mod ipsec;
 mod lobby;
 mod offsite;
 mod oracle;
@@ -95,6 +96,8 @@ pub const MENU: &[Item] = &[
     Item { path: "/vpn/wireguard/peers", title: "VPN: WireGuard: Peer", icon: "", show: Grid("peers"), more: None, post: None },
     Item { path: "/vpn/wireguard/generator", title: "VPN: WireGuard: Generatore di peer", icon: "", show: Page, more: Some(vpn::generator), post: Some(vpn::generator_post) },
     Item { path: "/vpn/wireguard/status", title: "VPN: WireGuard: Stato", icon: "", show: Page, more: Some(vpn::status), post: None },
+    Item { path: "/vpn/ipsec/tunnels", title: "VPN: IPsec: Site-to-Site", icon: "", show: Grid("ipsec"), more: Some(ipsec::tunnels), post: None },
+    Item { path: "/vpn/ipsec/status", title: "VPN: IPsec: Stato", icon: "", show: Page, more: Some(ipsec::status), post: Some(ipsec::status_post) },
     Item { path: "/services/ids", title: "Servizi: Rilevamento intrusioni", icon: "⚙️", show: Form("", &["ids", "trap_ports", "scan_rate", "ban_minutes", "trusted"]), more: Some(firewall::ids), post: Some(firewall::ids_post) },
     Item { path: "/services/suricata", title: "Servizi: Suricata: Amministrazione", icon: "", show: Form("suricata", &[]), more: Some(suricata::admin), post: Some(suricata::admin_post) },
     Item { path: "/services/suricata/rulesets", title: "Servizi: Suricata: Raccolte", icon: "", show: Grid("rulesets"), more: Some(suricata::rulesets), post: Some(suricata::rulesets_post) },
@@ -134,6 +137,7 @@ pub const FRAMES: &[Frame] = &[
     Frame { name: "services", title: "Servizi", every: 10, body: system::services_live },
     Frame { name: "gateway", title: "Gateway", every: 10, body: interfaces::gateway_live },
     Frame { name: "wan2", title: "WAN di riserva", every: 5, body: interfaces::wan2_live },
+    Frame { name: "ipsec", title: "Tunnel IPsec", every: 5, body: ipsec::status_live },
     Frame { name: "agent", title: "Agente", every: 2, body: ai::agent_live },
     Frame { name: "hits", title: "Contatori", every: 5, body: firewall::hits },
 ];
