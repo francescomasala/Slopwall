@@ -81,7 +81,7 @@ SH
 chmod +x "$tmp/bin/cage" "$tmp/bin/systemctl"
 printf 'root:x:0:\nfrrvty:x:0:root\n' > "$tmp/group"
 halt() { [ ! -e "$tmp/frr.pid" ] || kill -9 -- "-$(cat "$tmp/frr.pid")" 2>/dev/null || true; for p in "$tmp"/far/*.pid; do [ ! -e "$p" ] || kill -9 -- "-$(cat "$p")" 2>/dev/null || true; rm -f "$p"; done; }
-trap 'halt; cleanup' EXIT
+trap '[ $? = 0 ] || { echo "FAIL $part: the end of the log of FRR:"; tail -40 "$tmp/frr.log"; }; halt; cleanup' EXIT
 # The neighbour starts again, with these files: far bgpd.conf ospfd.conf
 far() {
   for p in "$tmp"/far/*.pid; do [ ! -e "$p" ] || kill -9 -- "-$(cat "$p")" 2>/dev/null || true; rm -f "$p"; done; rm -rf "$tmp/far/run"; mkdir -p "$tmp/far/run"; for p in 188 186; do ip -n "$l" route flush proto $p 2>/dev/null || true; done
