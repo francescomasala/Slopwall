@@ -200,6 +200,8 @@ flows() { ip netns exec "$f" conntrack -L -f ipv6 -p tcp 2>/dev/null | grep -c '
 is "a state is there" "$(flows)" 1
 is "and can be closed" "$(post /firewall/diag/states "do=from $lan6")" 303
 is "it is closed" "$(flows)" 0
+# The nc on the other side never hears of it, and serves one at a time.
+for p in $(ip netns pids "$w"); do if tr '\0' ' ' < "/proc/$p/cmdline" | grep -q '^nc -6 -lk 80 $'; then kill "$p"; fi; done; sleep 0.5; ip netns exec "$w" nc -6 -lk 80 >/dev/null &
 
 # The reserve is IPv4 only.
 apply "{\"chaos\":0,\"ids\":\"off\",$six,\"wan2\":{\"on\":true,\"iface\":\"fv\",\"probe\":\"9.9.9.9\"}}"
