@@ -143,7 +143,8 @@ testers.runNixOSTest {
             hop = global6(fw6, "wan0", "link")
             world.succeed(f"ip -n wan route replace 2001:db8:40c3::/48 via {hop} dev wan1")
             world.wait_until_succeeds("ip -n lan -6 addr show lan1 scope global | grep -F 'inet6 2001:db8:40c3:'", timeout=240)
-            world.wait_until_succeeds(f"{lan} socat - 'TCP6:[2001:db8:1::1]:80' | grep -F 2001:0db8:40c3", timeout=120)
+            # Without an end of its input socat stays when the other side has hung up.
+            world.wait_until_succeeds(f"{lan} socat - 'TCP6:[2001:db8:1::1]:80' </dev/null | grep -F 2001:0db8:40c3", timeout=120)
         six()
         inside, lan6, wan6 = global6(lambda what: world6("lan " + what), "lan1"), global6(fw6, "lan0"), global6(fw6, "wan0")
         world.succeed(f"systemd-run -E PATH {lan} nc -6 -lk 80", f"{lan} dig +short slop.test @{lan6} | grep -Fx 1.2.3.4")
