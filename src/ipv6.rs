@@ -87,6 +87,11 @@ pub fn trouble(cfg: &Config, s: &Settings) -> Option<String> {
     }
     let plan = plan(cfg, s);
     let Some(prefix) = plan.prefix else { return Some("IPv6 è acceso ma il provider non ha dato nessun prefisso: le reti interne restano in IPv4".into()) };
+    // NetworkManager does this with ipv6.method disabled, and the kernel then takes no address.
+    let off: Vec<_> = plan.nets.iter().filter(|n| n.2.is_some() && fs::read_to_string(format!("/proc/sys/net/ipv6/conf/{}/disable_ipv6", n.1)).is_ok_and(|v| v.trim() == "1")).map(|n| n.1.as_str()).collect();
+    if !off.is_empty() {
+        return Some(format!("IPv6 è acceso ma il sistema lo tiene spento su {}. Con NetworkManager il profilo di quella scheda deve avere ipv6.method ignore", off.join(", ")));
+    }
     let out: Vec<_> = plan.nets.iter().filter(|n| n.2.is_none()).map(|n| n.0.as_str()).collect();
     (!out.is_empty()).then(|| format!("Il prefisso IPv6 {prefix} non basta per tutte: restano in IPv4 {}", out.join(", ")))
 }
