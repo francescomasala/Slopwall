@@ -261,6 +261,7 @@ in
         TemporaryFileSystem = sandbox.TemporaryFileSystem ++ [ "/run:ro" "/var/lib:ro" "/var/lib/frr" ];
         BindReadOnlyPaths = [ routingDir "${routingDir}/group:/etc/group" "/run/systemd/notify" ];
         BindPaths = [ "/run/slopwall-routing:/run/frr" ];
+        InaccessiblePaths = [ "-/etc/frr" ]; # mgmtd reads whatever it finds there
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_ADMIN";
         RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_UNIX AF_PACKET";
         MemoryDenyWriteExecute = true;

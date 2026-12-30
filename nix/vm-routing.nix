@@ -133,9 +133,9 @@ base.extend {
               assert not have & ~0x203400, f"{d}: {have:x}"
 
       with subtest("it dies: the routes go with it, the rest stays, and it comes back with its filters"):
-          fw.succeed("systemd-run --unit=watch /bin/sh -c 'while sleep 0.2; do ip route show proto bgp | grep -q . || touch /tmp/gone; done'")
+          fw.succeed("systemd-run -E PATH --unit=watch /bin/sh -c 'while sleep 0.2; do ip route show proto bgp | grep -q . || touch /tmp/gone; done'")
           fw.succeed("pkill -9 -x zebra")
-          fw.wait_for_file("/tmp/gone")
+          fw.wait_until_succeeds("[ -e /tmp/gone ]", timeout=60)
           assert can(mgmt, "192.168.99.1", 22)
           fw.wait_until_succeeds("ip route show proto bgp | grep -F 10.50.0.0/16", timeout=120)
           assert learned() == ["10.50.0.0/16"], learned()
