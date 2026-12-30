@@ -3,14 +3,15 @@ on:
   push: { branches: [master] }
   pull_request:
 permissions: { contents: read }
-concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+# The installation from the ISO is long: a new push waits for it instead of throwing it away.
+concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: false }
 jobs:
   packets:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update -q && sudo apt-get install -yq nftables iproute2 dnsmasq-base conntrack wireguard-tools tcpdump jq netcat-openbsd suricata iperf3 iptables iputils-ping traceroute bind9-dnsutils
+      - run: sudo apt-get update -q && sudo apt-get install -yq age nftables iproute2 dnsmasq-base conntrack wireguard-tools tcpdump jq netcat-openbsd suricata iperf3 iptables iputils-ping traceroute bind9-dnsutils
       # The packages start theirs. The tests want their own, and only their own.
       - run: sudo systemctl disable --now suricata || true
       - run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -19,7 +20,7 @@ jobs:
   nixos:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { check: [vm, suricata] } }
+    strategy: { fail-fast: false, matrix: { check: [vm, suricata, iso, ipsec] } }
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31

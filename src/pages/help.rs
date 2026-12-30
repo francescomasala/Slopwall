@@ -9,7 +9,7 @@ pub fn license(_cx: &Ctx) -> Html {
         ("Carattere Hack", "MIT, con parti sotto Bitstream Vera License", "https://github.com/source-foundry/Hack"),
         ("Struttura dei menu", "Ispirata a OPNsense (BSD 2-Clause), senza copiarne codice, grafica o testi", "https://opnsense.org"),
         ("Librerie Rust", "Ognuna con la sua licenza: l'elenco è in Cargo.lock", "https://crates.io"),
-        ("nftables, dnsmasq, WireGuard, systemd", "Programmi separati, con le loro licenze libere", "https://wiki.nftables.org"),
+        ("nftables, dnsmasq, WireGuard, strongSwan, Suricata, systemd, age", "Programmi separati, con le loro licenze libere", "https://wiki.nftables.org"),
     ];
     html! {
         section.box {
@@ -64,9 +64,14 @@ pub fn docs(cx: &Ctx) -> Html {
         ("Dare sempre lo stesso indirizzo a una macchina", "/services/dns/hosts", "Servizi: DNS e DHCP: Host"),
         ("Togliere pubblicità e domini noiosi", "/services/dns/blocklists", "Servizi: DNS e DHCP: Blocklist"),
         ("Entrare da fuori", "/vpn/wireguard/instances", "VPN: WireGuard: Istanze"),
-        ("Capire perché qualcosa è bloccato", "/firewall/log/live", "Firewall: File di log: Dal vivo"),
+        ("Unire due sedi, anche con un apparato IPsec", "/vpn/ipsec/tunnels", "VPN: IPsec: Site-to-Site"),
+        ("Capire perché qualcosa è bloccato", "/firewall/log/oracle", "Firewall: File di log: Oracolo"),
+        ("Sapere prima se un pacchetto passerebbe", "/firewall/diag/tracer", "Firewall: Diagnostica: Packet Tracer"),
+        ("Tutto quello che è successo, in un elenco solo", "/monitoring/log", "Monitoraggio: Tutti i registri"),
+        ("Le istruzioni pagina per pagina, e dove sono le cose per chi viene da ASDM", "/help/manual", "Aiuto: Manuale"),
         ("Tornare a una configurazione vecchia", "/system/config/history", "Sistema: Configurazione: Storico"),
         ("Salvare una copia prima di fare danni", "/system/config/backup", "Sistema: Configurazione: Backup"),
+        ("Mandare da sola una copia cifrata su un altro server", "/system/config/offsite", "Sistema: Configurazione: Copia esterna"),
     ];
     html! {
         section.box {
@@ -143,12 +148,12 @@ pub fn support(_cx: &Ctx) -> Html {
 
 /// What it is, the truth, the joke.
 const MISSING: &[(&str, &str, &str)] = &[
-    ("IPsec", "Non c'è. Per unire due sedi c'è WireGuard, che però non parla con gli apparati IPsec.", "Chi ce l'ha non ricorda più cosa ha scritto nella fase 2."),
-    ("OpenVPN", "Non c'è. L'unica VPN è WireGuard.", "Ha meno opzioni di un tostapane."),
+    ("IPsec completo", "C'è solo tra due sedi: IKEv2 e chiave precondivisa. Niente IKEv1, certificati o client in viaggio, e non è mai stato provato con un Cisco vero.", "Chi ce l'ha non ricorda più cosa ha scritto nella fase 2."),
+    ("OpenVPN", "Non c'è. Per telefoni e portatili c'è WireGuard.", "Ha meno opzioni di un tostapane."),
     ("Captive portal", "Non c'è. Chi si collega alla LAN è in rete, secondo le regole che hai scritto.", "Gli ospiti entrano senza giurare di aver letto le condizioni."),
     ("Alta affidabilità (CARP)", "Non c'è un secondo firewall che subentra: se questo si ferma, si ferma la rete.", "E finalmente si pranza."),
-    ("Più WAN", "Ce n'è una sola: niente riserva e niente bilanciamento tra due provider.", "Il piano B è il telefono sul davanzale."),
-    ("IPv6", "Non viene instradato: le reti interne escono solo in IPv4.", "Gli IPv4 stanno finendo dal 2011, uno in più lo troviamo."),
+    ("Bilanciamento tra più WAN", "Non c'è. Una seconda WAN può fare solo da riserva: si usa una linea per volta.", "La seconda linea è pagata per guardare."),
+    ("IPv6 completo", "Di fabbrica è spento. Acceso, le reti interne escono e basta: non si possono scrivere regole con indirizzi IPv6, aprire porte verso un server, parlare tra reti interne, usare una VPN o la WAN di riserva. Una regola che blocca un IPv4 ferma l'IPv6 di tutta la sua rete.", "Gli IPv4 stanno finendo dal 2011, uno in più lo troviamo."),
     ("Ispezione del traffico cifrato", "Non c'è. Suricata c'è, ma non decifra niente: di HTTPS vede gli indirizzi, di solito il nome del sito e poco altro.", "Si legge la busta, non la lettera."),
     ("Proxy web e antivirus", "Non ci sono: nessuno controlla file e allegati. Si possono bloccare i domini dal DNS, e Suricata riconosce il traffico già noto, se non è cifrato.", "Se l'allegato si chiama fattura.pdf.exe, tocca ancora a te."),
     ("Certificati", "Nessuna autorità di certificazione. La GUI non usa HTTPS: viaggia dentro SSH.", "In compenso niente scade di domenica mattina."),

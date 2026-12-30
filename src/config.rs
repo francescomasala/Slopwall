@@ -1,9 +1,9 @@
 //! The config. One table, `SECTIONS`, describes every field: the forms, the checks, the API and the MCP schema all come from it.
 //! Text is parsed into typed values, and only typed values reach nft and the other tools.
-use crate::rulesets;
+use crate::{ipsec, rulesets};
 use serde::{Deserialize, Deserializer, Serialize, de::{DeserializeOwned, Error}};
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, env, fmt, net::Ipv4Addr, path::PathBuf, str::FromStr};
+use std::{collections::HashSet, env, fmt, net::{Ipv4Addr, Ipv6Addr}, path::PathBuf, str::FromStr};
 
 // ---------------------------------------------------------------- typed values
 
@@ -25,8 +25,11 @@ words! {
     Proto { Any, Tcp, Udp, Both, Icmp }
     Ids { Off, Ids, Ips }
     AliasKind { Net, Port, Mac, Url }
+    /// When the pages wear the theme of the congress. Auto: from 26 to 31 December.
+    Congress { Auto, Always, Never }
     /// What a match of a ruleset does.
     OnMatch { Alert, Drop }
+    Via { Ntfy, Matrix }
 }
 
 /// Typed value from the text in the JSON.
@@ -37,7 +40,7 @@ macro_rules! from_text {
         }
     })*};
 }
-from_text!(Net, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig);
+from_text!(Net, Net6, Cidr, Addr, Ports, Name, Mac, Host, Iface, Key, Url, Sig, Recipient, Https, Login, Room, Secret, Ident);
 
 /// An IPv4 network. Host bits are cleared, so 10.0.0.7/24 becomes 10.0.0.0/24.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -65,6 +68,37 @@ impl fmt::Display for Net {
 impl Net {
     pub fn has(&self, ip: Ipv4Addr) -> bool {
         ip.to_bits() & mask(self.1) == self.0.to_bits()
+    }
+
+    pub fn overlaps(&self, other: &Net) -> bool {
+        self.has(other.0) || other.has(self.0)
+    }
+}
+
+/// An IPv6 network of the public Internet, big enough for a /64. Also the address of the firewall in one of its /64.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Net6(pub Ipv6Addr, pub u32);
+
+impl FromStr for Net6 {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        let (addr, bits) = s.split_once('/').ok_or(())?;
+        let (addr, bits) = (addr.parse::<Ipv6Addr>().map_err(drop)?, bits.parse::<u32>().map_err(drop)?);
+        if !(16..=64).contains(&bits) || addr.segments()[0] >> 13 != 1 { return Err(()) }
+        Ok(Net6((addr.to_bits() & u128::MAX << (128 - bits)).into(), bits))
+    }
+}
+
+impl fmt::Display for Net6 {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/{}", self.0, self.1)
+    }
+}
+
+impl Net6 {
+    /// The first address of its /64 number `n`, if it has that many.
+    pub fn router(&self, n: u64) -> Option<Net6> {
+        (u128::from(n) < 1 << (64 - self.1)).then(|| Net6((self.0.to_bits() | u128::from(n) << 64 | 1).into(), 64))
     }
 }
 
@@ -128,7 +162,23 @@ checked_text! {
     Host: |s| (1..=253).contains(&s.len()) && s.split('.').all(|l| (1..=63).contains(&l.len()) && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     /// A WireGuard key: 32 bytes in base64.
     Key: |s| s.len() == 44 && s.ends_with('=') && s[..43].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
+    /// Stands for a secret that is kept in a file: see `ipsec::seal`.
+    Secret: |s| s.len() == 36 && s.strip_prefix("psk-").is_some_and(|h| h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    /// How a VPN peer calls itself: an address, a name, user@name.
+    Ident: |s| (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_@".contains(&b));
     Url: |s| s.len() <= 300 && (s.starts_with("https://") || s.starts_with("http://")) && s.bytes().all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}".contains(&b));
+    /// A public key of age: post-quantum, which age-keygen makes by itself since 1.4, or X25519. The checksum in it is for age to check.
+    Recipient: |s| [("age1pq1", 1959), ("age1", 62)].iter().find_map(|(head, len)| s.strip_prefix(head).filter(|_| s.len() == *len)).is_some_and(|r| r.bytes().all(|b| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&b)));
+    /// A folder to upload to. A password in the address would end up in the config.
+    /// Whole and with a real port: ureq goes to 443 when it cannot read one.
+    Https: |s| s.parse::<Url>().is_ok() && !s.contains(['?', '#']) && s.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|to| {
+        let (host, port) = to.split_once(':').unwrap_or((to, "443"));
+        host.parse::<Host>().is_ok() && port.parse::<u16>().is_ok_and(|p| p > 0)
+    });
+    /// User of a web server. HTTP puts a colon between it and the password.
+    Login: |s| (1..=100).contains(&s.chars().count()) && !s.contains(':') && !s.contains(odd);
+    /// The id of a Matrix room: !abc:example.org, or without the server in the newer rooms.
+    Room: |s| (2..=255).contains(&s.len()) && s.starts_with('!') && s.bytes().all(|b| b.is_ascii_graphic());
 }
 
 /// Characters that a rule may not have: they break the line, or show it to a person in another order.
@@ -249,6 +299,7 @@ pub enum Kind {
     Ip,
     OptIp,
     Net,
+    OptNet6,
     Cidr,
     Port,
     OptPort,
@@ -258,9 +309,17 @@ pub enum Kind {
     Host,
     OptHost,
     Iface,
+    OptIface,
     Key,
+    /// The name of a secret. Forms take the secret itself and never show it again.
+    Secret,
+    OptIdent,
     Url,
+    OptRoom,
     Sig,
+    OptRecipient,
+    OptHttps,
+    OptLogin,
     Clock,
     /// A list in a text area. What it may hold is checked by `Config::new`.
     Lines,
@@ -297,6 +356,8 @@ const PORT_PROTOS: Choices = &[("tcp", "TCP"), ("udp", "UDP"), ("both", "TCP e U
 const DAYS: Choices = &[("mon", "Lun"), ("tue", "Mar"), ("wed", "Mer"), ("thu", "Gio"), ("fri", "Ven"), ("sat", "Sab"), ("sun", "Dom")];
 const COLORS: Choices = &[("viola", "Viola"), ("rosa", "Rosa"), ("verde", "Verde 40C3"), ("giallo", "Giallo"), ("ciano", "Ciano"), ("grigio", "Grigio enterprise")];
 const INSIDE: &[&str] = &["networks", "wg"];
+/// The other end of a tunnel is no network of ours: it gets only what a rule names.
+const RULES: &[&str] = &["networks", "wg", "ipsec"];
 const LAN: Choices = &[("lan", "LAN")];
 const LAN_WAN: Choices = &[("lan", "LAN"), ("wan", "WAN")];
 const ZONES: Choices = &[("lan", "LAN"), ("wan", "WAN"), ("any", "Tutte (fluttuante)")];
@@ -326,11 +387,12 @@ pub const SECTIONS: &[Section] = &[
         f("mss_clamp", "Adatta MSS alla WAN", Kind::Bool, "true", "Evita i siti che non finiscono mai di caricarsi su PPPoE e tunnel"),
         f("max_states", "Connessioni massime", Kind::OptNum(1000, 10_000_000), "", "Vuoto = decide il kernel in base alla RAM"),
         f("four_eyes", "Quattro occhi", Kind::Bool, "false", "Chi applica non può confermare: serve un altro utente"),
+        f("congress", "Modalità Congress", Kind::Pick(&[("auto", "Dal 26 al 31 dicembre"), ("always", "Sempre"), ("never", "Mai")]), "auto", "Cambia solo l'aspetto della GUI. Il giorno lo decide l'orologio del firewall"),
     ] },
     Section { key: "rules", title: "Firewall: Regole", one: "regola", cols: &["action", "iface", "proto", "src", "dst", "port", "schedule"], fields: &[
         ON, NAME,
         f("action", "Azione", Kind::Pick(ACTIONS), "drop", "Blocca tace, Rifiuta risponde subito di no"),
-        f("iface", "Interfaccia", Kind::Ref(INSIDE, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
+        f("iface", "Interfaccia", Kind::Ref(RULES, ZONES), "lan", "Da dove arriva la connessione. Una regola fluttuante che fa passare vale solo per le reti interne: per aprire da Internet scegli WAN. Management non c'è: SSH da lì è sempre aperto"),
         f("proto", "Protocollo", Kind::Pick(PROTOS), "any", ""),
         f("src_not", "Inverti sorgente", Kind::Bool, "false", "Tutti tranne questa sorgente"), SRC,
         f("dst_not", "Inverti destinazione", Kind::Bool, "false", "Tutte tranne questa destinazione. Una regola che fa passare vale solo verso Internet"), DST, PORT, LOG,
@@ -373,6 +435,17 @@ pub const SECTIONS: &[Section] = &[
         ON, ID, f("port", "Porta fisica", Kind::Iface, "", "Come la chiama Linux: enp4s0"), f("tag", "Tag VLAN", Kind::OptNum(1, 4094), "", "Vuoto = la porta intera, senza VLAN"),
         f("addr", "Indirizzo del firewall", Kind::Cidr, "", "192.168.20.1/24"), f("verdict", "Regola finale verso Internet", Kind::Pick(VERDICTS), "accept", "Le reti interne non si parlano tra loro, salvo una regola"), NOTE,
     ] },
+    Section { key: "wan2", title: "Interfacce: WAN di riserva", one: "", cols: &[], fields: &[
+        f("on", "Accesa", Kind::Bool, "false", "Quando la prima WAN non risponde si esce da questa. Regole, port forward e difese della WAN valgono subito per tutte e due"),
+        f("iface", "Porta fisica", Kind::OptIface, "", "Come la chiama Linux: enp7s0. Indirizzo e gateway li dà il sistema, di solito con il DHCP del provider"),
+        f("probe", "Indirizzi da provare", Kind::Lines, "9.9.9.9\n1.1.1.1", "Da 1 a 4 IP su Internet, uno per riga. Ricevono un ping ogni 5 secondi da tutte e due le WAN: basta che ne risponda uno"),
+        f("failures", "Prove fallite prima di passare", Kind::Num(1, 60), "3", "Una prova ogni 5 secondi circa"),
+        f("back", "Secondi prima di tornare", Kind::Num(5, 86400), "60", "Per quanto la prima WAN deve rispondere senza interruzioni prima che si torni a usarla"),
+    ] },
+    Section { key: "ipv6", title: "Interfacce: IPv6", one: "", cols: &[], fields: &[
+        f("on", "Acceso", Kind::Bool, "false", "LAN e altre reti escono su Internet anche in IPv6. Da fuori non entra niente di nuovo. Le regole che bloccano un IPv4 fermano tutto l'IPv6 della loro rete: l'elenco è qui sotto"),
+        f("prefix", "Prefisso a mano", Kind::OptNet6, "", "Vuoto = quello che il provider assegna da solo (DHCPv6-PD, con systemd-networkd). Altrimenti la rete che ti ha dato, tipo 2001:db8:40c3::/56"),
+    ] },
     Section { key: "vips", title: "Interfacce: IP virtuali", one: "IP virtuale", cols: &["iface", "addr"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "wan", ""), f("addr", "Indirizzo", Kind::Cidr, "", "203.0.113.10/32")] },
     Section { key: "neighbors", title: "Interfacce: Vicini", one: "vicino", cols: &["iface", "ip", "mac"], fields: &[ON, NAME, f("iface", "Interfaccia", Kind::Ref(&["networks"], LAN_WAN), "lan", ""), f("ip", "Indirizzo IP", Kind::Ip, "", ""), f("mac", "Indirizzo MAC", Kind::Mac, "", "")] },
     Section { key: "routes", title: "Sistema: Rotte: Configurazione", one: "rotta", cols: &["net", "via"], fields: &[ON, NAME, f("net", "Rete", Kind::Net, "", "10.20.0.0/16"), f("via", "Gateway", Kind::Ip, "", "Deve stare in una rete collegata")] },
@@ -403,6 +476,16 @@ pub const SECTIONS: &[Section] = &[
         ON, NAME, f("wg", "Istanza", Kind::Ref(&["wg"], &[]), "", ""), f("key", "Chiave pubblica", Kind::Key, "", ""), f("ips", "Indirizzi permessi", Kind::Lines, "", "Una rete per riga: 10.40.3.2/32"),
         f("host", "Endpoint", Kind::OptHost, "", "Solo se è questo firewall a chiamare"), f("port", "Porta endpoint", Kind::OptPort, "", ""), f("keepalive", "Keepalive (secondi)", Kind::OptNum(1, 3600), "", ""),
     ] },
+    Section { key: "ipsec", title: "VPN: IPsec: Site-to-Site", one: "tunnel", cols: &["peer", "local", "remote", "suite", "start"], fields: &[
+        ON, ID, f("peer", "Altra sede", Kind::Host, "", "Indirizzo pubblico o nome dell'altro apparato. Solo lui può bussare alle porte IPsec della WAN"),
+        f("psk", "Chiave precondivisa", Kind::Secret, "", "La stessa sulle due sedi, da 8 a 128 caratteri senza spazi. Meglio 32 a caso"),
+        f("local", "Reti di questa sede", Kind::Lines, "", "Una per riga: 192.168.10.0/24. Le stesse che l'altra sede ha scritto come remote"),
+        f("remote", "Reti dell'altra sede", Kind::Lines, "", "Una per riga. Non devono sovrapporsi alle tue"),
+        f("suite", "Cifratura", Kind::Pick(&[("gcm256", "AES-256-GCM, SHA-384, gruppo 20"), ("gcm128", "AES-128-GCM, SHA-256, gruppo 19"), ("cbc256", "AES-256-CBC, SHA-256, gruppo 14"), ("vecchia", "Più debole, per ASA vecchi: AES-256-CBC, SHA-1, gruppo 5")]), "gcm256", "Uguale di là, per IKE e per i dati. Le prime tre vanno bene"),
+        f("start", "Si collega", Kind::Pick(&[("start", "Subito, e resta su"), ("trap", "Quando c'è traffico")]), "start", ""),
+        f("own_id", "Identità di questa sede", Kind::OptIdent, "", "Vuota = l'indirizzo della WAN. Dietro un altro router scrivi quello pubblico"),
+        f("peer_id", "Identità dell'altra sede", Kind::OptIdent, "", "Vuota = quello che c'è in «Altra sede»"), NOTE,
+    ] },
     Section { key: "suricata", title: "Servizi: Suricata: Amministrazione", one: "", cols: &[], fields: &[
         f("on", "Acceso", Kind::Bool, "false", "Guarda dentro il traffico che il firewall ha già fatto passare. Con tutte le raccolte vuole circa 3 GB di RAM"),
         f("mode", "Modalità", Kind::Pick(&[("ids", "IDS: avvisa e basta"), ("ips", "IPS: le raccolte su «Blocca» scartano il traffico")]), "ids", "Può solo scartare: non apre mai niente"),
@@ -417,6 +500,18 @@ pub const SECTIONS: &[Section] = &[
     Section { key: "syslog", title: "Sistema: Impostazioni: Log remoto", one: "destinazione", cols: &["host", "port", "proto", "what"], fields: &[
         ON, NAME, f("host", "Server", Kind::Host, "", "Nome o IP del server syslog"), f("port", "Porta", Kind::Port, "514", ""), f("proto", "Trasporto", Kind::Pick(&[("udp", "UDP"), ("tcp", "TCP")]), "udp", "Viaggia in chiaro: usa una rete fidata o WireGuard"),
         f("what", "Cosa mandare", Kind::Pick(&[("audit", "Solo audit"), ("all", "Audit e firewall")]), "audit", ""),
+    ] },
+    Section { key: "offsite", title: "Sistema: Configurazione: Copia esterna", one: "", cols: &[], fields: &[
+        f("recipient", "Chiave pubblica age", Kind::OptRecipient, "", "Inizia con age1, e se inizia con age1pq1 è lunghissima: va copiata tutta. Vuota = non esce niente. Quella privata non va mai messa qui"),
+        f("url", "Cartella WebDAV", Kind::OptHttps, "", "Deve esistere già. Su Nextcloud: https://cloud.example.org/remote.php/dav/files/UTENTE/firewall"),
+        f("user", "Utente", Kind::OptLogin, "", "La password si scrive più in basso. Vuoto = il server non chiede l'accesso"),
+        f("at", "Ora della copia giornaliera", Kind::Clock, "03:40", "Oltre a quella che parte dopo ogni conferma"),
+    ] },
+    Section { key: "notify", title: "Sistema: Impostazioni: Notifiche", one: "destinazione", cols: &["kind", "url", "what"], fields: &[
+        ON, NAME, f("kind", "Tipo", Kind::Pick(&[("ntfy", "ntfy"), ("matrix", "Matrix")]), "ntfy", ""),
+        f("url", "Indirizzo", Kind::Url, "", "ntfy: il server con l'argomento, https://ntfy.sh/nome-difficile. Matrix: il server, https://matrix.example.org. Il token non va qui, si scrive sotto l'elenco"),
+        f("room", "Stanza", Kind::OptRoom, "", "Solo per Matrix: l'ID interno, che inizia con !. L'utente del token deve essere già entrato"),
+        f("what", "Cosa mandare", Kind::Many(&[("problem", "Problemi"), ("apply", "Regole applicate"), ("rollback", "Regole non confermate"), ("ban", "Indirizzi bannati"), ("wan", "WAN persa e tornata")]), "problem,rollback,wan", ""),
     ] },
     Section { key: "cron", title: "Sistema: Impostazioni: Pianificazioni", one: "pianificazione", cols: &["days", "at", "what"], fields: &[
         ON, NAME, f("days", "Giorni", Kind::Many(DAYS), "sun", ""), f("at", "Ora", Kind::Clock, "04:20", ""),
@@ -466,7 +561,7 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
     }
     Ok(json!(match kind {
         Kind::Bool => unreachable!(),
-        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost if s.is_empty() => String::new(),
+        Kind::OptNum(..) | Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptRecipient | Kind::OptHttps | Kind::OptLogin | Kind::OptRoom | Kind::OptIface | Kind::OptNet6 | Kind::OptIdent | Kind::Secret if s.is_empty() => String::new(),
         Kind::Text => s.chars().filter(|c| !c.is_control()).take(60).collect(),
         Kind::Name => typed::<Name>(s, "servono da 1 a 12 lettere minuscole, cifre o _, e una lettera all'inizio")?,
         Kind::Pick(of) => of.iter().find(|c| c.0 == s).map(|c| c.0.to_string()).ok_or("scelta non valida")?,
@@ -483,15 +578,24 @@ fn clean(kind: &Kind, value: &Value) -> Result<Value, String> {
         Kind::Addr => typed::<Addr>(s, "non è un IPv4, una rete tipo 10.0.0.0/24 o il nome di un alias")?,
         Kind::Ip | Kind::OptIp => typed::<Ipv4Addr>(s, "serve un IPv4")?,
         Kind::Net => typed::<Net>(s, "serve una rete tipo 10.0.0.0/24")?,
+        Kind::OptNet6 => typed::<Net6>(s, "serve una rete IPv6 pubblica da /16 a /64, tipo 2001:db8:40c3::/56")?,
         Kind::Cidr => typed::<Cidr>(s, "serve un indirizzo con la rete, tipo 192.168.20.1/24")?,
         Kind::Port | Kind::OptPort => number(s, 1, 65535)?,
         Kind::Ports => typed::<Ports>(s, "servono porte da 1 a 65535: 443, 80,443 o 8000-8100, senza sovrapposizioni")?,
         Kind::Mac | Kind::OptMac => typed::<Mac>(&s.to_ascii_lowercase().replace('-', ":"), "serve un MAC tipo 02:1a:4b:00:7e:11")?,
         Kind::Host | Kind::OptHost => typed::<Host>(&s.to_ascii_lowercase(), "serve un nome tipo nas.lan")?,
-        Kind::Iface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
+        Kind::Iface | Kind::OptIface => typed::<Iface>(s, "serve il nome di una porta, tipo enp4s0")?,
         Kind::Key => typed::<Key>(s, "serve una chiave WireGuard di 44 caratteri")?,
+        // Somebody may have sent the secret itself: the error does not repeat it.
+        Kind::Secret => s.parse::<Secret>().map(|s| s.to_string()).map_err(|()| "qui la configurazione tiene solo un riferimento. La chiave vera si scrive nel modulo della GUI")?,
+        Kind::OptIdent => typed::<Ident>(s, "serve un indirizzo o un nome, tipo sede.example")?,
         Kind::Url => typed::<Url>(s, "serve un indirizzo che inizia con https://, o con http:// se ti fidi di tutta la strada")?,
+        Kind::OptRoom => typed::<Room>(s, "serve l'ID di una stanza Matrix, che inizia con !")?,
         Kind::Sig => typed::<Sig>(s, "serve una regola di Suricata su una riga: alert tcp any any -> any 23 (msg:\"...\"; sid:4030100; rev:1;)")?,
+        // The refused text is not repeated: it may be the private key.
+        Kind::OptRecipient => s.parse::<Recipient>().map_err(|()| "serve la chiave pubblica di age, tutta intera: 1959 caratteri se inizia con age1pq1, altrimenti 62 e inizia con age1. Se hai incollato quella privata (AGE-SECRET-KEY), qui non deve arrivare")?.to_string(),
+        Kind::OptHttps => typed::<Https>(s, "serve l'indirizzo di una cartella che inizia con https://, con una porta che esiste se la scrivi, senza password e senza ? o #")?,
+        Kind::OptLogin => typed::<Login>(s, "massimo 100 caratteri, senza due punti")?,
         Kind::Clock => clock(s).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or("serve un'ora tipo 08:30")?,
         Kind::Lines => {
             let lines: Vec<&str> = s.split(['\n', ',', ' ', '\r', '\t', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -638,6 +742,26 @@ impl Network {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Wan2 {
+    pub on: bool,
+    #[serde(deserialize_with = "opt")]
+    pub iface: Option<Iface>,
+    #[serde(deserialize_with = "lines")]
+    pub probe: Vec<Ipv4Addr>,
+    #[serde(deserialize_with = "num")]
+    pub failures: u32,
+    #[serde(deserialize_with = "num")]
+    pub back: u64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Ipv6 {
+    pub on: bool,
+    #[serde(deserialize_with = "opt")]
+    pub prefix: Option<Net6>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Vip {
     pub on: bool,
     pub iface: Name,
@@ -737,6 +861,31 @@ pub struct Peer {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+pub struct Ipsec {
+    pub on: bool,
+    pub name: Name,
+    pub peer: Host,
+    #[serde(deserialize_with = "opt")]
+    pub psk: Option<Secret>,
+    #[serde(deserialize_with = "lines")]
+    pub local: Vec<Net>,
+    #[serde(deserialize_with = "lines")]
+    pub remote: Vec<Net>,
+    pub suite: String,
+    pub start: String,
+    #[serde(deserialize_with = "opt")]
+    pub own_id: Option<Ident>,
+    #[serde(deserialize_with = "opt")]
+    pub peer_id: Option<Ident>,
+}
+
+impl Ipsec {
+    pub fn dev(&self) -> String {
+        format!("xf-{}", self.name)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
 pub struct Suricata {
     pub on: bool,
     pub mode: Ids,
@@ -766,6 +915,28 @@ pub struct Syslog {
     pub port: u16,
     pub proto: Proto,
     pub what: String,
+}
+
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Notify {
+    pub on: bool,
+    pub kind: Via,
+    pub url: Url,
+    #[serde(deserialize_with = "opt")]
+    pub room: Option<Room>,
+    pub what: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Offsite {
+    #[serde(deserialize_with = "opt")]
+    pub recipient: Option<Recipient>,
+    #[serde(deserialize_with = "opt")]
+    pub url: Option<Https>,
+    #[serde(deserialize_with = "opt")]
+    pub user: Option<Login>,
+    #[serde(deserialize_with = "minutes")]
+    pub at: u16,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -804,6 +975,7 @@ pub struct Config {
     #[serde(deserialize_with = "opt")]
     pub max_states: Option<u32>,
     pub four_eyes: bool,
+    pub congress: Congress,
     pub rules: Vec<Rule>,
     pub forwards: Vec<Forward>,
     pub onetoone: Vec<OneToOne>,
@@ -813,6 +985,8 @@ pub struct Config {
     pub pipes: Vec<Pipe>,
     pub shaper: Vec<Shape>,
     pub networks: Vec<Network>,
+    pub wan2: Wan2,
+    pub ipv6: Ipv6,
     pub vips: Vec<Vip>,
     pub neighbors: Vec<Neighbor>,
     pub routes: Vec<Route>,
@@ -823,10 +997,13 @@ pub struct Config {
     pub blocklists: Vec<Blocklist>,
     pub wg: Vec<Wg>,
     pub peers: Vec<Peer>,
+    pub ipsec: Vec<Ipsec>,
     pub suricata: Suricata,
     pub rulesets: Vec<Ruleset>,
     pub sigs: Vec<SigRow>,
     pub syslog: Vec<Syslog>,
+    pub offsite: Offsite,
+    pub notify: Vec<Notify>,
     pub cron: Vec<Cron>,
     pub sysctl: Vec<Sysctl>,
     /// The canonical text form of all this: what is saved, shown, compared and sent.
@@ -980,10 +1157,32 @@ impl Config {
         if let Some(w) = self.wg.iter().find(|w| ["lan", "wan", "mgmt", "any"].contains(&&*w.name) || self.networks.iter().any(|n| n.name == w.name)) {
             return Err(format!("VPN: WireGuard: Istanze: il nome «{}» è già preso", w.name));
         }
+        if self.wan2.on && (self.wan2.iface.is_none() || !(1..=4).contains(&self.wan2.probe.len())) {
+            return Err("Interfacce: WAN di riserva: servono la porta fisica e da 1 a 4 indirizzi da provare".into());
+        }
+        ipsec::check(self)?;
         if let Some(d) = self.dhcp.iter().find(|d| d.from > d.to) {
             return Err(format!("Servizi: DNS e DHCP: Intervalli DHCP: {} viene dopo {}", d.from, d.to));
         }
+        for (n, w) in self.notify.iter().enumerate() {
+            let at = format!("Sistema: Impostazioni: Notifiche, riga {}", n + 1);
+            // This text goes to the agent and into the history: no place for a password.
+            if w.url.contains(['@', '?', '#']) {
+                return Err(format!("{at}: nell'indirizzo non vanno password e parametri, il token si scrive sotto l'elenco"));
+            }
+            if w.kind == Via::Ntfy && w.url.splitn(4, '/').nth(3).is_none_or(|topic| topic.is_empty() || topic.ends_with('/')) {
+                return Err(format!("{at}: manca l'argomento, tipo https://ntfy.sh/nome-difficile"));
+            }
+            if w.kind == Via::Matrix && w.room.is_none() {
+                return Err(format!("{at}: per Matrix serve la stanza"));
+            }
+        }
         Ok(())
+    }
+
+    /// The bytes of the saved file and of its copies.
+    pub fn text(&self) -> String {
+        serde_json::to_string_pretty(&self.json).unwrap()
     }
 
     /// Checks that need to know the real interfaces.
@@ -994,7 +1193,20 @@ impl Config {
                 return Err(format!("Interfacce: Reti, «{}»: la porta {} ha già un altro lavoro", n.name, n.dev()));
             }
         }
+        if let Some(w) = self.spare() && ([&s.wan, &s.mgmt].contains(&w) || &**w == "lo" || self.inside(s).iter().any(|i| *i.1 == **w)) {
+            return Err(format!("Interfacce: WAN di riserva: la porta {w} ha già un altro lavoro"));
+        }
         Ok(())
+    }
+
+    /// The card of the second WAN, if it is on.
+    pub fn spare(&self) -> Option<&Iface> {
+        self.wan2.iface.as_ref().filter(|_| self.wan2.on)
+    }
+
+    /// Interfaces towards the Internet, the first WAN first.
+    pub fn wans(&self, s: &Settings) -> Vec<String> {
+        [&s.wan].into_iter().chain(self.spare()).map(|w| w.to_string()).collect()
     }
 
     /// The Linux interface behind a name used in a rule.
@@ -1002,8 +1214,14 @@ impl Config {
         match name {
             "lan" => Some(s.lan.to_string()),
             "wan" => Some(s.wan.to_string()),
-            _ => self.networks.iter().find(|n| n.on && *n.name == *name).map(Network::dev).or_else(|| self.wg.iter().find(|w| w.on && *w.name == *name).map(Wg::dev)),
+            _ => self.networks.iter().find(|n| n.on && *n.name == *name).map(Network::dev).or_else(|| self.wg.iter().find(|w| w.on && *w.name == *name).map(Wg::dev))
+                .or_else(|| self.tunnels().into_iter().find(|t| t.0 == name).map(|t| t.1)),
         }
+    }
+
+    /// Other sites behind IPsec: name, interface. Not among the inside networks: no DNS, no DHCP, no Internet unless a rule says so.
+    pub fn tunnels(&self) -> Vec<(String, String)> {
+        self.ipsec.iter().filter(|t| t.on).map(|t| (t.name.to_string(), t.dev())).collect()
     }
 
     /// Inside networks: name, interface, final rule.
@@ -1055,6 +1273,21 @@ fn references(json: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Rows in other places that name this row: page, row if the page has rows, and field.
+pub fn uses(json: &Value, key: &str, name: &str) -> Vec<(&'static Section, Option<usize>, &'static Field)> {
+    let points = |f: &&Field| match f.kind { Kind::Ref(to, _) => to.contains(&key), Kind::Addr | Kind::Ports => key == "aliases", _ => false };
+    SECTIONS.iter().flat_map(|sec| {
+        let at = if sec.key.is_empty() { json } else { &json[sec.key] };
+        let rows = at.as_array().map_or(std::slice::from_ref(at), Vec::as_slice);
+        rows.iter().enumerate().filter_map(|(n, row)| Some((sec, (!sec.one.is_empty()).then_some(n), sec.fields.iter().filter(points).find(|f| row[f.key] == name)?))).collect::<Vec<_>>()
+    }).collect()
+}
+
+/// Can other rows name the rows of this section?
+pub fn named(key: &str) -> bool {
+    key == "aliases" || SECTIONS.iter().flat_map(|s| s.fields).any(|f| matches!(f.kind, Kind::Ref(to, _) if to.contains(&key)))
 }
 
 pub fn read<T: DeserializeOwned>(json: &[u8]) -> Result<T, String> {
@@ -1120,6 +1353,17 @@ mod tests {
     }
 
     #[test]
+    fn who_uses_a_name() {
+        let cfg = Config::new(&json!({"trusted": "amici", "trap_ports": "finte", "categories": [{"name": "amici"}], "schedules": [{"name": "notte"}], "networks": [{"name": "ospiti", "port": "e4", "addr": "10.0.20.1/24"}],
+            "aliases": [{"name": "amici", "content": "1.1.1.1"}, {"name": "finte", "kind": "port", "content": "23"}, {"name": "solo"}],
+            "rules": [{}, {"src": "amici", "dst": "amici", "category": "amici", "schedule": "notte", "iface": "ospiti"}], "dhcp": [{"iface": "ospiti", "from": "10.0.20.2", "to": "10.0.20.9"}]})).unwrap();
+        let of = |key, name| uses(&cfg.json, key, name).iter().map(|(s, n, f)| format!("{}{}.{}", s.key, n.map_or(String::new(), |n| n.to_string()), f.key)).collect::<Vec<_>>().join(" ");
+        assert_eq!([of("aliases", "amici"), of("aliases", "finte"), of("aliases", "solo"), of("categories", "amici"), of("schedules", "notte"), of("networks", "ospiti")],
+            [".trusted rules1.src", ".trap_ports", "", "rules1.category", "rules1.schedule", "rules1.iface dhcp0.iface"]);
+        assert!(["aliases", "categories", "schedules", "networks", "wg", "pipes"].iter().all(|k| named(k)) && !named("rules"));
+    }
+
+    #[test]
     fn nonsense_is_refused() {
         let rule = |k: &str, v: Value| {
             let mut r = json!({"action": "drop", "iface": "lan"});
@@ -1130,9 +1374,29 @@ mod tests {
             rule("srk", json!("1.1.1.1")), rule("src", json!("nessuno")), rule("port", json!(443)), rule("schedule", json!("mai")), rule("iface", json!("mgmt")), rule("action", json!("maybe")),
             json!({"rules": [{"action": "accept", "iface": "wan"}]}), json!({"aliases": [{"name": "a", "content": "x\"y"}]}), json!({"aliases": [{"name": "a"}, {"name": "a"}]}),
             json!({"networks": [{"name": "wan", "port": "x", "addr": "1.1.1.1/24"}]}), json!({"forwards": [{"port": "80-90", "to": "10.0.0.2", "to_port": 1}]}),
+            json!({"notify": [{"url": "https://ntfy.sh"}]}), json!({"notify": [{"url": "https://ntfy.sh/"}]}), json!({"notify": [{"url": "https://io:segreto@ntfy.sh/a"}]}), json!({"notify": [{"url": "https://ntfy.sh/a?auth=x"}]}),
+            json!({"notify": [{"kind": "matrix", "url": "https://m.example"}]}), json!({"notify": [{"kind": "matrix", "url": "https://m.example", "room": "#casa:m.example"}]}), json!({"notify": [{"url": "https://ntfy.sh/a", "token": "x"}]}),
+            json!({"wan2": {"on": true}}), json!({"wan2": {"on": true, "iface": "x", "probe": ""}}), json!({"wan2": {"iface": "x y"}}), json!({"wan2": {"probe": "casa"}}),
+            json!({"ipv6": {"on": true, "prefix": "2001:db8::"}}), json!({"ipv6": {"prefix": "fd00::/48"}}), json!({"ipv6": {"prefix": "2001:db8::/65"}}), json!({"ipv6": {"prefix": "10.0.0.0/8"}}),
             json!({"trusted": "nessuno"}), json!({"trap_ports": "nessuno"}), json!({"trap_ports": "a", "aliases": [{"name": "a", "content": "10.0.0.2"}]}),
+            json!({"offsite": {"url": "http://a.example/dav"}}), json!({"offsite": {"url": "https://u:p@a.example/dav"}}), json!({"offsite": {"url": "https:///dav"}}), json!({"offsite": {"url": "https://a.example:84430/dav"}}), json!({"offsite": {"url": "https://a.example:/dav"}}), json!({"offsite": {"user": "a:b"}}),
+            json!({"offsite": {"recipient": "AGE-SECRET-KEY-1QQQQ"}}), json!({"offsite": {"recipient": format!("age1{}", "-".repeat(58))}}),
             json!({"outbound": [{"dst": "m"}], "aliases": [{"name": "m", "kind": "mac", "content": "02:00:00:00:00:01"}]})] {
             assert!(Config::new(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn both_kinds_of_age_key() {
+        let fits = |head: &str, len: usize| format!("{head}{}", "q".repeat(len - head.len())).parse::<Recipient>().is_ok();
+        assert_eq!([("age1", 62), ("age1pq1", 1959), ("age1pq1", 62), ("age1", 1959), ("age1", 61)].map(|(h, l)| fits(h, l)), [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn the_second_wan_has_a_card_of_its_own() {
+        let s: Settings = serde_json::from_value(json!({"wan": "w", "lan": "l", "mgmt": "m", "leases": "x"})).unwrap();
+        let fits = |card: &str, on: bool| Config::new(&json!({"wan2": {"on": on, "iface": card}, "networks": [{"name": "a", "port": "p", "addr": "10.0.0.1/24"}], "wg": [{"name": "b"}]})).unwrap().fits(&s).is_ok();
+        assert_eq!(["w", "l", "m", "p", "wg-b", "lo", "x"].map(|c| fits(c, true)), [false, false, false, false, false, false, true]);
+        assert!(fits("p", false));
     }
 }

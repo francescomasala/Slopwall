@@ -1,5 +1,5 @@
 //! Load, apply, confirm, roll back. Rules nobody confirms go away.
-use crate::{audit, config::{Config, Settings, read}, dns, health, jobs, net, nflog, nft, shaper, sys, suricata, syslog, wireguard};
+use crate::{audit, config::{Config, Settings, read}, dns, failover, health, ipsec, ipv6, jobs, net, nflog, nft, notify, shaper, sys, suricata, syslog, wireguard};
 use serde_json::{Value, json};
 use std::{env, fs, io, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
 
@@ -46,11 +46,32 @@ pub fn load(s: &Settings) -> Result<(Config, Option<String>), String> {
 /// Everything besides the rules. Each one brings Linux to what the config says, does nothing when it is already there,
 /// and may be called at any time: interfaces come and go.
 type Part = (&'static str, fn(&Config, &Settings) -> Result<(), String>);
-const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
+const PARTS: &[Part] = &[("WireGuard", wireguard::activate), ("Interfacce", net::activate), ("WAN di riserva", failover::activate), ("IPv6", ipv6::activate), ("IPsec", ipsec::activate), ("Shaper", shaper::activate), ("DNS e DHCP", dns::activate),
     ("Log remoto", syslog::activate), ("Registro del firewall", nflog::activate), ("Suricata", suricata::activate)];
 
 fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
+}
+
+/// The same for a new config. Gives back the problems that are still there, and stops at one that is not among them.
+/// An earlier part may need what a later one gives up, like the route of a site that moves from IPsec to WireGuard: so there is a
+/// second round. Not after a command that hangs: until this ends nobody can confirm, and nothing rolls back.
+fn settle(cfg: &Config, s: &Settings, known: &[String]) -> Result<Vec<String>, String> {
+    let start = Instant::now();
+    for last in [false, true] {
+        let (mut found, mut again) = (vec![], false);
+        for (name, part) in PARTS {
+            let Err(e) = part(cfg, s) else { continue };
+            let e = format!("{name}: {e}");
+            if !known.contains(&e) {
+                if last || start.elapsed() > Duration::from_secs(3) { return Err(e) }
+                again = true;
+            }
+            found.push(e);
+        }
+        if !again { return Ok(found) }
+    }
+    unreachable!("the last round has no other end")
 }
 
 pub struct Engine {
@@ -121,11 +142,13 @@ impl Engine {
         let e = Arc::new(Engine { settings, confirm, state: Mutex::new(State { draft: active.clone(), active, pending: None, applies: sys::now() * 1000, broken, problems, schedules: vec![] }) });
         audit::log("sistema", if factory { "Servizio avviato, regole di fabbrica caricate" } else { "Servizio avviato, regole salvate caricate" });
         health::start();
+        failover::start(&e);
         let me = e.clone();
         thread::spawn(move || loop {
             thread::sleep(Duration::from_secs(15));
             me.tend();
             jobs::tick(&me);
+            notify::tick(&me);
         });
         Ok(e)
     }
@@ -152,6 +175,9 @@ impl Engine {
         }
         st.problems = parts(st.running(), &self.settings);
         st.problems.extend(gone);
+        st.problems.extend(failover::trouble());
+        let six = ipv6::trouble(st.running(), &self.settings);
+        st.problems.extend(six);
         if let Some(left) = health::disk().map(|(used, whole)| whole - used).filter(|left| *left < health::ROOM) {
             st.problems.push(format!("Disco quasi pieno: restano {} MB. Quando finiscono non si può più confermare niente", (left / 1e6) as u64));
         }
@@ -165,6 +191,11 @@ impl Engine {
     /// The same for DNS blocklists. The lock keeps it from running next to the one in `tend`.
     pub fn refresh_dns(&self) -> Result<(), String> {
         dns::activate(self.lock().running(), &self.settings)
+    }
+
+    pub fn refresh_wan(&self) -> Result<(), String> {
+        let st = self.lock();
+        failover::activate(st.running(), &self.settings).and(ipv6::activate(st.running(), &self.settings))
     }
 
     pub fn refresh_suricata(&self) -> Result<(), String> {
@@ -211,24 +242,16 @@ impl Engine {
         // Read before the rules go in: one that changes from here on is for the next round of `tend`.
         let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
-        let mut known = vec![];
-        for (name, part) in PARTS {
-            if let Err(e) = part(&cfg, &self.settings) {
-                let e = format!("{name}: {e}");
-                // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
-                if !st.problems.contains(&e) {
-                    self.back_to(st.running());
-                    return Err(e);
-                }
-                known.push(e);
-            }
-        }
+        // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
+        let known = settle(&cfg, &self.settings, &st.problems).inspect_err(|_| self.back_to(st.running()))?;
         st.applies += 1;
         let id = st.applies;
         (st.schedules, st.problems) = (schedules, known);
         let note: String = note.trim().chars().filter(|c| !c.is_control()).take(200).collect();
         audit::log(who, &format!("Applicata la bozza in prova{}{note}", if note.is_empty() { "" } else { ": " }));
         st.pending = Some(Pending { cfg, until: Instant::now() + self.confirm, id, by: who.into(), note });
+        // Without the note: free text stays here.
+        notify::event("apply", format!("Regole applicate in prova da {who}"));
         let me = self.clone();
         thread::spawn(move || {
             thread::sleep(me.confirm);
@@ -262,7 +285,7 @@ impl Engine {
         }
         // Someone may have run `slopwall load` in the meantime.
         nft::activate(&p.cfg, &self.settings)?;
-        let text = serde_json::to_string_pretty(&p.cfg.json).unwrap();
+        let text = p.cfg.text();
         let file = state_dir().join("config.json");
         let before = fs::read(&file);
         if let Err(e) = sys::save(&file, text.as_bytes()) {
@@ -287,6 +310,8 @@ impl Engine {
             self.back_to(&st.active);
             st.pending = None;
             audit::log(who, "Tornate le regole di prima");
+            // By hand it is no news to anybody.
+            if who == "sistema" { notify::event("rollback", "Nessuno ha confermato: tornate le regole di prima".into()) }
         }
     }
 
@@ -305,15 +330,15 @@ impl Engine {
     /// Who touched the traps in the last hour, newest first.
     pub fn alerts() -> Vec<Value> {
         let ages = |set: &str| nft::elements(set).into_iter().map(|(v, left)| (v, 3600u64.saturating_sub(left))).collect::<Vec<_>>();
-        let mut alerts: Vec<_> = ages("honeypot").into_iter().map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
-        alerts.extend(ages("scanner").into_iter().map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
+        let mut alerts: Vec<_> = ages("honeypot").into_iter().chain(ages("honeypot6")).map(|(v, ago)| json!({"ip": v["concat"][0], "port": v["concat"][1], "ago": ago})).collect();
+        alerts.extend(ages("scanner").into_iter().chain(ages("scanner6")).map(|(ip, ago)| json!({"ip": ip, "port": null, "ago": ago})));
         alerts.sort_by_key(|a| a["ago"].as_u64());
         alerts
     }
 
     pub fn status(&self) -> Result<Value, String> {
         let v = self.view();
-        let banned: Vec<_> = nft::elements("banned").into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
+        let banned: Vec<_> = nft::banned().into_iter().map(|(ip, secs)| json!({"ip": ip, "secs": secs})).collect();
         Ok(json!({"config": v.running.json, "draft": v.draft.json, "pending": v.pending.map(|p| p.1), "ifaces": self.ifaces(&v.running)?, "hits": nft::hits()?,
             "leases": self.leases(), "conns": conns(), "banned": banned, "alerts": Self::alerts(), "problems": v.problems}))
     }
@@ -321,7 +346,10 @@ impl Engine {
     pub fn ifaces(&self, cfg: &Config) -> Result<Vec<Value>, String> {
         let s = &self.settings;
         let mut roles = vec![("wan".to_string(), s.wan.to_string()), ("mgmt".into(), s.mgmt.to_string())];
+        // A name with a space: no network can have it.
+        roles.extend(cfg.spare().map(|w| ("wan 2".into(), w.to_string())));
         roles.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev)));
+        roles.extend(cfg.tunnels());
         let mut found = vec![];
         for i in sys::json(&["ip", "-j", "-s", "addr"])?.as_array().into_iter().flatten() {
             let name = i["ifname"].as_str().unwrap_or_default();
@@ -329,7 +357,7 @@ impl Engine {
                 continue;
             }
             let role = roles.iter().find(|r| r.1 == name).map_or("", |r| &r.0);
-            let addr: Vec<_> = i["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == "inet")
+            let addr: Vec<_> = i["addr_info"].as_array().into_iter().flatten().filter(|a| a["family"] == "inet" || a["scope"] == "global")
                 .map(|a| format!("{}/{}", a["local"].as_str().unwrap_or_default(), a["prefixlen"])).collect();
             // WireGuard links have no carrier and call themselves UNKNOWN.
             let up = i["operstate"] == "UP" || i["operstate"] == "UNKNOWN" && i["flags"].as_array().is_some_and(|f| f.iter().any(|f| f == "LOWER_UP"));

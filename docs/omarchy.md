@@ -35,6 +35,24 @@ Dopo l'installazione è tutto spento. Finché in `settings.json` c'è scritto CA
 
    Con i cavi già collegati la scheda tiene il profilo vecchio finché non gli dici `sudo nmcli connection up slopwall-lan` (e `slopwall-mgmt`). Senza cavo l'indirizzo compare quando lo colleghi. Non usare "condividi connessione" (`ipv4.method shared`): accende un altro DHCP e altre regole.
 
+   **Seconda WAN, facoltativa.** È una linea di riserva: si usa quando la prima non risponde. Il suo profilo NetworkManager prende indirizzo e gateway dal DHCP come al solito, ma con una metrica più alta della prima WAN (qui `enp4s0`; il Wi-Fi di solito ha 600, il cavo 100):
+
+   ```sh
+   sudo nmcli connection add type ethernet con-name slopwall-wan2 ifname enp4s0 ipv4.method auto ipv4.route-metric 2048 ipv6.method disabled
+   sudo nmcli connection up slopwall-wan2
+   ```
+
+   Non va scritta in `settings.json`: si accende nella GUI, in Interfacce: WAN di riserva. Finché è spenta quella scheda è chiusa. Se la riserva è un Wi-Fi che usi già, basta `sudo nmcli connection modify NOME ipv4.route-metric 2048`.
+
+   **IPv6, facoltativo.** NetworkManager non dà agli altri il prefisso che riceve dal provider, quindi serve un prefisso fisso: chiedilo al provider, o leggilo nel suo router se è lui a girarlo a questo computer. La WAN prende il suo indirizzo da sola (`ipv6.method auto`, il valore normale). LAN e altre porte interne invece vanno lasciate a slopwall, perché con `disabled` il kernel rifiuta ogni indirizzo IPv6:
+
+   ```sh
+   sudo nmcli connection modify slopwall-lan ipv6.method ignore
+   sudo nmcli connection up slopwall-lan
+   ```
+
+   Poi si accende nella GUI, in Interfacce: IPv6, scrivendo il prefisso a mano. Leggi prima cosa c'è scritto lì sulle regole che bloccano un IPv4. Su Arch questo non è stato provato con una linea vera.
+
 3. **ufw.** Va spento con il suo comando, altrimenti il primo `ufw reload` di uno script di Omarchy lo riaccende:
 
    ```sh
@@ -91,6 +109,10 @@ Poi si accende dalla GUI, in Servizi: Suricata: Amministrazione. Il servizio è 
 
 Con tutte le raccolte gratuite vuole circa 3 GB di RAM, e fino a 4,3 per qualche minuto quando le aggiorna. Non può prendersi più di tre quarti di quella che c'è. Se le regole vecchie e quelle nuove insieme non ci stanno, a ogni aggiornamento riparte, e per qualche minuto nessuno guarda. Con 4 GB tieni accese solo le raccolte che ti servono, con meno lasciala spenta. Se si ferma, la rete va avanti e nessuno la guarda.
 
+## IPsec, se ti serve
+
+`sudo pacman -S strongswan`, poi *VPN: IPsec: Site-to-Site*. Il servizio è `slopwall-ipsec` e lo accende slopwall: `strongswan.service`, che arriva con il pacchetto, deve restare spento, perché usa le stesse porte. Il resto è in [ipsec.md](ipsec.md).
+
 ## Cosa cambia rispetto a ufw
 
 - **LocalSend** non riceve più. Per riaprirlo: Firewall: Regole, interfaccia WAN, destinazione `firewall`, porta 53317, TCP e UDP, accetta.
@@ -112,11 +134,11 @@ Prima si riaccende ufw, poi si toglie slopwall: così il computer non resta mai 
 sudo systemctl enable ufw
 sudo ufw enable
 sudo pacman -Rns slopwall
-sudo nmcli connection delete slopwall-lan slopwall-mgmt
+sudo nmcli connection delete slopwall-lan slopwall-mgmt   # e slopwall-wan2, se l'hai creata
 ```
 
-VLAN, WireGuard e shaper spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione e registri: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
+VLAN, WireGuard, IPsec, shaper e la scelta tra due WAN spariscono dal kernel al riavvio. Suricata si toglie a parte: `sudo pacman -Rns suricata-nfqueue`. Restano configurazione, registri, password e chiavi private: `sudo rm -r /var/lib/slopwall /var/lib/slopwall-dns /etc/credstore/slopwall.api-key`.
 
 ## Se ti sei chiuso fuori
 
-Dalla tastiera o dalla console seriale: `sudo systemctl stop slopwall-gui && sudo nft delete table inet slopwall`. Al riavvio slopwall torna; per tenerlo spento, `sudo systemctl disable slopwall-gui slopwall-load slopwall-dns`.
+Dalla tastiera o dalla console seriale: `sudo systemctl stop slopwall-gui && sudo nft delete table inet slopwall`. Se IPv6 era acceso aggiungi `sudo sysctl -w net.ipv6.conf.all.forwarding=0`, perché senza regole i dispositivi della LAN sarebbero aperti a tutta Internet. Al riavvio slopwall torna; per tenerlo spento, `sudo systemctl disable slopwall-gui slopwall-load slopwall-dns`.

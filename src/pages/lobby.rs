@@ -16,6 +16,9 @@ pub fn dashboard(cx: &Ctx) -> Html {
         (widget("Informazioni di sistema", "/reporting/health", "system", "info", false))
         section.box.span { h2 { "Lame Software" } (blades(cx)) }
         (widget("Traffico", "/reporting/traffic", "traffic", "tall", true))
+        (widget("Interfacce", "/interfaces/overview", "links", "low", true))
+        (widget("Sessioni VPN", "/vpn/wireguard/status", "vpn", "low", true))
+        @if !cx.e.view().running.tunnels().is_empty() { (widget("Tunnel IPsec", "/vpn/ipsec/status", "ipsec", "low", true)) }
         (widget("Gateway", "/system/gateways", "gateway", "mid", false))
         (widget("Servizi", "/system/diag/services", "services", "mid", false))
         (widget("Connessioni", "/firewall/diag/states", "states", "mid", false))
@@ -59,6 +62,7 @@ fn blades(cx: &Ctx) -> Html {
     let lists = c.blocklists.iter().filter(|b| b.on && lists::info(&b.url).age.is_some()).count();
     let shaped = c.shaper.iter().filter(|s| s.on).count();
     let wg = c.wg.iter().filter(|w| w.on).count();
+    let ipsec = c.tunnels().len();
     let key = env::var_os("CREDENTIALS_DIRECTORY").is_some_and(|d| Path::new(&d).join("api-key").exists());
     let blocks = read(&state_dir().join("chain.jsonl").to_string_lossy()).lines().count();
     let looks = c.suricata.on && suricata::stats().running;
@@ -66,7 +70,7 @@ fn blades(cx: &Ctx) -> Html {
     let sets: Vec<_> = c.rulesets.iter().filter(|r| r.on && rulesets::info(&r.url).age.is_some()).collect();
     let (sets, drops, on) = (sets.len(), sets.iter().filter(|r| r.action == OnMatch::Drop).count(), c.rulesets.iter().filter(|r| r.on).count());
     let sets = if sets < on { format!("{sets} di {}", count(on, "raccolta", "raccolte")) } else { count(sets, "raccolta", "raccolte") };
-    let all: [(&str, &str, bool, String); 11] = [
+    let all: [(&str, &str, bool, String); 12] = [
         ("Firewall", "/firewall/rules", rules.is_ok(), match &rules { Ok(_) => format!("{}, {}", count(c.rules.iter().filter(|r| r.on).count(), "regola", "regole"), count(c.forwards.iter().filter(|f| f.on).count(), "porta aperta", "porte aperte")), Err(e) => e.clone() }),
         ("Caos", "/firewall/chaos", c.chaos > 0, format!("{} % di dadi", c.chaos)),
         ("IDS/IPS", "/services/ids", c.ids != Ids::Off, match c.ids { Ids::Off => "Non guarda", Ids::Ids => "Registra e basta", Ids::Ips => "Registra e bandisce" }.into()),
@@ -80,6 +84,7 @@ fn blades(cx: &Ctx) -> Html {
         // The lists are read by the DNS server: without it they do nothing.
         ("Blocklist", "/services/dns/blocklists", c.dns.on && lists > 0, if lists > 0 && !c.dns.on { "Serve il DNS acceso".into() } else { count(lists, "lista", "liste") }),
         ("WireGuard", "/vpn/wireguard/instances", wg > 0, format!("{}, {} peer", count(wg, "istanza", "istanze"), c.peers.iter().filter(|p| p.on).count())),
+        ("IPsec", "/vpn/ipsec/status", ipsec > 0, count(ipsec, "tunnel", "tunnel")),
         ("Shaper", "/firewall/shaper/rules", shaped > 0, count(shaped, "regola", "regole")),
         ("Agente AI", "/services/agent", key, if key { "Chiave presente" } else { "Manca la chiave API" }.into()),
         ("SlopChain", "/system/config/history", blocks > 0, if blocks > 0 { count(blocks, "blocco", "blocchi") } else { "Parte alla prima conferma".into() }),

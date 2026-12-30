@@ -1,4 +1,4 @@
-use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, sys};
+use crate::{audit, engine, gui::{Ctx, Pairs, Reply, ago, bytes, frame, get, num, table}, memes, nflog::{self, Entry}, pages::{monitor, oracle, tracer}, sys};
 use maud::{Html, html};
 use std::{collections::HashMap, fs, hash::Hash, net::{IpAddr, SocketAddr}};
 
@@ -11,7 +11,7 @@ pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn trouble() -> Html {
+pub fn trouble() -> Html {
     html! { @if let Some(why) = nflog::trouble() { p.warn role="alert" { b { "Il registro non riceve niente. " } "Il kernel risponde: " (why) ". Il firewall filtra lo stesso, riprovo ogni 5 secondi." } } }
 }
 
@@ -20,7 +20,9 @@ pub fn live(cx: &Ctx) -> Html {
     let query = FILTERS.map(|k| format!("{k}={}", enc(q(k)))).join("&");
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
     let mut ifaces = vec![(String::new(), "Tutte".to_string()), (s.wan.to_string(), "wan".into())];
+    ifaces.extend(cfg.spare().map(|w| (w.to_string(), "wan 2".into())));
     ifaces.extend(cfg.inside(s).into_iter().map(|(name, dev, _)| (dev, name)));
+    ifaces.extend(cfg.tunnels().into_iter().map(|(name, dev)| (dev, name)));
     html! { section.box {
         form.toolbar method="get" action=(cx.path) {
             label { "Esito " select name="verdict" { @for (value, text) in [("", "Tutti"), ("drop", "Bloccati"), ("reject", "Rifiutati"), ("accept", "Passati")] { option value=(value) selected[value == q("verdict")] { (text) } } } }
@@ -47,7 +49,7 @@ fn passes(cx: &Ctx, e: &Entry) -> bool {
         && (port.is_empty() || [e.sport, e.dport].iter().flatten().any(|p| p.to_string() == port)) && (text.is_empty() || nflog::text(e).to_lowercase().contains(&text))
 }
 
-fn at(ip: IpAddr, port: Option<u16>) -> String {
+pub fn at(ip: IpAddr, port: Option<u16>) -> String {
     port.map_or(ip.to_string(), |p| SocketAddr::new(ip, p).to_string())
 }
 
@@ -55,9 +57,9 @@ pub fn live_rows(cx: &Ctx) -> Html {
     let rows: Vec<_> = nflog::recent(200, |e| passes(cx, e)).iter().map(|e| vec![
         html! { (sys::date(e.time / 1000)) },
         match e.verdict() {
-            "accept" => html! { span.pass { "▶ Passato" } },
-            "reject" => html! { span.block { "↩ Rifiutato" } },
-            _ => html! { span.block { "✖ Bloccato" } },
+            "accept" => html! { span.pass { "▶ Passato" } " " (tracer::link(e)) },
+            "reject" => html! { span.block { "↩ Rifiutato" } " " (oracle::link(e)) " " (tracer::link(e)) },
+            _ => html! { span.block { "✖ Bloccato" } " " (oracle::link(e)) " " (tracer::link(e)) },
         },
         html! { bdi { (e.rule) } },
         html! { (e.iif) @if !e.oif.is_empty() { " → " (e.oif) } },
@@ -107,6 +109,7 @@ pub fn overview(_cx: &Ctx) -> Html {
             (list("Porte più bloccate", "Porta", "port", top(blocked.iter().filter_map(|e| Some((e.dport?, e.protocol())))).into_iter().map(|((port, proto), n)| (format!("{port}/{proto}"), port.to_string(), n)).collect()))
             (list("Interfacce", "Interfaccia", "iface", top(blocked.iter().map(|e| e.iif.clone())).into_iter().map(|(i, n)| (i.clone(), i, n)).collect()))
         }
+        section.box { h2 { "Gli ultimi bloccati" } (oracle::latest(10)) }
     }
 }
 
@@ -167,9 +170,15 @@ fn conntrack(args: &[&str]) -> Result<String, String> {
     sys::run(&[&["conntrack"], args].concat()).map_err(|e| if e.starts_with(sys::MISSING) { "Manca il comando conntrack (pacchetto conntrack-tools)".into() } else { e })
 }
 
-/// IPv4 only: IPv6 does not cross this firewall.
+/// Older versions of conntrack show only IPv4 unless asked. A kernel without IPv6 has none to show.
 fn conns() -> Result<Vec<Conn>, String> {
-    Ok(conntrack(&["-L", "-o", "extended"])?.lines().filter_map(parse).collect())
+    let four = conntrack(&["-L", "-f", "ipv4", "-o", "extended"])?;
+    let six = conntrack(&["-L", "-f", "ipv6", "-o", "extended"]).unwrap_or_default();
+    Ok(four.lines().chain(six.lines()).filter_map(parse).collect())
+}
+
+fn family(ip: &str) -> &'static str {
+    if ip.contains(':') { "ipv6" } else { "ipv4" }
 }
 
 pub fn states(cx: &Ctx) -> Html {
@@ -238,6 +247,7 @@ pub fn states_live(_cx: &Ctx) -> Html {
     let line = |rows: Vec<(String, u64)>| html! { @for (i, (name, n)) in rows.iter().enumerate() { @if i > 0 { ", " } (name) " " b { (num(*n)) } } };
     html! {
         p { "Connessioni: " b { (num(total)) } " su " (num(max)) " possibili." }
+        p { "Nuove al secondo: " (monitor::rates()) "." }
         @match &all {
             Err(e) => p { "Dettagli non disponibili. " (e) },
             Ok(all) if !all.is_empty() => {
@@ -267,23 +277,24 @@ pub fn states_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
         ["kill", proto, src, dst, sport, dport] => {
             let (proto, src, dst) = (proto.parse::<u8>().map_err(|_| "Protocollo sconosciuto")?.to_string(), ip(src)?, ip(dst)?);
             let ports = [sport, dport].map(|p| p.parse::<u16>().ok().map(|p| p.to_string()));
-            let mut args = vec!["-p", &proto, "-s", &src, "-d", &dst];
+            let mut args = vec!["-f", family(&src), "-p", &proto, "-s", &src, "-d", &dst];
             if let [Some(sport), Some(dport)] = &ports {
                 args.extend(["--sport", sport, "--dport", dport]);
             }
             delete(&args)?;
-            audit::log(&cx.who, &format!("Chiusa la connessione {}", args.join(" ")));
+            audit::log(&cx.who, &format!("Chiusa la connessione {}", args[2..].join(" ")));
         }
         ["from", ..] => {
             let src = ip(what.strip_prefix("from ").unwrap_or(get(form, "addr")))?;
-            delete(&["-s", &src])?;
+            delete(&["-f", family(&src), "-s", &src])?;
             audit::log(&cx.who, &format!("Chiuse tutte le connessioni aperte da {src}"));
         }
         ["reset"] if get(form, "sure") != "on" => return Err("Per azzerare la tabella spunta prima la casella".into()),
         ["reset"] => {
             // Here it helps: what the rules still allow goes on, first of all the SSH tunnel of whoever pressed the button.
             loose("1")?;
-            conntrack(&["-F"])?;
+            conntrack(&["-F", "-f", "ipv4"])?;
+            let _ = conntrack(&["-F", "-f", "ipv6"]); // not every kernel has it
             audit::log(&cx.who, "Azzerata la tabella delle connessioni");
         }
         _ => return Err("Questo pulsante non esiste".into()),

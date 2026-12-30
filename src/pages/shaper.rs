@@ -3,12 +3,12 @@ use maud::{Html, html};
 
 pub fn status(cx: &Ctx) -> Html {
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
-    let want = wanted(&cfg, s);
+    let (want, wans) = (wanted(&cfg, s), cfg.wans(s));
     let (mut rows, mut errors, mut plain) = (vec![], vec![], false);
     for (dev, pipes) in &want {
         let found = classes(dev).unwrap_or_else(|e| { errors.push(e); Default::default() });
         for n in pipes.keys() {
-            let mut row = vec![html! { b { (cfg.pipes[n - 1].name) } }, html! { @if **dev == *s.wan { "Upload" } @else { "Download" } }, html! { code { (dev) } }];
+            let mut row = vec![html! { b { (cfg.pipes[n - 1].name) } }, html! { @if wans.contains(dev) { "Upload" } @else { "Download" } }, html! { code { (dev) } }];
             match found.get(n) {
                 Some(c) => {
                     plain |= !c.fq_codel;
@@ -24,7 +24,7 @@ pub fn status(cx: &Ctx) -> Html {
         }
     }
     let idle: Vec<_> = cfg.pipes.iter().enumerate().filter(|(i, _)| want.values().all(|p| !p.contains_key(&(i + 1)))).map(|(_, p)| p.name.to_string()).collect();
-    let shared = (1..=cfg.pipes.len()).any(|n| want.iter().filter(|(dev, p)| **dev != *s.wan && p.contains_key(&n)).count() > 1);
+    let shared = (1..=cfg.pipes.len()).any(|n| want.iter().filter(|(dev, p)| !wans.contains(dev) && p.contains_key(&n)).count() > 1);
     html! {
         section.box {
             h2 { "Tubi in funzione" }

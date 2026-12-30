@@ -1,12 +1,6 @@
 # WireGuard, with a client on the WAN side and real packets. Needs wireguard-tools, and wireguard-go where the kernel has no
 # WireGuard module. In a NixOS VM, where the module is: bin=$(command -v slopwall) ./test.sh wg
-mkdir "$tmp/bin"; real=$(command -v ip); export PATH=$tmp/bin:$PATH
-if ip -n "$w" link add wgt type wireguard 2>/dev/null; then ip -n "$w" link del wgt; echo "note $part: kernel module"
-else
-  echo "note $part: no kernel module, wireguard-go stands in for it"
-  printf '#!/bin/sh\ncase "$*" in "link add dev "*" type wireguard") exec wireguard-go "$4" >/dev/null 2>&1;; esac\nexec %s "$@"\n' "$real" > "$tmp/bin/ip"
-  chmod +x "$tmp/bin/ip"
-fi
+wireguard
 post() { local a=(); for x in "${@:2}"; do a+=(--data-urlencode "$x"); done; code -H "Origin: $U" "${a[@]}" "$U$1"; }
 on() { ip netns exec "$1" "${@:2}"; }
 wait_for() { for _ in $(seq 30); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; bad "timeout: $*"; }

@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{net::Ipv4Addr, time::Duration};
 
 /// Starts a job and gives it a moment, so that the page that opens next already shows how it went.
-fn start(cx: &Ctx, what: &'static str) -> Result<Reply, String> {
+pub fn start(cx: &Ctx, what: &'static str) -> Result<Reply, String> {
     if jobs::busy() {
         return Err("C'è già un lavoro in corso: riprova tra poco".into());
     }
@@ -13,7 +13,7 @@ fn start(cx: &Ctx, what: &'static str) -> Result<Reply, String> {
     Ok(Reply::Go(cx.path.clone()))
 }
 
-fn working(cx: &Ctx) -> Html {
+pub fn working(cx: &Ctx) -> Html {
     html! { @if jobs::busy() { p.warn { b { "Lavoro in corso. " } a href=(cx.path) { "Ricarica" } " per vedere com'è andato." } } }
 }
 

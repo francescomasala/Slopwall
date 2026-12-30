@@ -6,20 +6,21 @@ use std::{collections::BTreeMap, path::Path};
 /// Handle of our queues (hexadecimal): how we tell them from those of others.
 pub const ROOT: &str = "40c3:";
 
-/// Rules in use, with their interface and the number of their class.
-fn rules<'a>(cfg: &'a Config, s: &Settings) -> Vec<(&'a Shape, String, usize)> {
-    cfg.shaper.iter().filter(|r| r.on).filter_map(|r| Some((r, cfg.dev(s, &r.iface)?, cfg.pipes.iter().position(|p| p.name == r.pipe)? + 1))).collect()
+/// Rules in use: row, rule, interface and number of the class.
+fn rules<'a>(cfg: &'a Config, s: &Settings) -> Vec<(usize, &'a Shape, String, usize)> {
+    cfg.shaper.iter().enumerate().filter(|(_, r)| r.on).filter_map(|(at, r)| Some((at, r, cfg.dev(s, &r.iface)?, cfg.pipes.iter().position(|p| p.name == r.pipe)? + 1))).collect()
 }
 
 /// The nftables side. The first rule that matches wins: `return` leaves this chain, the filter still decides who passes.
 pub fn chain(cfg: &Config, s: &Settings) -> String {
     let mut out = "  chain shaper {\n    type filter hook forward priority mangle;\n".to_string();
-    for (r, dev, n) in rules(cfg, s) {
+    let wan = nft::names(&cfg.wans(s));
+    for (at, r, dev, n) in rules(cfg, s) {
         // The way back does not carry the MAC of the device inside, so the connection remembers its pipe.
         let mac = matches!(&r.src, Addr::Alias(a) if cfg.aliases.iter().any(|x| x.name == *a && x.kind == AliasKind::Mac));
         let (mark, back) = if mac { (format!("ct mark set {n} "), format!("ct mark {n} ")) } else { (String::new(), nft::source(cfg, &r.src, "daddr")) };
-        out += &format!("    iifname \"{dev}\" oifname \"{}\" {}{}{mark}meta priority set {ROOT}{n:x} return\n", s.wan, nft::source(cfg, &r.src, "saddr"), nft::proto(r.proto, &r.port, "dport"));
-        out += &format!("    iifname \"{}\" oifname \"{dev}\" {back}{}meta priority set {ROOT}{n:x} return\n", s.wan, nft::proto(r.proto, &r.port, "sport"));
+        out += &format!("    iifname \"{dev}\" oifname {wan} {}{}{mark}meta priority set {ROOT}{n:x} return comment \"s{at}\"\n", nft::source(cfg, &r.src, "saddr"), nft::proto(r.proto, &r.port, "dport"));
+        out += &format!("    iifname {wan} oifname \"{dev}\" {back}{}meta priority set {ROOT}{n:x} return comment \"s{at}\"\n", nft::proto(r.proto, &r.port, "sport"));
     }
     out + "  }\n"
 }
@@ -27,10 +28,12 @@ pub fn chain(cfg: &Config, s: &Settings) -> String {
 /// Classes every interface should have, with their Mbit/s.
 pub fn wanted(cfg: &Config, s: &Settings) -> BTreeMap<String, BTreeMap<usize, u32>> {
     let mut want: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
-    for (_, dev, n) in rules(cfg, s) {
+    for (_, _, dev, n) in rules(cfg, s) {
         // shortcut: two inside networks in one pipe share its upload but get its whole download each, an ifb device when someone needs one total
         want.entry(dev).or_default().insert(n, cfg.pipes[n - 1].down);
-        want.entry(s.wan.to_string()).or_default().insert(n, cfg.pipes[n - 1].up);
+        for wan in cfg.wans(s) {
+            want.entry(wan).or_default().insert(n, cfg.pipes[n - 1].up);
+        }
     }
     want
 }

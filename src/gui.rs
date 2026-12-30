@@ -1,6 +1,6 @@
 //! The web interface: menu, grids and forms, all drawn from the config schema. No JavaScript: buttons submit forms, and live data
 //! sits in small iframes that reload themselves, so a refresh never eats what the user is typing.
-use crate::{config::{Config, Field, Kind, Name, SECTIONS, Section, clean_row, section}, engine::{Engine, View, tag}, memes, pages, rulesets, suricata};
+use crate::{config::{Config, Field, Kind, Name, SECTIONS, Secret, Section, clean_row, named, section, uses}, engine::{Engine, View, tag}, ipsec, memes, pages, rulesets, suricata};
 use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -109,7 +109,7 @@ fn live(cx: &Ctx, name: &str) -> Reply {
         return Reply::Frame(shell("Stato delle modifiche", Some(1), html! { body.frame { (countdown(&cx.e.view(), id.parse().unwrap_or(0), seen)) } }));
     }
     match pages::FRAMES.iter().find(|f| f.name == name) {
-        Some(f) => Reply::Frame(shell(f.title, Some(f.every), html! { body.frame { ((f.body)(cx)) } })),
+        Some(f) => Reply::Frame(shell(f.title, Some(f.every), html! { body.frame.congress[pages::congress::today(&cx.e.view().running).is_some()] { ((f.body)(cx)) } })),
         None => Reply::Missing(shell("Manca", None, html! { body.frame { "Riquadro sconosciuto" } })),
     }
 }
@@ -138,7 +138,8 @@ fn show(cx: &Ctx, item: &Item, typed: Option<&Pairs>, error: Option<&str>) -> Ht
     let body = match item.show {
         Show::Grid(key) if editing => html! { (edit(cx, &v, section(key), typed)) },
         Show::Grid(key) => html! { (grid(cx, &v, section(key))) @if let Some(more) = item.more { (more(cx)) } },
-        Show::Form(key, keys) => html! { (settings(&v, section(key), keys, typed)) @if let Some(more) = item.more { (more(cx)) } },
+        // Another form of the page has none of these fields: it must not empty them.
+        Show::Form(key, keys) => html! { (settings(&v, section(key), keys, typed.filter(|_| editing))) @if let Some(more) = item.more { (more(cx)) } },
         Show::Page => item.more.map_or(html! {}, |more| more(cx)),
     };
     page(cx, item.title, Some(item), error, body)
@@ -149,13 +150,15 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
     let v = cx.e.view();
     // Next to real checks for an auditor, a joke certificate looks like a claim.
     let badges = if cx.path == "/system/compliance" { &[] } else { memes::BADGES };
-    shell(&format!("{title} | slopwall ✨"), None, html! { body {
+    let congress = pages::congress::today(&v.running);
+    let lines = if congress.is_some() { memes::CONGRESS } else { memes::MARQUEE };
+    shell(&format!("{title} | slopwall ✨"), None, html! { body.congress[congress.is_some()] {
         a.skip.button href="#main" { "Vai al contenuto" }
         header.top {
             a.brand href="/" { "slopwall" span aria-hidden="true" { "✨" } }
             label.burger for="nav" { "☰ Menu" }
             // Twice, so that the loop has no seam.
-            div.marquee aria-hidden="true" { p { @for _ in 0..2 { span { @for line in memes::MARQUEE { (line) " ✨ " } } } } }
+            div.marquee aria-hidden="true" { p { @for _ in 0..2 { span { @for line in lines { (line) " ✨ " } } } } }
             span.who { (cx.who) "@" (host.trim()) }
             a.led.bad[!v.problems.is_empty() || v.broken.is_some()] href="/system/diag/services" { @if v.problems.is_empty() && v.broken.is_none() { "Tutto acceso" } @else { "C'è un problema" } }
             form.quick action="/cerca" { input type="search" name="q" list="pages" placeholder="Cerca una pagina" aria-label="Cerca una pagina"; datalist id="pages" { @for i in pages::MENU { option value=(i.title) {} } } }
@@ -165,13 +168,15 @@ pub fn page(cx: &Ctx, title: &str, item: Option<&Item>, error: Option<&str>, bod
         main id="main" {
             header.head {
                 h1 { (title) }
+                @if item.is_some() { a.manual href=(pages::manual::link(title)) { "Come si usa" } }
                 @if let Some((_, slogan)) = memes::TAGLINES.iter().find(|t| t.0 == title) { p.tagline { (slogan) } }
                 ul.badges aria-hidden="true" { @for b in badges.iter().filter(|b| !b.contains('*')).cycle().skip(title.len()).take(2) { li { (b) } } }
             }
+            @if let Some((day, line)) = &congress { p.today { b { (day) } span { (line) "." } } }
             (banner(cx, &v, error))
             (body)
             p.note { b { "🤖 Assistente inutile. " } (memes::note(title)) "." }
-            footer { ul.badges aria-hidden="true" { @for b in badges { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(memes::MARQUEE)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
+            footer { ul.badges aria-hidden="true" { @for b in badges { li { (b) } } } p { "slopwall " (env!("CARGO_PKG_VERSION")) ". " (memes::pick(lines)) "." } p { "Se un riquadro smette di aggiornarsi è caduto il tunnel SSH: riaprilo e ricarica la pagina." } }
         }
     } })
 }
@@ -259,8 +264,10 @@ fn words(f: &Field, v: &Value) -> String {
     match &f.kind {
         Kind::Bool => if v == true { "sì".into() } else { "no".into() },
         Kind::Pick(of) | Kind::Ref(_, of) => label(of, s).unwrap_or(s.into()),
-        Kind::Many(of) => s.split(',').filter_map(|p| label(of, p)).collect::<Vec<_>>().join(" "),
+        Kind::Many(of) => s.split(',').filter_map(|p| label(of, p)).collect::<Vec<_>>().join(", "),
         Kind::Lines => s.lines().collect::<Vec<_>>().join(", "),
+        // Enough to see that it is another one.
+        Kind::Secret => if s.is_empty() { "manca".into() } else { format!("nascosta ({})", s.chars().skip(4).take(6).collect::<String>()) },
         _ if s.is_empty() && matches!(f.kind, Kind::Addr | Kind::Ports) => "tutti".into(),
         _ if s.is_empty() => "vuoto".into(),
         _ => s.into(),
@@ -268,7 +275,7 @@ fn words(f: &Field, v: &Value) -> String {
 }
 
 /// The columns of the grid, and whatever else is not at its default: an inverted source must not read like a plain one.
-fn describe(sec: &Section, row: &Value) -> Html {
+pub fn describe(sec: &Section, row: &Value) -> Html {
     let default = |f: &Field| row[f.key].as_str().map_or(row[f.key].to_string() == f.default, |s| s == f.default);
     let shown = |f: &&Field| sec.cols.contains(&f.key) || !default(f) && !matches!(f.key, "on" | "name" | "note");
     html! {
@@ -285,7 +292,7 @@ fn bare(sec: &Section, row: &Value) -> Vec<Value> {
 
 /// Does the change let in more of the Internet?
 fn opens(sec: &Section, new: &Value) -> bool {
-    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers") || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
+    new["on"] == true && (matches!(sec.key, "forwards" | "onetoone" | "wg" | "peers" | "ipsec") || sec.key == "rules" && new["action"] == "accept" && (new["iface"] == "wan" || new["iface"] == "any"))
 }
 
 /// Does going from `old` to `new` open something or switch off a protection? Those lines stand out: a proposal must not hide them.
@@ -294,7 +301,11 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
     match sec.key {
         // A mark on every new name would hide the lines that count.
         _ if bare(sec, old) == bare(sec, new) => false,
-        "forwards" | "onetoone" | "wg" | "peers" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
+        "forwards" | "onetoone" | "wg" | "peers" | "ipsec" | "networks" | "routes" | "vips" | "hosts" | "neighbors" => on(new),
+        // One more road to the Internet, and to it our rules with an IPv4 address are no use.
+        "ipv6" => new["on"] != false,
+        // One more way in, probes to strangers, or no spare line any more.
+        "wan2" => new["failures"].is_null() && new["back"].is_null(),
         "rules" => on(new) && new["action"] == "accept" || on(old) && old["action"] != "accept",
         "blocklists" => on(old),
         // Whoever writes a collection decides what goes through. We know those of the catalog.
@@ -304,7 +315,9 @@ fn weakens(sec: &Section, old: &Value, new: &Value) -> bool {
             new["on"] == false || new["mode"] == "ids" || new["zones"] == "wan" || hours(new) > hours(old)
         }
         "domains" => on(old) || on(new) && new["to"] != "",
-        "syslog" => on(old) || on(new),
+        "syslog" | "notify" => on(old) || on(new),
+        // Where the config goes, and who can open it. Each field comes here on its own.
+        "offsite" => new["at"].is_null(),
         "cron" => on(new) && new["what"] == "reboot",
         "aliases" | "schedules" | "sysctl" | "outbound" | "dns" | "sigs" => true,
         "" => sec.fields.iter().any(|f| {
@@ -416,7 +429,7 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
         @if sec.key == "rules" {
             nav.tabs aria-label="Interfaccia" {
                 a href=(cx.path) aria-current=[iface.is_empty().then_some("true")] { "Tutte" }
-                @for (z, label) in [("lan", "LAN"), ("wan", "WAN")].into_iter().map(|(a, b)| (a.to_string(), b.to_string())).chain(v.draft.networks.iter().map(|n| (n.name.to_string(), n.name.to_string()))).chain(v.draft.wg.iter().map(|w| (w.name.to_string(), w.name.to_string()))) {
+                @for (z, label) in [("lan", "LAN"), ("wan", "WAN")].into_iter().map(|(a, b)| (a.to_string(), b.to_string())).chain(v.draft.networks.iter().map(|n| (n.name.to_string(), n.name.to_string()))).chain(v.draft.wg.iter().map(|w| (w.name.to_string(), w.name.to_string()))).chain(v.draft.ipsec.iter().map(|t| (t.name.to_string(), t.name.to_string()))) {
                     a href={ (cx.path) "?iface=" (z) } aria-current=[(iface == z).then_some("true")] { (label) }
                 }
             }
@@ -427,13 +440,19 @@ fn grid(cx: &Ctx, v: &View, sec: &Section) -> Html {
                 form action=(cx.path) { @if !iface.is_empty() { input type="hidden" name="iface" value=(iface); } input type="search" name="q" value=(get(&cx.query, "q")) placeholder="Cerca" aria-label="Cerca nelle righe"; }
             }
             form method="post" action=(back(cx)) { div.scroll { table.grid.cards {
-                thead { tr { @if on { th scope="col" { "Attiva" } } @if name.is_some() { th scope="col" { (name.unwrap().label) } } @for f in &cols { th scope="col" { (f.label) } } th scope="col" { "Comandi" } } }
+                thead { tr { @if on { th scope="col" { "Attiva" } } @if name.is_some() { th scope="col" { (name.unwrap().label) } } @for f in &cols { th scope="col" { (f.label) } } @if named(sec.key) { th scope="col" { "Dove è usato" } } th scope="col" { "Comandi" } } }
                 tbody {
                     @for (n, r) in &shown {
                         tr id={ "r" (n) } .off[r["on"] == false].changed[!running.contains(r)] {
                             @if on { td data-label="Attiva" { (button(if r["on"] == true { "off" } else { "on" }, *n, r, if r["on"] == true { "Spegni" } else { "Accendi" }, if r["on"] == true { TICKED } else { EMPTY }, false)) } }
                             @if let Some(name) = name { td data-label=(name.label) { bdi { (r["name"].as_str().unwrap_or_default()) } @if let Some(c) = r["category"].as_str().filter(|c| !c.is_empty()) { " " (category(&v.draft, c)) } @if !running.contains(r) { " " mark { "non applicata" } } } }
                             @for f in &cols { td data-label=(f.label) { @if r[format!("{}_not", f.key)] == true { "! " } (cell(f, &r[f.key])) } }
+                            @if named(sec.key) { td data-label="Dove è usato" {
+                                @let used = places(&v.draft.json, sec, &r["name"]);
+                                @if used.is_empty() { span.none { "Da nessuna parte" } }
+                                @else if used.len() > 2 { details { summary { "In " (used.len()) " posti" } @for (at, to) in &used { a.place href=(to) { (at) } } } }
+                                @else { @for (at, to) in &used { a.place href=(to) { (at) } } }
+                            } }
                             td.commands data-label="Comandi" {
                                 (button("up", *n, r, "Sposta su", "M12 20V4M5 11l7-7 7 7", Some(*n) == first)) (button("down", *n, r, "Sposta giù", "M12 4v16M5 13l7 7 7-7", Some(*n) == last))
                                 a.icon href=(link(cx, &format!("edit={n}"))) title={ "Modifica riga " (n + 1) } aria-label={ "Modifica riga " (n + 1) } { (icon("M4 20l1-5L16 4l4 4L9 19zM14 6l4 4")) }
@@ -455,6 +474,24 @@ pub fn category(cfg: &Config, name: &str) -> Html {
     html! { span class={ "cat " (color) } { (name) } }
 }
 
+/// Page, row and address of each place that names this row.
+fn places(json: &Value, sec: &Section, name: &Value) -> Vec<(String, String)> {
+    let page = |s: &Section, f: &Field| pages::MENU.iter().find(|i| match i.show { Show::Grid(k) => k == s.key, Show::Form(k, keys) => k == s.key && (keys.is_empty() || keys.contains(&f.key)), Show::Page => false });
+    uses(json, sec.key, name.as_str().unwrap_or_default()).into_iter().map(|(s, n, f)| {
+        let (title, path) = page(s, f).map_or((s.title, ""), |i| (i.title, i.path));
+        match n { Some(n) => (format!("{title}, riga {}", n + 1), format!("{path}?edit={n}")), None => (format!("{title}, {}", f.label), path.into()) }
+    }).collect()
+}
+
+/// A name that other rows use can neither go nor change under them.
+fn free(json: &Value, sec: &Section, name: &Value) -> Result<(), String> {
+    let used = places(json, sec, name);
+    if !named(sec.key) || used.is_empty() { return Ok(()) }
+    let list = used.iter().take(5).map(|u| u.0.as_str()).collect::<Vec<_>>().join("; ");
+    let more = if used.len() > 5 { format!(" e in altri {} posti", used.len() - 5) } else { String::new() };
+    Err(format!("«{}» è in uso in {list}{more}. Prima cambia quelle righe, poi elimina o rinomina questa", name.as_str().unwrap_or_default()))
+}
+
 /// The row a button or a form was drawn for, wherever it is now.
 fn find(list: &[Value], n: usize, seen: &str) -> Option<usize> {
     if list.get(n).is_some_and(|r| tag(r) == seen) { Some(n) } else { list.iter().position(|r| tag(r) == seen) }
@@ -473,7 +510,12 @@ fn row_action(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
         let n = find(list, n, seen).ok_or("Questa riga è cambiata nel frattempo: guarda l'elenco aggiornato")?;
         match does {
             "on" | "off" => list[n]["on"] = json!(does == "on"),
-            "del" => { list.remove(n); }
+            "del" => {
+                free(draft, sec, &draft[sec.key][n]["name"])?;
+                draft[sec.key].as_array_mut().unwrap().remove(n);
+                at = n.min(draft[sec.key].as_array().unwrap().len().saturating_sub(1));
+                return Ok(());
+            }
             // Past the next row the person can see, or nothing seems to happen.
             "up" | "down" => if let Some(to) = if does == "up" { (0..n).rfind(|&i| passes(cx, sec, &list[i])) } else { (n + 1..list.len()).find(|&i| passes(cx, sec, &list[i])) } {
                 let row = list.remove(n);
@@ -512,12 +554,19 @@ fn typed_row(fields: &[&Field], form: &Pairs) -> Map<String, Value> {
     fields.iter().map(|f| (f.key.to_string(), match f.kind {
         Kind::Bool => json!(!get(form, f.key).is_empty()),
         Kind::Many(_) => json!(form.iter().filter(|p| p.0 == f.key).map(|p| p.1.as_str()).collect::<Vec<_>>().join(",")),
+        // Left empty: the one it had.
+        Kind::Secret if get(form, f.key).is_empty() => json!(get(form, &format!("{}-kept", f.key))),
         _ => json!(get(form, f.key)),
     })).collect()
 }
 
 fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
-    let row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
+    let mut row = Value::from(typed_row(&sec.fields.iter().collect::<Vec<_>>(), form));
+    for f in sec.fields.iter().filter(|f| matches!(f.kind, Kind::Secret)) {
+        if let Some(key) = row[f.key].as_str().filter(|s| !s.is_empty() && s.parse::<Secret>().is_err()) {
+            row[f.key] = json!(ipsec::seal(key)?);
+        }
+    }
     // The way the draft keeps it, or a second click would not find what the first one left.
     let row = clean_row(sec, &row, "").unwrap_or(row);
     let (n, seen) = (get(form, "row"), get(form, "seen"));
@@ -530,7 +579,11 @@ fn save_row(cx: &Ctx, sec: &Section, form: &Pairs) -> Result<Reply, String> {
         }
         let n = n.parse().unwrap_or(usize::MAX);
         match find(list, n, seen) {
-            Some(n) => list[n] = row,
+            Some(n) => {
+                let old = list[n]["name"].clone();
+                if old != row["name"] { free(draft, sec, &old)? }
+                draft[sec.key][n] = row;
+            }
             None if list.get(n) == Some(&row) => {}
             None => return Err("Questa riga è cambiata o sparita mentre scrivevi. Torna all'elenco e riaprila".to_string()),
         }
@@ -573,8 +626,11 @@ fn edit(cx: &Ctx, v: &View, sec: &Section, typed: Option<&Pairs>) -> Html {
             Some(r) => (which.into(), r.clone(), tag(r)),
             None => {
                 let mut r: Map<String, Value> = fields.iter().map(|f| (f.key.into(), if let Kind::Bool = f.kind { json!(f.default == "true") } else { json!(f.default) })).collect();
-                let iface = get(&cx.query, "iface");
-                if let Some(i) = r.get_mut("iface").filter(|_| !iface.is_empty()) { *i = json!(iface) }
+                // A link may fill in the form. Nothing is saved until somebody presses the button.
+                for f in fields.iter().filter(|f| !get(&cx.query, f.key).is_empty()) {
+                    let given = get(&cx.query, f.key);
+                    r.insert(f.key.into(), if let Kind::Bool = f.kind { json!(given == "true") } else { json!(given) });
+                }
                 ("new".into(), r.into(), String::new())
             }
         },
@@ -612,6 +668,12 @@ fn inputs(v: &View, fields: &[&Field], row: &Value) -> Html {
                         Kind::Lines => textarea id=(id) name=(f.key) rows="6" spellcheck="false" { (now) },
                         Kind::Num(a, b) | Kind::OptNum(a, b) => input type="number" id=(id) name=(f.key) value=(now) min=(a) max=(b);,
                         Kind::Port | Kind::OptPort => input type="number" id=(id) name=(f.key) value=(now) min="1" max="65535";,
+                        Kind::Secret => {
+                            // What was typed never comes back, not even with an error.
+                            @let kept = if now.parse::<Secret>().is_ok() { now } else { "" };
+                            input type="password" id=(id) name=(f.key) autocomplete="new-password" placeholder=[(!kept.is_empty()).then_some("Già scritta. Vuoto = resta questa")];
+                            input type="hidden" name={ (f.key) "-kept" } value=(kept);
+                        }
                         Kind::Clock => input type="time" id=(id) name=(f.key) value=(now);,
                         k => input id=(id) name=(f.key) value=(now) list=[matches!(k, Kind::Addr).then_some("addrs")] autocomplete="off" spellcheck="false";,
                     }
@@ -683,7 +745,7 @@ mod tests {
         let edited = cfg(json!({"rules": [{"name": "stampante", "src": "10.0.0.8"}, {"name": "b"}]}));
         assert!(changes(&old, &edited).into_string().contains("Cambia"));
         for (from, to, alarm) in [(json!({"chaos": 1}), json!({"chaos": 5}), true), (json!({"chaos": 5}), json!({"chaos": 0}), false), (json!({"ids": "ips"}), json!({"ids": "off"}), true),
-            (json!({}), json!({"ids": "ips"}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
+            (json!({}), json!({"wan2": {"on": true, "iface": "x"}}), true), (json!({}), json!({"wan2": {"back": 90}}), false), (json!({}), json!({"ipv6": {"on": true}}), true), (json!({"ipv6": {"on": true}}), json!({}), false), (json!({}), json!({"ids": "ips"}), false), (json!({}), json!({"offsite": {"user": "ada"}}), true), (json!({}), json!({"offsite": {"at": "05:00"}}), false), (json!({"four_eyes": true}), json!({}), true), (json!({"suricata": {"on": true, "mode": "ips"}}), json!({"suricata": {"on": true}}), true), (json!({}), json!({"suricata": {"on": true, "mode": "ips"}}), false),
             (json!({"rulesets": [{"url": "https://a.example/a.rules", "action": "drop"}]}), json!({"rulesets": []}), true), (json!({"rules": [{"action": "drop"}]}), json!({"rules": [{"action": "drop", "on": false}]}), true)] {
             assert_eq!(changes(&cfg(from), &cfg(to)).into_string().contains("Controlla bene"), alarm);
         }

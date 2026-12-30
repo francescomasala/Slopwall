@@ -32,8 +32,9 @@ fn field(f: &Field) -> Value {
         Kind::Ref(to, of) => format!("{}, oppure il nome di una riga di {}", named(of), to.join(" o ")),
         Kind::Num(min, max) => format!("Un numero da {min} a {max}"),
         Kind::OptNum(min, max) => format!("Un numero da {min} a {max}, o vuoto"),
-        Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost => "Può essere vuoto".into(),
+        Kind::OptIp | Kind::OptPort | Kind::OptMac | Kind::OptHost | Kind::OptRecipient | Kind::OptHttps | Kind::OptLogin | Kind::OptRoom | Kind::OptIface | Kind::OptIdent => "Può essere vuoto".into(),
         Kind::Clock => "HH:MM".into(),
+        Kind::Secret => "Un riferimento, non la chiave: lascia quello che c'è, o vuoto. La chiave la scrive una persona nella GUI".into(),
         _ => String::new(),
     };
     let text = [f.label, f.help, &format].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");

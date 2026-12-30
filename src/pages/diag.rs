@@ -44,10 +44,10 @@ fn again(cx: &Ctx, form: Html, done: Result<Html, String>) -> Reply {
 }
 
 /// Name and Linux interface of every network. Forms send the name, so a command only ever gets an interface from this list.
-fn ifaces(cx: &Ctx) -> Vec<(String, String)> {
+pub fn ifaces(cx: &Ctx) -> Vec<(String, String)> {
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
     let inside = cfg.inside(s).into_iter().map(|(name, dev, _)| (name, dev));
-    [("wan".to_string(), s.wan.to_string())].into_iter().chain(inside).chain([("mgmt".to_string(), s.mgmt.to_string())]).collect()
+    [("wan".to_string(), s.wan.to_string())].into_iter().chain(cfg.spare().map(|w| ("wan 2".to_string(), w.to_string()))).chain(inside).chain(cfg.tunnels()).chain([("mgmt".to_string(), s.mgmt.to_string())]).collect()
 }
 
 /// None: the routing table decides.
@@ -74,11 +74,11 @@ fn or<'a>(form: &'a Pairs, key: &str, default: &'a str) -> &'a str {
     if form.is_empty() { default } else { get(form, key) }
 }
 
-fn field(id: &str, label: &str, hint: &str, input: Html) -> Html {
+pub fn field(id: &str, label: &str, hint: &str, input: Html) -> Html {
     html! { div.field { label for=(id) { (label) } div { (input) @if !hint.is_empty() { p.hint { (hint) } } } } }
 }
 
-fn text(form: &Pairs, id: &str, label: &str, hint: &str) -> Html {
+pub fn text(form: &Pairs, id: &str, label: &str, hint: &str) -> Html {
     field(id, label, hint, html! { input id=(id) name=(id) value=(get(form, id)) maxlength="253" autocomplete="off" spellcheck="false"; })
 }
 
@@ -86,7 +86,7 @@ fn numeric(form: &Pairs, id: &str, label: &str, hint: &str, default: &str, min: 
     field(id, label, hint, html! { input type="number" id=(id) name=(id) value=(or(form, id, default)) min=(min) max=(max); })
 }
 
-fn choice(form: &Pairs, id: &str, label: &str, of: &[(&str, &str)]) -> Html {
+pub fn choice(form: &Pairs, id: &str, label: &str, of: &[(&str, &str)]) -> Html {
     field(id, label, "", html! { select id=(id) name=(id) { @for (value, text) in of { option value=(value) selected[*value == get(form, id)] { (text) } } } })
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests: throwaway network namespaces, real packets.
-# Needs root, cargo, nftables, iproute2, curl, netcat-openbsd.
+# Needs root, cargo, age, nftables, iproute2, curl, netcat-openbsd.
 # Usage: ./test.sh [part...]   The parts run side by side, one per core, each in its own namespaces.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,7 +18,8 @@ tmp=$(mktemp -d)
 f=sw$run-$part-f w=sw$run-$part-w l=sw$run-$part-l m=sw$run-$part-m # firewall, WAN, LAN, management
 cleanup() { for n in "$f" "$w" "$l" "$m"; do ip netns pids "$n" 2>/dev/null | xargs -r kill 2>/dev/null || true; ip netns del "$n" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
-for n in "$f" "$w" "$l" "$m"; do ip netns add "$n"; ip -n "$n" link set lo up; done
+# A new namespace takes these from the machine, and Docker turns forwarding on: the pretended Internet would send our answers back to us.
+for n in "$f" "$w" "$l" "$m"; do ip netns add "$n"; ip -n "$n" link set lo up; ip netns exec "$n" sysctl -qw net.ipv4.ip_forward=0; done
 net=1
 for n in w l m; do
   ip link add "f$n" netns "$f" type veth peer name e0 netns "${!n}"
@@ -48,6 +49,32 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got $2, want $3"; fi; }
 has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1: no '$3' in ${2:0:3000}"; fi; }
 hasnt() { if grep -qF -- "$3" <<<"$2"; then bad "$1: found '$3'"; else ok "$1"; fi; }
 rules() { ip netns exec "$f" nft list table inet slopwall; }
+# The kernel module, or the program that stands in for it.
+wireguard() {
+  mkdir "$tmp/bin"; real=$(command -v ip); export PATH=$tmp/bin:$PATH
+  if ip -n "$w" link add wgt type wireguard 2>/dev/null; then ip -n "$w" link del wgt; echo "note $part: kernel module"
+  else
+    echo "note $part: no kernel module, wireguard-go stands in for it"
+    printf '#!/bin/sh\ncase "$*" in "link add dev "*" type wireguard") exec wireguard-go "$4" >/dev/null 2>&1;; esac\nexec %s "$@"\n' "$real" > "$tmp/bin/ip"
+    chmod +x "$tmp/bin/ip"
+  fi
+}
+# An IPsec tunnel to look at: an interface without Ethernet that carries nothing. With "force" also where the kernel has the real one.
+xfrm() {
+  if [ "${1:-}" != force ] && ip -n "$w" link add xft type xfrm if_id 1 2>/dev/null; then ip -n "$w" link del xft; echo "note $part: kernel module for XFRM"; return; fi
+  echo "note $part: a TUN interface stands in for xfrm_interface"
+  mkdir "$tmp/xbin"; local real; hash -r; real=$(command -v ip); export PATH=$tmp/xbin:$PATH; touch "$tmp/xf"
+  cat > "$tmp/xbin/ip" <<SH
+#!/bin/bash
+case "\$*" in
+  "link add dev xf-"*) $real tuntap add dev "\$4" mode tun && echo "\$4 \${10}" >> "$tmp/xf" && exec $real link set dev "\$4" mtu "\$6" ;;
+  "route add "*" dev xf-"*) [ ! -e "$tmp/noroute" ] || exit 2; exec $real "\$@" ;;
+  "-j -d addr") $real -j -d addr | jq --rawfile xf "$tmp/xf" '(\$xf | split("\n") | map(split(" ") | select(length == 2) | {(.[0]): .[1]}) | add // {}) as \$id | map(if \$id[.ifname // ""] then .linkinfo = {info_kind: "xfrm", info_data: {if_id: (\$id[.ifname] | tonumber)}} else . end)' ;;
+  *) exec $real "\$@" ;;
+esac
+SH
+  chmod +x "$tmp/xbin/ip"
+}
 listen() { ip netns exec "$1" nc -lk "$2" >/dev/null & }
 
 R='{"on":true,"name":"x\" accept","action":"drop","src":"10.92.0.0/24","dst":"10.91.0.2","proto":"tcp","port":"443"}'

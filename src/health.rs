@@ -15,36 +15,50 @@ pub fn start() {
         history().sample();
         thread::sleep(Duration::from_secs(1));
     });
+    // On its own: nft can take long, and nobody may wait for it with the history locked.
+    thread::spawn(|| loop {
+        let counters = crate::nft::opened().into_iter().flat_map(|[tcp, udp]| [("new/tcp".into(), tcp), ("new/udp".into(), udp)]).collect();
+        history().calls(Reading { counters, ..Reading::default() });
+        thread::sleep(Duration::from_secs(5));
+    });
 }
 
 /// Call `sample` once a second. Then `series` gives the numbers for a chart.
 pub struct Health {
     start: Instant,
     live: Track,
+    calls: Track,
     day: Track,
 }
 
 #[derive(Clone, Copy)]
 pub enum Span {
-    /// 300 values, one a second, traffic only
+    /// 300 values, one a second: traffic, `cpu` and `memory`
     Live,
+    /// 60 values, one every five seconds: `new/tcp` and `new/udp`, connections opened per second
+    Calls,
     /// 1440 values, one a minute, everything
     Day,
 }
 
 impl Health {
     pub fn new() -> Self {
-        Health { start: Instant::now(), live: Track::new(1.0, 300), day: Track::new(60.0, 1440) }
+        Health { start: Instant::now(), live: Track::new(1.0, 300), calls: Track::new(5.0, 60), day: Track::new(60.0, 1440) }
     }
 
     pub fn sample(&mut self) {
         let now = self.start.elapsed().as_secs_f64();
         if self.live.due(now) {
-            self.live.record(now, traffic(&read("/proc/net/dev")));
+            self.live.record(now, pulse());
         }
         if self.day.due(now) {
             self.day.record(now, machine());
         }
+    }
+
+    fn calls(&mut self, reading: Reading) {
+        let now = self.start.elapsed().as_secs_f64();
+        self.calls.record(now, reading);
     }
 
     /// Oldest value first, always the full length of the span. A moment without a sample is NaN, a hole in the chart.
@@ -71,6 +85,7 @@ impl Health {
     fn track(&self, span: Span) -> &Track {
         match span {
             Span::Live => &self.live,
+            Span::Calls => &self.calls,
             Span::Day => &self.day,
         }
     }
@@ -161,16 +176,21 @@ fn traffic(text: &str) -> Reading {
     reading
 }
 
-fn machine() -> Reading {
+/// What is cheap enough for every second.
+fn pulse() -> Reading {
     let mut reading = traffic(&read("/proc/net/dev"));
     if let Some((busy, idle)) = processor(&read("/proc/stat")) {
         reading.counters.insert("cpu/busy".into(), busy);
         reading.counters.insert("cpu/idle".into(), idle);
     }
+    reading.values.extend(memory(&read("/proc/meminfo")).map(|(used, whole)| ("memory".into(), used / whole * 100.0)));
+    reading
+}
+
+fn machine() -> Reading {
+    let mut reading = pulse();
     let values = &mut reading.values;
-    for (name, room) in [("memory", memory(&read("/proc/meminfo"))), ("disk", disk())] {
-        values.extend(room.map(|(used, whole)| (name.into(), used / whole * 100.0)));
-    }
+    values.extend(disk().map(|(used, whole)| ("disk".into(), used / whole * 100.0)));
     values.extend(number(&read("/proc/sys/net/netfilter/nf_conntrack_count")).map(|v| ("states".into(), v)));
     for (minutes, text) in [1, 5, 15].iter().zip(read("/proc/loadavg").split_whitespace()) {
         values.extend(number(text).map(|v| (format!("load/{minutes}"), v)));

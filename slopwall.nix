@@ -10,6 +10,7 @@ let
   dnsConf = "/var/lib/slopwall/dnsmasq.conf"; # written by the daemon
   dnsDir = "/var/lib/slopwall-dns";
   suricataDir = "/var/lib/slopwall/suricata"; # written by the daemon, only run/ in it by Suricata
+  ipsecDir = "/var/lib/slopwall/ipsec"; # written by the daemon
   run = mode: "${lib.getExe slopwall} ${mode} ${settings}";
   # In place of the rules when `slopwall load` itself dies at boot: SSH from MGMT and nothing else.
   closed = pkgs.writeText "closed.nft" ''
@@ -46,7 +47,7 @@ let
   common = {
     # What the pages call by bare name.
     path = with pkgs; [
-      nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata
+      age nftables iproute2 conntrack-tools wireguard-tools dnsmasq dnsutils iputils traceroute tcpdump util-linux suricata strongswan
       config.systemd.package config.services.openssh.package config.nix.package
     ];
     serviceConfig = hardening // {
@@ -61,6 +62,16 @@ in
   options.services.slopwall = {
     enable = lib.mkEnableOption "slopwall firewall";
     wan = ifname "Internet interface (DHCP).";
+    wan2 = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}");
+      default = null;
+      description = "Second Internet interface (DHCP), used when the first one does not answer. Once a config is confirmed in the GUI, it is switched on there: Interfacce: WAN di riserva.";
+    };
+    ipv6 = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Ask the provider for IPv6 on the first WAN: an address and a prefix for the inside networks (DHCPv6-PD). Once a config is confirmed in the GUI, it is switched on there: Interfacce: IPv6.";
+    };
     lan = ifname "LAN interface.";
     mgmt = ifname "Management interface: the only one that accepts SSH.";
     lanAddress = str "LAN address, e.g. 192.168.10.1/24.";
@@ -87,8 +98,8 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = lib.allUnique [ cfg.wan cfg.lan cfg.mgmt ];
-        message = "slopwall: wan, lan and mgmt must be three different interfaces";
+        assertion = lib.allUnique ([ cfg.wan cfg.lan cfg.mgmt ] ++ lib.optional (cfg.wan2 != null) cfg.wan2);
+        message = "slopwall: wan, wan2, lan and mgmt must be different interfaces";
       }
       {
         assertion = !config.networking.networkmanager.enable;
@@ -103,20 +114,29 @@ in
     services.slopwall.initial = {
       dhcp = lib.mkDefault [ { iface = "lan"; inherit (cfg.dhcpRange) from to; } ];
       dns.upstream = lib.mkDefault cfg.dnsServers;
-    };
+    } // lib.optionalAttrs (cfg.wan2 != null) { wan2 = { on = lib.mkDefault true; iface = lib.mkDefault cfg.wan2; }; }
+      // lib.optionalAttrs cfg.ipv6 { ipv6.on = lib.mkDefault true; };
 
     environment.systemPackages = [ slopwall ]; # for: ssh admin@host slopwall mcp
 
     # The service cannot load modules itself, and some are only asked for by rtnetlink.
-    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" "nfnetlink_queue" "nft_queue" ];
+    boot.kernelModules = [ "wireguard" "8021q" "sch_htb" "sch_fq_codel" "sch_ingress" "cls_fw" "cls_matchall" "ifb" "act_mirred" "nfnetlink_log" "nfnetlink_queue" "nft_queue" "xfrm_user" "xfrm_interface" "esp4" ];
 
     networking.firewall.enable = false; # slopwall replaces it
     networking.useNetworkd = true;
     networking.useDHCP = false;
     systemd.network.networks = {
-      "10-wan" = { matchConfig.Name = cfg.wan; networkConfig.DHCP = "ipv4"; };
+      "10-wan" = { matchConfig.Name = cfg.wan; networkConfig.DHCP = "ipv4"; } // lib.optionalAttrs cfg.ipv6 {
+        # Said out loud, because a machine that forwards does not listen to routers by itself. Many providers do not say that they have DHCPv6.
+        networkConfig = { DHCP = "yes"; IPv6AcceptRA = true; };
+        ipv6AcceptRAConfig.DHCPv6Client = "always";
+        dhcpV6Config.PrefixDelegationHint = "::/56"; # slopwall gives it to the inside networks
+      };
       "10-lan" = { matchConfig.Name = cfg.lan; address = [ cfg.lanAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
       "10-mgmt" = { matchConfig.Name = cfg.mgmt; address = [ cfg.mgmtAddress ]; networkConfig.ConfigureWithoutCarrier = true; };
+    } // lib.optionalAttrs (cfg.wan2 != null) {
+      # The metric keeps its default route behind the one of the first WAN (1024). slopwall decides when to use it.
+      "10-wan2" = { matchConfig.Name = cfg.wan2; networkConfig.DHCP = "ipv4"; dhcpV4Config.RouteMetric = 2048; };
     };
     # The routes and rules that slopwall adds are not networkd's to remove.
     systemd.network.config.networkConfig = { ManageForeignRoutes = false; ManageForeignRoutingPolicyRules = false; };
@@ -185,6 +205,34 @@ in
         ReadWritePaths = [ dnsDir ];
         CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID";
         RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_UNIX";
+        MemoryDenyWriteExecute = true;
+      };
+    };
+
+    # No wantedBy: the daemon starts it when there is a tunnel, after a reboot too.
+    systemd.services.slopwall-ipsec = {
+      description = "slopwall IPsec";
+      after = [ "slopwall-load.service" ];
+      unitConfig.ConditionPathExists = "${ipsecDir}/swanctl.conf";
+      environment.STRONGSWAN_CONF = "${ipsecDir}/strongswan.conf";
+      serviceConfig = sandbox // {
+        Type = "notify";
+        ExecStart = "${pkgs.strongswan}/bin/charon-systemd";
+        ExecStartPost = "${pkgs.strongswan}/bin/swanctl --load-all --noprompt --file ${ipsecDir}/swanctl.conf --uri unix:///run/slopwall-ipsec/charon.vici";
+        Restart = "on-failure";
+        RestartSec = 3;
+        TimeoutStartSec = 15; # the daemon waits for it
+        TimeoutStopSec = 5;
+        RuntimeDirectory = "slopwall-ipsec";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+        # Root, but with three capabilities, and it sees its config and nothing else of slopwall. The empty /run hides the GUI,
+        # D-Bus and systemd, which would obey root. What it gets back: readiness and log.
+        TemporaryFileSystem = sandbox.TemporaryFileSystem ++ [ "/run:ro" "/var/lib:ro" ];
+        BindReadOnlyPaths = [ ipsecDir "/run/systemd/notify" "/run/systemd/journal" ];
+        BindPaths = [ "/run/slopwall-ipsec" ];
+        CapabilityBoundingSet = "CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW";
+        RestrictAddressFamilies = "AF_INET AF_INET6 AF_NETLINK AF_UNIX";
         MemoryDenyWriteExecute = true;
       };
     };

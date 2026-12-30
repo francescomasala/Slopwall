@@ -1,5 +1,5 @@
 //! Evidence for some controls of ISO/IEC 27001:2022, Annex A. It checks this machine now, not the organisation, and it certifies nothing.
-use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, pages::history::{COPIED, day}, rulesets, suricata, sys};
+use crate::{audit, chain, config::{Action, Ids, OnMatch, Ports, Proto}, engine::state_dir, gui::{Ctx, Pairs, Reply, ago, get, table}, nft, offsite, pages::history::{COPIED, day}, rulesets, suricata, sys};
 use maud::{Html, html};
 use std::{fs, net::TcpStream, path::Path, sync::mpsc, thread, time::Duration};
 
@@ -91,6 +91,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         let mut open: Vec<String> = c.forwards.iter().filter(|f| f.on).map(|f| format!("porta {}", what(&f.port))).collect();
         open.extend(rules.iter().map(|r| format!("regola WAN, porte {}", what(&r.port))));
         open.extend(c.wg.iter().filter(|w| w.on).map(|w| format!("WireGuard {}", w.port)));
+        open.extend(c.ipsec.iter().filter(|t| t.on).map(|t| format!("IPsec da {}", t.peer)));
         let risky = [23, 445, 3389, 5900].into_iter().find(|&p| c.forwards.iter().any(|f| f.on && f.port.has(p)) || rules.iter().any(|r| r.port.has(p)));
         match (risky, open.len()) {
             (Some(p), _) => bad(format!("La porta {p} è aperta da Internet: per l'accesso remoto usate la VPN.")),
@@ -107,8 +108,9 @@ fn checks(cx: &Ctx) -> Vec<Check> {
             if who.starts_with("slopwall") && f[0] == "tcp" { return bad("La GUI risponde su una porta TCP, e non ha un login.") }
             let known = match (f[0], port) {
                 ("tcp", "22") => who == "sshd" || who == "systemd",
-                (_, "53") | ("udp", "67") => who == "dnsmasq",
+                (_, "53") | ("udp", "67" | "547") => who == "dnsmasq",
                 ("udp", "68" | "546") => ["dhcpcd", "systemd-network", "dhclient", "NetworkManager"].contains(&who),
+                ("udp", "500" | "4500") if !c.tunnels().is_empty() => who == "charon-systemd",
                 ("udp", p) => c.wg.iter().any(|w| w.on && w.port.to_string() == p),
                 _ => false,
             };
@@ -218,13 +220,13 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         n @ 2..=5 => good(format!("{n} amministratori: {}. Controllate che debbano esserlo tutti ancora.", a.join(", "))),
         n => warn(format!("{n} amministratori: sono tanti, rivedete l'elenco ({}).", a.join(", "))),
     }));
-    check("5.18", "Peer VPN fermi", if !c.peers.iter().any(|p| p.on) { good("Nessun peer VPN.") } else {
+    check("5.18", "Peer WireGuard fermi", if !c.peers.iter().any(|p| p.on) { good("Nessun peer WireGuard.") } else {
         ask(&["wg", "show", "all", "latest-handshakes"]).and_then(|t| {
             let old: Vec<_> = t.lines().filter_map(|l| { let f: Vec<_> = l.split_whitespace().collect(); (now.saturating_sub(f.get(2)?.parse().ok()?) > 90 * DAY).then(|| f[1].to_string()) }).map(|key| {
                 c.json["peers"].as_array().into_iter().flatten().find(|p| p["key"] == key).and_then(|p| p["name"].as_str()).filter(|n| !n.is_empty()).map_or(key.clone(), String::from)
             }).collect();
-            if t.is_empty() { warn("Nella configurazione ci sono peer VPN, ma WireGuard non ne ha nessuno.") }
-            else if old.is_empty() { good("Tutti i peer VPN si sono collegati negli ultimi 90 giorni.") }
+            if t.is_empty() { warn("Nella configurazione ci sono dei peer, ma WireGuard non ne ha nessuno.") }
+            else if old.is_empty() { good("Tutti i peer WireGuard si sono collegati negli ultimi 90 giorni.") }
             else { warn(format!("Peer che non si collegano da 90 giorni, o dall'ultimo avvio: {}. Se non servono più, toglieteli.", old.join(", "))) }
         })
     });
@@ -250,12 +252,19 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         (_, Some(sha), _) if confirms.last().is_some_and(|l| l.1 == sha) => warn("L'ultimo blocco non è ancora scritto: riprovate tra poco."),
         _ => bad("La configurazione salvata non è l'ultima confermata: è cambiata fuori da slopwall."),
     });
-    check("8.13", "Copia della configurazione", match (lines.iter().rfind(|l| l.what == COPIED), confirms.last()) {
+    let sent = offsite::last();
+    let went = sent.good.map_or("mai".to_string(), |t| format!("{} fa", ago(now.saturating_sub(t))));
+    check("8.13", "Copia della configurazione", if v.active.offsite.recipient.is_some() && v.active.offsite.url.is_some() { match (offsite::missing(&v.active), &sent.error, sent.good) {
+        (Some(why), ..) => bad(format!("La copia esterna è impostata ma non parte. {why}.")),
+        (_, Some(why), _) => bad(format!("L'ultima copia esterna non è partita: {}. Ultima riuscita: {went}.", why.trim_end_matches('.'))),
+        (_, _, Some(t)) if sent.sha == audit::sha256(v.active.text().as_bytes()) && t + 2 * DAY > now => good(format!("Copia cifrata caricata su un altro server {went}, dopo l'ultima modifica. Provate anche a ripristinarla.")),
+        _ => warn(format!("La copia esterna di questa configurazione non è ancora partita. Ultima riuscita: {went}.")),
+    } } else { match (lines.iter().rfind(|l| l.what == COPIED), confirms.last()) {
         (None, _) => bad("Nessuna copia è mai stata scaricata."),
         (Some(l), Some(last)) if last.0.time > l.time => warn("La configurazione è cambiata dopo l'ultima copia."),
         (Some(l), _) if l.time + 30 * DAY < now => warn(format!("L'ultima copia è di {} fa.", ago(now - l.time))),
         (Some(l), _) => good(format!("Ultima copia scaricata {} fa, dopo l'ultima modifica. Provate anche a ripristinarla.", ago(now.saturating_sub(l.time)))),
-    });
+    } });
     check("8.8", "Aggiornamenti", updated(nixos).and_then(|(when, reboot)| match now.saturating_sub(when) / DAY {
         days if days > 90 => bad(format!("Nessun aggiornamento da {days} giorni.")),
         _ if reboot => warn("Il nuovo kernel è installato ma non in uso: serve un riavvio."),
@@ -322,6 +331,7 @@ const YOURS: &[&str] = &[
     "Tenere le copie altrove e provare davvero un ripristino.",
     "Malware sui dispositivi, fuga di dati, ridondanza: slopwall non li copre. Suricata riconosce solo traffico già noto e non cifrato.",
     "Se usate l'agente AI: configurazione e nomi dei dispositivi vanno a un fornitore esterno, valutatelo.",
+    "Se usate le notifiche: chi gestisce quel server legge nomi utente e indirizzi bannati.",
     "L'hardware: una macchina fuori dal supporto del produttore è un rischio da scrivere nella vostra analisi.",
 ];
 

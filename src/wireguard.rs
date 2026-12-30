@@ -52,7 +52,7 @@ pub fn dump() -> Result<Vec<Vec<String>>, String> {
     Ok(wg(&["show", "all", "dump"], "")?.lines().map(|l| l.split('\t').map(String::from).collect()).collect())
 }
 
-fn peers<'a>(cfg: &'a Config, w: &'a Wg) -> impl Iterator<Item = &'a Peer> {
+pub fn peers<'a>(cfg: &'a Config, w: &'a Wg) -> impl Iterator<Item = &'a Peer> {
     cfg.peers.iter().filter(|p| p.on && p.wg == w.name)
 }
 

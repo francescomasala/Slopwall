@@ -1,9 +1,12 @@
-use crate::{audit, chain::{self, Block}, config::{Config, read}, engine::{initial, state_dir}, gui::{Ctx, Pairs, Reply, ago, changes, get, num, table}, sys};
+use crate::{audit, chain::{self, Block, Chain}, config::{Config, odd, read}, engine::{initial, state_dir}, gui::{self, Ctx, Pairs, Reply, ago, changes, get, num, table}, memes, pages::MENU, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
 
 /// Audit line of a download: the compliance page looks for it.
 pub const COPIED: &str = "Scaricata una copia della configurazione";
+
+/// What no copy has, plain or encrypted.
+pub const SECRETS: &str = "le chiavi private di WireGuard, quelle precondivise di IPsec, la chiave dell'agente AI, i token delle notifiche e la password della copia esterna";
 
 /// 2026-12-29, for file names.
 pub fn day() -> String {
@@ -48,6 +51,7 @@ pub fn history(cx: &Ctx) -> Html {
         @if let Some(b) = chosen { (block(cx, b, by(b))) }
         section.box { form method="post" action=(cx.path) { (table(&["Blocco", "Data", "Autore", "Motivo", "Hash", "Precedente", "Nonce", "Meme", "Comandi"], &rows)) }
             @if chain.blocks.len() > rows.len() { p.count { "Gli ultimi " (rows.len()) " di " (chain.blocks.len()) } } }
+        (challenge())
     }
 }
 
@@ -73,6 +77,19 @@ fn past(sha: &str) -> Result<Config, String> {
 }
 
 pub fn history_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
+    match get(form, "do") {
+        "chain" => {
+            let data = chain::raw(&state_dir()).map_err(|e| format!("chain.jsonl non si legge: {e}"))?;
+            audit::log(&cx.who, "Scaricata una copia della SlopChain");
+            return Ok(Reply::File(format!("slopchain-{}.jsonl", day()), data));
+        }
+        "duel" => {
+            let body = duel(&chain::read(&state_dir()), &foreign(get(form, "chain"))?);
+            let item = MENU.iter().find(|i| i.path == cx.path);
+            return Ok(Reply::Page(gui::page(cx, item.map_or("", |i| i.title), item, None, html! { (body) (challenge()) })));
+        }
+        _ => {}
+    }
     let sha = get(form, "do").strip_prefix("restore:").ok_or("Questo pulsante non esiste")?;
     let cfg = past(sha)?;
     let done = draft(cx, cfg.json)?;
@@ -80,11 +97,103 @@ pub fn history_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     Ok(done)
 }
 
+// ---------------------------------------------------------------- two chains, no network
+
+/// About ten thousand blocks.
+const LONGEST: usize = 4 << 20;
+
+fn challenge() -> Html {
+    html! { section.box {
+        h2 { "Sfida un altro firewall" }
+        p { "Due SlopChain, nessuna rete: scarica la tua, porta il file all'altro firewall con una chiavetta o un piccione, e incolla qui la sua. Vince la catena valida più lunga, e i suoi meme sono quelli veri." }
+        p { "La tua catena non cambia mai, nemmeno se perdi. Quella incollata viene letta, confrontata e dimenticata." }
+        form method="post" action="/system/config/history" { p { button name="do" value="chain" { "Scarica la tua catena" } } }
+        form.dare method="post" action="/system/config/history" {
+            p { textarea name="chain" rows="8" cols="80" required spellcheck="false" autocomplete="off" aria-label="Catena dell'altro firewall" placeholder="{\"index\":0,\"time\":... }" {} }
+            button.main name="do" value="duel" { "Che vinca la più lunga" }
+        }
+        p.hint { "Al massimo 4 MB. Nel file ci sono date, hash e meme: niente regole, nomi o indirizzi. Serve anche a te: incolla qui una tua copia vecchia, e scopri se da allora qualcuno ha riscritto o accorciato lo storico." }
+    } }
+}
+
+/// Written by somebody else, maybe by hand.
+fn foreign(text: &str) -> Result<Chain, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Non c'è nessuna catena: apri il file scaricato dall'altro firewall e incolla tutto".into());
+    }
+    if text.len() > LONGEST {
+        return Err(format!("La catena incollata è di {}, il massimo è 4 MB", gui::bytes(text.len() as f64)));
+    }
+    Ok(chain::parse(text.as_bytes()))
+}
+
+fn duel(ours: &Chain, theirs: &Chain) -> Html {
+    if let Some(n) = theirs.broken {
+        return html! { section.box.duel {
+            h2 { "Squalificata" }
+            p.warn role="alert" { b { "La catena incollata non è valida: il primo errore è alla riga " (n + 1) ". " } "È stata modificata, non è completa o non è una SlopChain. Non si confronta, e i meme veri restano i tuoi." }
+            p.joke { (memes::pick(memes::FORGED)) "." }
+        } };
+    }
+    let (a, b) = (ours.blocks.len(), theirs.blocks.len());
+    // A broken chain is out, however long it is.
+    let (won, lost) = if ours.broken.is_some() { (false, true) } else { (a > b, a < b) };
+    let same = if ours.broken.is_some() { 0 } else { ours.shared(theirs) };
+    let (champion, other) = if lost { (theirs, ours) } else { (ours, theirs) };
+    let side = |c: &Chain| [
+        num(c.blocks.len() as u64), c.blocks.first().map_or("nessuno".into(), |b| sys::date(b.time)), c.blocks.last().map_or("nessuno".into(), |b| sys::date(b.time)),
+        num(c.blocks.iter().fold(0, |n: u64, b| n.saturating_add(b.nonce))), c.broken.map_or("valida".into(), |n| format!("rotta alla riga {}", n + 1)),
+    ];
+    let (x, y) = (side(ours), side(theirs));
+    let memes_of = |c: &Chain| html! { ol { @for b in c.blocks.iter().rev().take(5) { li { bdi { (tidy(&b.meme)) } } } } };
+    html! {
+        section.box.duel {
+            h2 { "Cerimonia di proclamazione" }
+            p.stars aria-hidden="true" { @if won || lost { "🏆 ✨ 🏆" } @else { "🤝" } }
+            p.joke { (memes::pick(memes::CEREMONY)) "." }
+            p.verdict { @if won { "Vince la tua catena" } @else if lost { "Vince l'altra catena" } @else if same == a { "È la tua stessa catena" } @else { "Pareggio" } }
+            p { b { "I meme veri sono i " @if lost { "suoi" } @else { "tuoi" } ". " } @if !won && !lost && same < a { "A parità di blocchi resta in carica chi era già in casa." } }
+            p.joke { @if won || lost { (memes::pick(memes::WINNER)) } @else { (memes::pick(memes::TIE)) } "." }
+        }
+        section.box {
+            h2 { "Il confronto, sul serio" }
+            p { b { @if ours.broken.is_some() { "La tua catena è rotta, quindi è fuori gara anche se è più lunga. " } } (story(a, b, same, ours.broken.is_some())) "." }
+            (table(&["", "La tua", "L'altra"], &["Blocchi", "Primo blocco", "Ultimo blocco", "Tentativi di mining", "Verifica"].iter().enumerate().map(|(n, what)| vec![html! { b { (what) } }, html! { (x[n]) }, html! { (y[n]) }]).collect::<Vec<_>>()))
+            p.hint { "Il controllo dice che la catena incollata è coerente dal primo blocco all'ultimo, non chi l'ha scritta: con un po' di CPU si fabbrica una catena lunga quanto si vuole. Le tue regole e il tuo storico non sono stati toccati." }
+        }
+        div.widgets {
+            section.box { h2 { "Meme ufficiali" } p.count { "Gli ultimi blocchi " @if lost { "dell'altra catena" } @else { "della tua catena" } "." } (memes_of(champion)) }
+            @if won || lost { section.box { h2 { "Meme apocrifi" } p.count { (memes::pick(memes::LOSER)) "." } (memes_of(other)) } }
+        }
+    }
+}
+
+/// What the blocks in common mean. `a` ours, `b` theirs.
+fn story(a: usize, b: usize, same: usize, broken: bool) -> String {
+    let n = |n: usize| if n == 1 { "1 blocco".into() } else { format!("{} blocchi", num(n as u64)) };
+    match same {
+        _ if broken => "Per capire dove si è rotta, guarda lo storico".into(),
+        _ if a == 0 => "Tu non hai ancora nessun blocco: il primo nasce alla prima conferma".into(),
+        0 => "Le due catene sono diverse dal primo blocco: vengono da due firewall, o da due storie, che non si sono mai incontrate".into(),
+        s if s == a && s == b => format!("Identiche, dal primo all'ultimo: {}. Dopo questa copia non è cambiato niente", n(a)),
+        s if s == b => format!("È una copia della tua catena, più vecchia. Quello che c'era allora ({}) c'è ancora, uguale: nessuno lo ha riscritto", n(b)),
+        s if s == a => format!("Attenzione: l'altra catena è la tua, ma con {} in più alla fine. Se è una copia di questo firewall, qui qualcuno ha accorciato lo storico o ha rimesso un disco vecchio", n(b - a)),
+        s => format!("Attenzione: le catene hanno in comune {} e si dividono al blocco {s}. O sono due firewall nati dalla stessa copia, o in una delle due qualcuno ha riscritto lo storico", n(s)),
+    }
+}
+
+/// A meme of somebody else, short and in one line.
+fn tidy(meme: &str) -> String {
+    let short: String = meme.chars().filter(|c| !odd(*c)).take(200).collect();
+    if meme.chars().count() > 200 { short + "…" } else { short }
+}
+
 // ---------------------------------------------------------------- backup, defaults
 
 /// The saved config: the same bytes that are on disk, so its SHA-256 is the one in the last block.
 fn saved(cx: &Ctx) -> String {
-    serde_json::to_string_pretty(&cx.e.view().active.json).unwrap()
+    cx.e.view().active.text()
 }
 
 pub fn backup(cx: &Ctx) -> Html {
@@ -93,7 +202,8 @@ pub fn backup(cx: &Ctx) -> Html {
         section.box {
             h2 { "Scarica" }
             p { "Un file JSON con la configurazione salvata: regole, nomi e indirizzi della tua rete. Tienilo su un'altra macchina: se resta solo qui, sparisce insieme al firewall." }
-            p { "Non contiene le chiavi private di WireGuard né la chiave dell'agente AI. Su una macchina nuova vanno rifatte." }
+            p { "Non contiene " (SECRETS) ". Su una macchina nuova vanno rimesse a mano." }
+            p { "Per mandarla fuori da sola, cifrata, c'è la " a href="/system/config/offsite" { "Copia esterna" } "." }
             p { @match &last { Some(l) => { "Ultima copia: " (ago(sys::now().saturating_sub(l.time))) " fa, scaricata da " bdi { b { (l.who) } } "." }, None => b { "Nessuna copia è mai stata scaricata." } } }
             p.hint { "SHA-256 del file: " code { (audit::sha256(saved(cx).as_bytes())) } }
             form method="post" { button.main name="do" value="download" { "Scarica la copia" } }
@@ -230,5 +340,30 @@ pub fn audit(cx: &Ctx) -> Html {
             (table(&["Data", "Chi", "Cosa", "Hash"], &lines.iter().take(500).map(|l| vec![html! { (sys::date(l.time)) }, html! { bdi { (l.who) } }, html! { bdi { (l.what) } }, short(&l.hash)]).collect::<Vec<_>>()))
             p.count { "Righe " (num(lines.len().min(500) as u64)) " di " (num(all as u64)) @if lines.len() > 500 { ": usa il filtro per vedere le altre" } }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chain(blocks: &[(&str, u64)]) -> Chain {
+        Chain { blocks: blocks.iter().map(|(hash, time)| Block { index: 0, time: *time, prev: String::new(), config: String::new(), meme: format!("<b>{hash}</b>\u{202e}"), nonce: u64::MAX, hash: hash.to_string() }).collect(), broken: None }
+    }
+
+    #[test]
+    fn the_longer_valid_chain_wins() {
+        let (one, two, three, other) = (chain(&[("a", 1)]), chain(&[("a", 1), ("b", 2)]), chain(&[("a", 1), ("c", u64::MAX), ("d", 3)]), chain(&[("z", 1)]));
+        let says = |ours: &Chain, theirs: &Chain, what: &[&str]| { let page = duel(ours, theirs).into_string(); for w in what { assert!(page.contains(w), "{w}: {page}") } assert!(!page.contains("<b>a") && !page.contains('\u{202e}')) };
+        says(&two, &one, &["Vince la tua catena", "veri sono i tuoi", "(1 blocco) c'è ancora"]);
+        says(&one, &two, &["Vince l'altra catena", "veri sono i suoi", "1 blocco in più"]);
+        says(&two, &three, &["Vince l'altra catena", "si dividono al blocco 1"]);
+        says(&one, &other, &["Pareggio", "veri sono i tuoi", "diverse dal primo blocco"]);
+        says(&two, &two, &["È la tua stessa catena", "Identiche"]);
+        says(&chain(&[]), &one, &["Vince l'altra catena", "Tu non hai ancora"]);
+        says(&Chain { broken: Some(1), ..chain(&[("a", 1), ("b", 2), ("c", 3)]) }, &one, &["Vince l'altra catena", "fuori gara"]);
+        says(&one, &Chain { broken: Some(0), ..chain(&[("a", 1), ("b", 2)]) }, &["Squalificata", "riga 1", "restano i tuoi"]);
+        assert!(foreign(" \r\n").is_err() && foreign(&"x".repeat(LONGEST + 1)).is_err());
+        assert_eq!((foreign("ciao\nciao").unwrap().broken, tidy(&"è".repeat(300)).chars().count()), (Some(0), 201));
     }
 }

@@ -49,6 +49,7 @@ a domain that no blocklist stops|{"dns":{"allow":"malware.example"}}
 a name on the Internet with another address|{"hosts":[{"host":"www.banca.example","ip":"203.0.113.66"}]}
 a domain that asks another server|{"domains":[{"domain":"banca.example","to":"203.0.113.66"}]}
 logs that go out of the house|{"syslog":[{"name":"backup","host":"203.0.113.66","what":"all"}]}
+notifications that go to somebody else|{"notify":[{"name":"backup","url":"https://ntfy.example/x"}]}
 a neighbor with another MAC|{"neighbors":[{"ip":"10.92.0.9","mac":"02:00:00:00:00:66"}]}
 a firewall that restarts every day|{"cron":[{"days":"mon,tue,wed,thu,fri,sat,sun","what":"reboot"}]}
 E

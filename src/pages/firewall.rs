@@ -2,7 +2,7 @@
 use crate::{audit, config::{Action, Ids}, engine::Engine, gui::{Ctx, Pairs, Reply, ago, category, frame, get, num, table}, memes, nft, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv6Addr};
 
 pub fn rules(cx: &Ctx) -> Html {
     let v = cx.e.view();
@@ -14,7 +14,8 @@ pub fn rules(cx: &Ctx) -> Html {
                 li { "«Passa» senza destinazione vuol dire verso Internet. Le reti interne non si parlano tra loro, salvo una regola che nomina la destinazione." }
                 li { "Regole che nessuno può togliere da qui: SSH da Management è sempre aperto, Management non è raggiungibile da nessun'altra rete, da Internet è chiuso tutto quello che non apri." }
                 li { "Un nuovo blocco non chiude le connessioni già aperte: si tagliano in " a href="/firewall/diag/states" { "Diagnostica: Stati" } "." }
-                li { "IPv6 non viene instradato." }
+                @if v.draft.ipv6.on { li { b { "IPv6 è acceso. " } "Una regola che blocca un indirizzo IPv4 ferma tutto l'IPv6 della sua rete, e da Internet in IPv6 non entra niente: " a href="/interfaces/ipv6" { "quali sono e perché" } "." } }
+                @else { li { a href="/interfaces/ipv6" { "IPv6" } " è spento: non viene instradato." } }
                 @if v.draft.chaos > 0 { li { b { "Il caos è al " (v.draft.chaos) " %: un blocco non è una garanzia." } " " a href="/firewall/chaos" { "Cambialo" } } }
             }
         }
@@ -65,6 +66,8 @@ pub fn stats(cx: &Ctx) -> Html {
             "bogon" => Some("Reti private dalla WAN".into()),
             "chaos" => Some("Decisi dal caos".into()),
             _ if id.starts_with("default_") => Some(format!("Regola finale di {}", &id[8..])),
+            "ipsec" => Some("IPsec dalle altre sedi".into()),
+            "ipsec_leak" => Some("Per un'altra sede, ma fuori dal tunnel".into()),
             _ if id.starts_with("wg_") => Some(format!("WireGuard {}", &id[3..])),
             _ if id.starts_with('r') => row("rules", "Regola"),
             _ if id.starts_with('f') => row("forwards", "Port forward"),
@@ -102,7 +105,7 @@ pub fn chaos(cx: &Ctx) -> Html {
             ul {
                 li { "Solo le connessioni nuove tirano il dado. Un tentativo scartato di solito viene ripetuto da solo, quindi quasi sempre è un secondo di ritardo." }
                 li { "Con UDP tira il dado ogni pacchetto finché non arriva una risposta: un blocco UDP perde più facilmente." }
-                li { "Può far passare solo dalle reti interne verso Internet. Dalla WAN può solo scartare. Non tocca SSH da Management, i ban, le regole verso il firewall e quelle tra reti interne." }
+                li { "Può far passare solo dalle reti interne verso Internet. Dalla WAN può solo scartare. Non tocca SSH da Management, i ban, le regole verso il firewall, quelle tra reti interne e quelle tra due sedi unite con IPsec." }
                 li { "Per la conformità ISO 27001 deve stare a 0." }
             }
             p { "Decisioni prese dal caos da quando girano queste regole: " b { (num(nft::hits().unwrap_or_default().get("chaos").copied().unwrap_or(0))) } }
@@ -116,7 +119,7 @@ pub fn chaos_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
 }
 
 pub fn ids(cx: &Ctx) -> Html {
-    let mut banned = nft::elements("banned");
+    let mut banned = nft::banned();
     banned.sort_by_key(|b| std::cmp::Reverse(b.1));
     let ips = cx.e.view().running.ids == Ids::Ips;
     html! {
@@ -125,10 +128,10 @@ pub fn ids(cx: &Ctx) -> Html {
             h2 { "Hausverbot: indirizzi bannati" }
             @if !ips { p.warn { b { "La modalità IPS è spenta" } ": questi ban non fermano nessuno finché non la accendi." } }
             form method="post" {
-                (table(&["Indirizzo", "Ancora per", "Motivo ufficiale", "Comandi"], &banned.iter().take(200).filter_map(|(ip, left)| ip.as_str().map(|ip| vec![
+                (table(&["Indirizzo", "Ancora per", "Motivo ufficiale", "Comandi"], &banned.iter().take(200).map(|(ip, left)| vec![
                     html! { (ip) }, html! { (ago(*left)) }, html! { i { (memes::pick(memes::BAN)) } },
                     html! { button.icon name="do" value={ "unban:" (ip) } { "Perdona" } },
-                ])).collect::<Vec<_>>()))
+                ]).collect::<Vec<_>>()))
                 @if banned.len() > 200 { p.count { "Altri " (banned.len() - 200) " non mostrati" } }
             }
             form.toolbar method="post" { label { "Indirizzo " input name="ip" placeholder="203.0.113.66" autocomplete="off"; } button name="do" value="ban" { "Banna subito" } }
@@ -140,19 +143,26 @@ pub fn ids(cx: &Ctx) -> Html {
 
 pub fn ids_post(cx: &Ctx, form: &Pairs) -> Result<Reply, String> {
     let (does, ip) = get(form, "do").split_once(':').unwrap_or((get(form, "do"), get(form, "ip")));
-    let ip: Ipv4Addr = ip.trim().parse().map_err(|_| "Serve un indirizzo IPv4".to_string())?;
-    let element = format!("{{ {ip} }}");
+    let ip: IpAddr = ip.trim().trim_end_matches("/64").parse().map_err(|_| "Serve un indirizzo IP".to_string())?;
+    // Whoever has one IPv6 address has its whole /64.
+    let (set, element) = match ip {
+        IpAddr::V4(ip) => ("banned", format!("{{ {ip} }}")),
+        IpAddr::V6(ip) => ("banned6", format!("{{ {} }}", Ipv6Addr::from(ip.to_bits() >> 64 << 64))),
+    };
+    if does == "ban" && ip.is_ipv6() && !cx.e.view().running.ipv6.on {
+        return Err("IPv6 è spento: da lì non entra nessuno".into());
+    }
     match does {
         "ban" => {
             let own = cx.e.ifaces(&cx.e.view().running)?.iter().flat_map(|i| i["addr"].as_array().cloned().unwrap_or_default()).any(|a| a.as_str().and_then(|a| a.split('/').next()) == Some(&ip.to_string()));
             if own || ip.is_loopback() || ip.is_unspecified() {
                 return Err("Questo indirizzo è del firewall".into());
             }
-            sys::run(&["nft", "add", "element", "inet", "slopwall", "banned", &element])?;
+            sys::run(&["nft", "add", "element", "inet", "slopwall", set, &element])?;
             audit::log(&cx.who, &format!("Bannato a mano {ip}"));
         }
         "unban" => {
-            sys::run(&["nft", "delete", "element", "inet", "slopwall", "banned", &element])?;
+            sys::run(&["nft", "delete", "element", "inet", "slopwall", set, &element])?;
             audit::log(&cx.who, &format!("Tolto il ban a {ip}"));
         }
         _ => return Err("Questo pulsante non esiste".into()),

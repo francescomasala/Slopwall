@@ -119,6 +119,11 @@ pub fn read(filter: &str) -> (Vec<Line>, usize, Result<(), String>) {
     (lines, all, good)
 }
 
+/// The newest lines first, without the check of the whole log: for a page that reloads itself.
+pub fn recent(max: usize) -> Vec<Line> {
+    files(&state_dir()).iter().rev().flat_map(|f| fs::read(f).unwrap_or_default().rsplit(|&c| c == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).take(max).collect::<Vec<Line>>()).take(max).collect()
+}
+
 /// A config was confirmed and is on disk. Its block is mined in a thread of its own: nobody waits for a joke.
 pub fn saved(who: &str, note: &str, config: &str) {
     let sha = sha256(config.as_bytes());
