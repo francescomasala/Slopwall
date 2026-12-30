@@ -43,6 +43,9 @@ fn rows(cx: &Ctx) -> (Vec<Row>, Vec<Row>) {
         last.push(Row([if o.nonat { "Esente" } else { "In uscita" }.into(), who(&o.src, INSIDE), who(&o.dst, "Internet"), service(o.proto, &o.port), "WAN".into(), how, "La stessa".into()], Some(("outbound", n))));
     }
     last.push(Row(["Implicita".into(), INSIDE.into(), "Internet".into(), all(), "WAN".into(), WAN.into(), "La stessa".into()], None));
+    if !c.tunnels().is_empty() {
+        last.push(Row(["Implicita".into(), "Altre sedi, dai tunnel IPsec".into(), "Internet".into(), all(), "WAN".into(), WAN.into(), "La stessa".into()], None));
+    }
     if c.reflection {
         last.push(Row(["Implicita: reflection".into(), INSIDE.into(), "Server di un port forward".into(), all(), "Quella del server".into(), "Indirizzo del firewall in quella rete".into(), "La stessa".into()], None));
     }
@@ -89,6 +92,7 @@ pub fn page(cx: &Ctx) -> Html {
                 li { "Le " a href="/firewall/rules" { "regole" } " stanno in mezzo: vedono già la destinazione tradotta e ancora la sorgente originale." }
                 li { "Un port forward fa entrare da solo chi corrisponde, a meno che una regola sulla WAN lo blocchi prima. Uno a uno no: serve una regola sulla WAN che lasci passare." }
                 li { "Management non viene mai tradotta, perché non attraversa il firewall. Tra reti interne non si traduce niente, tranne con la " a href="/firewall/settings" { "NAT reflection" } "." }
+                @if let Some(spare) = v.running.spare() { li { "«WAN» qui è quella in uso, la prima o la riserva (" (**spare) "). Uno a uno e le righe in uscita con un indirizzo scritto a mano valgono solo sulla prima: dalla riserva si esce con l'indirizzo della riserva." } }
                 @if v.running.chaos > 0 { li { "Il caos è al " (v.running.chaos) " %: ogni tanto anche una connessione a un port forward viene scartata. " a href="/firewall/chaos" { "Cambialo" } } }
             }
         }

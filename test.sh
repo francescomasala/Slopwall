@@ -58,6 +58,22 @@ wireguard() {
     chmod +x "$tmp/bin/ip"
   fi
 }
+# An IPsec tunnel to look at: an interface without Ethernet that carries nothing. With "force" also where the kernel has the real one.
+xfrm() {
+  if [ "${1:-}" != force ] && ip -n "$w" link add xft type xfrm if_id 1 2>/dev/null; then ip -n "$w" link del xft; echo "note $part: kernel module for XFRM"; return; fi
+  echo "note $part: a TUN interface stands in for xfrm_interface"
+  mkdir "$tmp/xbin"; local real; hash -r; real=$(command -v ip); export PATH=$tmp/xbin:$PATH; touch "$tmp/xf"
+  cat > "$tmp/xbin/ip" <<SH
+#!/bin/bash
+case "\$*" in
+  "link add dev xf-"*) $real tuntap add dev "\$4" mode tun && echo "\$4 \${10}" >> "$tmp/xf" && exec $real link set dev "\$4" mtu "\$6" ;;
+  "route add "*" dev xf-"*) [ ! -e "$tmp/noroute" ] || exit 2; exec $real "\$@" ;;
+  "-j -d addr") $real -j -d addr | jq --rawfile xf "$tmp/xf" '(\$xf | split("\n") | map(split(" ") | select(length == 2) | {(.[0]): .[1]}) | add // {}) as \$id | map(if \$id[.ifname // ""] then .linkinfo = {info_kind: "xfrm", info_data: {if_id: (\$id[.ifname] | tonumber)}} else . end)' ;;
+  *) exec $real "\$@" ;;
+esac
+SH
+  chmod +x "$tmp/xbin/ip"
+}
 listen() { ip netns exec "$1" nc -lk "$2" >/dev/null & }
 
 R='{"on":true,"name":"x\" accept","action":"drop","src":"10.92.0.0/24","dst":"10.91.0.2","proto":"tcp","port":"443"}'

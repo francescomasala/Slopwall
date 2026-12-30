@@ -1,20 +1,7 @@
 # IPsec: the key that nobody sees, what the WAN opens, routes, rollback. Where the kernel has xfrm_interface and strongSwan is installed also a real
 # tunnel with a second strongSwan. The unit and its sandbox: nix/vm-ipsec.nix.
 wait=4 # seconds to confirm; more where this may run in an emulated machine
-if ip -n "$w" link add xft type xfrm if_id 1 2>/dev/null; then ip -n "$w" link del xft; xfrm=1 wait=20; echo "note $part: kernel module"
-else
-  echo "note $part: no xfrm_interface in this kernel, a bridge stands in for it"
-  mkdir "$tmp/bin"; real=$(command -v ip); export PATH=$tmp/bin:$PATH
-  cat > "$tmp/bin/ip" <<SH
-#!/bin/bash
-case "\$*" in
-  "link add dev xf-"*) echo "\$4 \${10}" >> "$tmp/xf"; exec $real link add dev "\$4" mtu "\$6" type bridge ;;
-  "-j -d addr") $real -j -d addr | jq --rawfile xf "$tmp/xf" '(\$xf | split("\n") | map(split(" ") | select(length == 2) | {(.[0]): .[1]}) | add // {}) as \$id | map(if \$id[.ifname // ""] then .linkinfo = {info_kind: "xfrm", info_data: {if_id: (\$id[.ifname] | tonumber)}} else . end)' ;;
-  *) exec $real "\$@" ;;
-esac
-SH
-  chmod +x "$tmp/bin/ip"; touch "$tmp/xf"
-fi
+xfrm; [ -e "$tmp/xbin" ] || xfrm=1 wait=20
 export SLOPWALL_CONFIRM_SECONDS=$wait
 P=/vpn/ipsec/tunnels key='Segreto-{40C3}#%'
 expire() { sleep $((wait + 1)); api state >/dev/null; } # which waits for the rollback to end

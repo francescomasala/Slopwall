@@ -53,6 +53,27 @@ fn parts(cfg: &Config, s: &Settings) -> Vec<String> {
     PARTS.iter().filter_map(|(name, f)| f(cfg, s).err().map(|e| format!("{name}: {e}"))).collect()
 }
 
+/// The same for a new config. Gives back the problems that are still there, and stops at one that is not among them.
+/// An earlier part may need what a later one gives up, like the route of a site that moves from IPsec to WireGuard: so there is a
+/// second round. Not after a command that hangs: until this ends nobody can confirm, and nothing rolls back.
+fn settle(cfg: &Config, s: &Settings, known: &[String]) -> Result<Vec<String>, String> {
+    let start = Instant::now();
+    for last in [false, true] {
+        let (mut found, mut again) = (vec![], false);
+        for (name, part) in PARTS {
+            let Err(e) = part(cfg, s) else { continue };
+            let e = format!("{name}: {e}");
+            if !known.contains(&e) {
+                if last || start.elapsed() > Duration::from_secs(3) { return Err(e) }
+                again = true;
+            }
+            found.push(e);
+        }
+        if !again { return Ok(found) }
+    }
+    unreachable!("the last round has no other end")
+}
+
 pub struct Engine {
     pub settings: Settings,
     confirm: Duration,
@@ -221,18 +242,8 @@ impl Engine {
         // Read before the rules go in: one that changes from here on is for the next round of `tend`.
         let schedules = nft::schedules(&cfg);
         nft::activate(&cfg, &self.settings)?;
-        let mut known = vec![];
-        for (name, part) in PARTS {
-            if let Err(e) = part(&cfg, &self.settings) {
-                let e = format!("{name}: {e}");
-                // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
-                if !st.problems.contains(&e) {
-                    self.back_to(st.running());
-                    return Err(e);
-                }
-                known.push(e);
-            }
-        }
+        // What did not work before is no reason to refuse: this may be the way out, or have nothing to do with it.
+        let known = settle(&cfg, &self.settings, &st.problems).inspect_err(|_| self.back_to(st.running()))?;
         st.applies += 1;
         let id = st.applies;
         (st.schedules, st.problems) = (schedules, known);

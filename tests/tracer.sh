@@ -11,7 +11,8 @@ ip -n "$f" addr add 10.95.0.1/24 dev f2
 ip -n "$f" route add default via 10.91.0.2 dev fw; ip -n "$f" route add default via 10.95.0.2 dev f2 metric 2048
 # To nftables and to the routes a VLAN is a name with a dot. Not every kernel that runs this has the real ones.
 ip link add fl.20 netns "$f" type veth peer name e0.20 netns "$l"; ip -n "$f" link set fl.20 up; ip -n "$l" link set e0.20 up
-wireguard
+wireguard; xfrm force
+P0=psk-0123456789abcdef0123456789abcdef; mkdir -m 700 "$tmp/ipsec-keys"; printf %s 'Segreto-{40C3}#%' > "$tmp/ipsec-keys/$P0"
 gui
 
 LAN=(-d iface=lan -d proto=tcp -d src=10.92.0.2 -d sport=40000)
@@ -58,19 +59,19 @@ table inet probe {
   set port { typeof ip id . th dport; size 65535; flags dynamic; }
   set tunnel { typeof ip id; size 65535; flags dynamic; }
   chain other { type filter hook prerouting priority -500; iifname "wgt$$" add @tunnel { ip id } drop; }
-  chain pre { type filter hook prerouting priority -500; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } jump ours; }
+  chain pre { type filter hook prerouting priority -500; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa", "xf-torino" } jump ours; }
   # The kernel of this machine talks too, and that would move the counters. Ours have a class of their own.
   chain ours { ip dscp != 10 drop; add @seen { ip id }; }
-  chain in { type filter hook input priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } add @here { ip id . ip saddr . ip daddr } jump ports; }
-  chain post { type filter hook postrouting priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa" } add @out { ip id . oifname . ip saddr . ip daddr } jump ports; }
+  chain in { type filter hook input priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa", "xf-torino" } add @here { ip id . ip saddr . ip daddr } jump ports; }
+  chain post { type filter hook postrouting priority 300; iifname { "fw", "f2", "fl", "fd", "fm", "fl.20", "wg-casa", "xf-torino" } add @out { ip id . oifname . ip saddr . ip daddr } jump ports; }
   chain ports { meta l4proto { tcp, udp } add @port { ip id . th dport }; }
 }
 N
 # Nobody answers: an answer would open connections that the page knows nothing about.
 for n in "$w" "$l" "$m"; do printf 'table inet mute { chain o { type filter hook output priority 0; policy drop; }; }\n' | ip netns exec "$n" nft -f -; done
 cat > "$tmp/tracer.py" <<'P'
-import collections, concurrent.futures, ctypes, http.client, json, os, random, re, socket, struct, subprocess, sys, time, urllib.parse
-tmp, F, W, L, M, tunnel, peer = sys.argv[1:8]
+import collections, concurrent.futures, ctypes, fcntl, http.client, ipaddress, json, os, random, re, socket, struct, subprocess, sys, time, urllib.parse
+tmp, F, W, L, M, tunnel, peer, psk = sys.argv[1:9]
 configs, packets, seed = (int(os.environ.get(k, d)) for k, d in (("TRACER_CONFIGS", 20), ("TRACER_PACKETS", 40), ("TRACER_SEED", 40)))
 R = random.Random(seed)
 libc = ctypes.CDLL(None, use_errno=True)
@@ -86,15 +87,26 @@ macs = {i["ifname"]: i.get("address", "") for i in json.loads(fw("ip", "-j", "li
 raw = lambda mac: bytes.fromhex(mac.replace(":", ""))
 socks = {"wan": (sock(W, "e0"), "fw"), "wan 2": (sock(W, "e2"), "f2"), "lan": (sock(L, "e0"), "fl"), "dmz": (sock(W, "ed"), "fd"), "vlan": (sock(L, "e0.20"), "fl.20"), "casa": (sock(F, tunnel), None), "mgmt": (sock(M, "e0"), "fm")}
 
+class Site:
+    """What comes out of the IPsec tunnel: it is a TUN interface here, and this is the program behind it."""
+    def __init__(self):
+        home = os.open("/proc/self/ns/net", os.O_RDONLY); there = os.open(f"/run/netns/{F}", os.O_RDONLY)
+        assert libc.setns(there, 0) == 0
+        self.f = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK); fcntl.ioctl(self.f, 0x400454ca, struct.pack("16sH22x", b"xf-torino", 0x1001))
+        assert libc.setns(home, 0) == 0
+    def __del__(self): os.close(self.f)
+    def send(self, packet): os.write(self.f, packet)
+
 class Unix(http.client.HTTPConnection):
     def connect(self): self.sock = socket.socket(socket.AF_UNIX); self.sock.connect(tmp + "/gui.sock")
 def http_(method, path, body=None):
     c = Unix("localhost", timeout=60); c.request(method, path, body, {"Content-Type": "application/json"}); r = c.getresponse(); return r.status, r.read().decode()
 
 MAC = ["02:00:00:00:00:01", "02:00:00:00:00:ab", "02:00:00:00:00:03"]
-PORTS = [1, 22, 23, 53, 67, 80, 81, 443, 445, 2222, 3389, 5000, 8080, 8081, 51820, 65535]
-SERVERS = ["10.92.0.2", "10.92.0.9", "10.94.0.2", "172.30.4.4", "10.97.0.2", "192.168.50.7"]
+PORTS = [1, 22, 500, 4500, 23, 53, 67, 80, 81, 443, 445, 2222, 3389, 5000, 8080, 8081, 51820, 65535]
+SERVERS = ["10.92.0.2", "10.92.0.9", "10.94.0.2", "172.30.4.4", "10.97.0.2", "192.168.50.7", "10.66.0.7"]
 OUTSIDE = ["8.8.8.8", "9.9.9.9", "1.1.1.1", "203.0.114.5", "10.91.0.2", "10.95.0.2"]
+CALLER = "9.9.9.10"
 OURS = ["10.91.0.1", "10.91.0.10", "10.92.0.1", "10.93.0.1", "10.94.0.1", "10.95.0.1", "10.97.0.1", "10.40.3.1"]
 ALIASES = [{"name": "reti", "content": "8.8.8.0/24\n10.92.0.9/25\n1.1.1.1"}, {"name": "server", "content": "\n".join(SERVERS)}, {"name": "porte", "kind": "port", "content": "80\n440-450\n8080"},
     {"name": "alcune", "kind": "port", "content": "22-23\n3389"}, {"name": "tv", "kind": "mac", "content": MAC[0] + "\n" + MAC[1].upper()}]
@@ -103,8 +115,9 @@ def addr(): return R.choice([""] * 12 + [ "reti", "server", "10.92.0.0/24", "8.8
 def port(): return R.choice(["", "1-60000", "20-9000", "porte", "alcune", "80", "443", "20-90", "53,443,8000-9000"])
 
 def config(day):
+    site = R.random() < .6
     nets = some(.7, [{"name": "dmz", "port": "fd", "addr": "10.94.0.1/24", "verdict": R.choice(["accept", "drop"])}], []) + some(.5, [{"name": "vlan", "port": "fl.20", "addr": "10.97.0.1/24", "verdict": R.choice(["accept", "drop"])}], [])
-    zones = ["lan", "lan", "lan", "wan", "wan", "any"] + [n["name"] for n in nets] * 2 + ["casa"]
+    zones = ["lan", "lan", "lan", "wan", "wan", "any"] + [n["name"] for n in nets] * 2 + ["casa"] + ["torino"] * 2 * site
     rules = []
     for _ in range(R.randrange(0, 9)):
         r = {"iface": R.choice(zones), "action": R.choice(["accept", "drop", "reject"]), "proto": R.choice(["any", "any", "tcp", "udp", "both", "icmp"]), "src": R.choice([addr(), addr(), "tv"]), "dst": R.choice([addr(), addr(), addr(), "firewall"]),
@@ -132,6 +145,7 @@ def config(day):
          "schedules": [{"name": "sempreverde", "days": "mon,tue,wed,thu,fri,sat,sun", "from": "00:00", "to": "23:59"}, {"name": "altrogiorno", "days": day, "from": "00:00", "to": "23:59"}],
          "routes": some(.7, [{"net": "172.30.0.0/16", "via": "10.92.0.7"}], []) + some(.5, [{"net": "203.0.114.0/24", "via": "10.95.0.2"}], []),
          "dns": {"on": False}, "blocklists": [], "rulesets": []}
+    if site: c["ipsec"] = [{"name": "torino", "peer": CALLER, "psk": psk, "local": "10.92.0.0/24\n10.94.0.0/24" + R.choice(["", "\n1.1.1.0/24"]), "remote": "10.66.0.0/24\n10.67.0.0/25"}]
     if R.random() < .4: c["wan2"] = {"on": True, "iface": "f2", "probe": "192.0.2.254"}
     return c
 
@@ -156,13 +170,14 @@ def packet(zones):
         # Never the same one twice: a trap that one packet touches would ban the next.
         while True:
             net = R.choice(["8.8.8.", "9.9.9.", "5.5.5.", "5.5.5.", "10.77.0.", "192.0.2.", "10.92.0.", "10.91.0." if zone == "wan" else "10.95.0.", "240.1.1.", "203.0.114."])
-            src = net + str(R.randrange(20, 250))
+            src = CALLER if R.random() < .1 else net + str(R.randrange(20, 250))
             if src not in used: break
         used.add(src)
     else:
-        near = {"lan": "10.92.0.", "dmz": "10.94.0.", "mgmt": "10.93.0.", "vlan": "10.97.0.", "casa": "10.40.3."}[zone]
-        src = R.choice([near + str(R.choice([2, 9, 40, 200]))] * 30 + ["172.30.1.1", "8.8.8.8", "10.94.0.5", "127.0.0.1", near + "1", "224.0.0.9"] + ["192.168.50.7"] * 9 * (zone == "casa"))
-    dst = R.choice(OURS * 2 + SERVERS * 2 + OUTSIDE * 5 + ["10.93.0.2", "10.40.3.2", "10.40.3.9", "10.96.0.1", "127.0.0.1"] if not zone.startswith("wan") else OURS[:2] * 9 + OURS + SERVERS * 3 + ["8.8.8.8", "10.93.0.2"])
+        near = {"lan": "10.92.0.", "dmz": "10.94.0.", "mgmt": "10.93.0.", "vlan": "10.97.0.", "casa": "10.40.3.", "torino": "10.66.0."}[zone]
+        src = R.choice([near + str(R.choice([2, 9, 40, 200]))] * 30 + ["172.30.1.1", "8.8.8.8", "10.94.0.5", "127.0.0.1", near + "1", "224.0.0.9"] + ["192.168.50.7"] * 9 * (zone == "casa") + ["10.67.0.5"] * 9 * (zone == "torino"))
+    dst = R.choice(OURS * 2 + SERVERS * 2 + OUTSIDE * 5 + ["10.93.0.2", "10.40.3.2", "10.40.3.9", "10.96.0.1", "127.0.0.1"] + ["10.66.0.7", "10.67.0.5", "10.67.0.200"] * 2 if not zone.startswith("wan") else OURS[:2] * 9 + OURS + SERVERS * 3 + ["8.8.8.8", "10.93.0.2"])
+    if src == CALLER: return {"iface": zone, "proto": "udp", "src": src, "dst": R.choice(["10.91.0.1", "10.95.0.1"]), "dport": R.choice([500, 4500, 501]), "mac": MAC[2]}
     return {"iface": zone, "proto": R.choice(["tcp", "tcp", "tcp", "udp", "icmp"]), "src": src, "dst": dst, "dport": R.choice(PORTS + [80, 443, 8080, 5000] * 3), "mac": R.choice(MAC)}
 
 number = 0
@@ -198,16 +213,25 @@ today = int(time.strftime("%w")); other = ["sun", "mon", "tue", "wed", "thu", "f
 for turn in range(configs):
     c = config(other); used.clear(); number = 0
     fw("sysctl", "-qw", *(f"net.ipv4.conf.{dev}.rp_filter={R.choice([0, 1, 2])}" for dev in ("fl", "fw")))
+    if os.path.exists(tmp + "/noroute"): os.remove(tmp + "/noroute")
+    socks.pop("torino", None)
     code, text = http_("POST", "/api/apply", json.dumps(c)); assert code == 200, text
-    zones = ["lan"] * 4 + ["wan"] * 4 + ["wan 2"] * ("wan2" in c) * 3 + [n["name"] for n in c["networks"]] * 2 + ["casa"] * 2 + ["mgmt"]
+    if "ipsec" in c:
+        # Without its route: what is for the other site may not go out in the clear.
+        if R.random() < .3: open(tmp + "/noroute", "w").close(); fw("ip", "route", "del", "10.66.0.0/24"); fw("ip", "route", "del", "10.67.0.0/25")
+        socks["torino"] = (Site(), None)
+    zones = ["lan"] * 4 + ["wan"] * 4 + ["wan 2"] * ("wan2" in c) * 3 + [n["name"] for n in c["networks"]] * 2 + ["casa"] * 2 + ["mgmt"] + ["torino"] * 3 * ("ipsec" in c)
     todo = [aimed(c, zones) if R.random() < .3 else packet(zones) for _ in range(packets)]
     banned = [p["src"] for p in todo if p["iface"].startswith("wan") and R.random() < .15]
     script = "flush set inet slopwall banned\nflush set inet probe seen\nflush set inet probe here\nflush set inet probe out\nflush set inet probe port\nflush set inet probe tunnel\n" + (f"add element inet slopwall banned {{ {', '.join(banned)} }}\n" if banned else "")
     r = fw("nft", "-f", "-", text=script); assert r.returncode == 0, r.stderr
     fw("conntrack", "-F")
     with concurrent.futures.ThreadPoolExecutor(4) as pool: answers = list(pool.map(page, todo))
+    # IPsec takes only what is agreed, and the interface that stands in for it takes everything: what would not come out of the tunnel stays at home.
+    inside = lambda ip, nets: any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in nets.split())
+    agreed = lambda far, near: inside(far, c["ipsec"][0]["remote"]) and inside(near, c["ipsec"][0]["local"])
     # Only a real chance needs many throws.
-    ids = [[send(p) for _ in range(24 if a[0] not in ("0", "100") else 1)] for p, a in zip(todo, answers)]
+    ids = [[send(p) for _ in range(0 if p["iface"] == "torino" and not agreed(p["src"], p["dst"]) else 24 if a[0] not in ("0", "100") else 1)] for p, a in zip(todo, answers)]
     # WireGuard itself refuses a sender that is not of the peer.
     known = lambda ip: ip == "10.40.3.2" or ip.startswith("192.168.50.")
     due = {n for p, mine in zip(todo, ids) if p["iface"] != "casa" or known(p["src"]) for n in mine}
@@ -223,6 +247,7 @@ for turn in range(configs):
     for n, dev, src, dst in noted("out"): real[n] = [dev, src, dst, str(ports.get(n, 0))]
     through = {e[0] for e in noted("tunnel")}
     for n in [n for n, r in real.items() if r[0] == "wg-casa" and n not in through]: del real[n]
+    for n in [n for n, r in real.items() if r[0] == "xf-torino" and not agreed(r[2], r[1])]: del real[n]
     for n, src, dst in noted("here"): real[n] = ["firewall", src, dst, str(ports.get(n, 0))]
     if c["chaos"] == 0:
         # And whoever decided, by the counters.
@@ -246,7 +271,7 @@ for turn in range(configs):
 print(f"{cases} packets in {configs} configs, {passed} got through ({moved} with another address), {dice} up to the dice, {wrong} disagreements. Decided by: {dict(sorted(reasons.items()))}")
 sys.exit(wrong > 0)
 P
-if said=$(python3 "$tmp/tracer.py" "$tmp" "$f" "$w" "$l" "$m" "wgt$$" "$PEER" 2>"$tmp/differences"); then ok "page and kernel agree: $said"; else cat "$tmp/differences"; bad "page and kernel agree: $said"; fi
+if said=$(python3 "$tmp/tracer.py" "$tmp" "$f" "$w" "$l" "$m" "wgt$$" "$PEER" "$P0" 2>"$tmp/differences"); then ok "page and kernel agree: $said"; else cat "$tmp/differences"; bad "page and kernel agree: $said"; fi
 
 # Last, because it takes the address of the WAN away.
 apply '{"chaos":0}'

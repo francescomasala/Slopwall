@@ -20,7 +20,7 @@ gui
 # Every connection counts once, whatever happens to it later. A blocked one never does.
 apply "{\"chaos\":0,\"rules\":[$R]}"; confirm
 before=$(opened tcp); udp=$(opened udp)
-for _ in 1 2 3; do can "$l" 10.91.0.2 80; done; can "$l" 10.91.0.2 443 || true; can "$w" 10.91.0.1 81 || true
+for _ in 1 2 3; do can "$l" 10.91.0.2 80 || true; done; can "$l" 10.91.0.2 443 || true; can "$w" 10.91.0.1 81 || true
 ip netns exec "$l" bash -c 'for n in 1 2; do echo x > /dev/udp/10.91.0.2/99; done'; sleep 0.3
 is "three TCP connections through, two blocked" "$(( $(opened tcp) - before ))" 3
 is "two UDP flows" "$(( $(opened udp) - udp ))" 2
