@@ -56,8 +56,9 @@ fn truth(cx: &Ctx, e: &Entry) -> Html {
     let (cfg, s) = (cx.e.view().running, &cx.e.settings);
     let zone = |dev: &str| match dev {
         "" => "il firewall stesso".to_string(),
-        d if *d == *s.wan => format!("Internet ({d})"),
-        d => cfg.inside(s).iter().find(|i| i.1 == d).map_or(d.into(), |i| format!("la rete {} ({d})", i.0)),
+        d if cfg.wans(s).iter().any(|w| w == d) => format!("Internet ({d})"),
+        d => cfg.tunnels().iter().find(|t| t.1 == d).map(|t| format!("l'altra sede del tunnel {} ({d})", t.0))
+            .or(cfg.inside(s).iter().find(|i| i.1 == d).map(|i| format!("la rete {} ({d})", i.0))).unwrap_or(d.into()),
     };
     let port = e.dport.map_or("nessuna: il protocollo non ne ha, o era un pezzo di un pacchetto più grande".into(), |p| p.to_string());
     html! { section.box {
@@ -98,7 +99,7 @@ fn reason(cfg: &Config, e: &Entry) -> Html {
             @if trap {
                 p { "Ha toccato una " a href="/services/ids" { "porta trappola" } ". " @if cfg.ids == Ids::Ips { "In modalità IPS l'indirizzo viene bandito per " (cfg.ban_minutes) " minuti, se non è tra i «Mai bannati»." } @else { "In modalità IDS finisce tra gli allarmi e basta, se non è tra i «Mai bannati»." } }
             }
-            p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." }
+            p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. " @if e.src.is_ipv4() { "Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." } @else { "In " a href="/interfaces/ipv6" { "IPv6" } " non si può aprire niente: chi deve entrare passi da IPv4." } }
         } @else if let Some((n, row)) = n.and_then(|n| Some((n, cfg.json["rules"].get(n)?))).filter(|(n, _)| !e.rule.is_empty() && cfg.rules[*n].action != Action::Accept) {
             p { b { "Lo ha fermato una delle tue regole: " bdi { (e.rule) } ". " } "Adesso dice: " (describe(section("rules"), row)) "." }
             p { b { "Cosa fare: " } "se doveva passare, in " a href="/firewall/rules" { "Firewall: Regole" } " spegni la regola " (n + 1) ", oppure mettine sopra una più precisa che lo lascia passare: vale la prima che corrisponde. Se non ne corrisponde nessuna decide il verdetto di base, e da Internet di solito è un blocco: lì spegnerla non basta." }

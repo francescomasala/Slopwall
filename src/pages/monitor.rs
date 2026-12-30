@@ -1,5 +1,5 @@
 //! One page with everything that moves, and one list with all the logs.
-use crate::{audit, charts::chart, engine::tag, gui::{Ctx, frame, get, num}, health::{Span, history, read}, memes, nflog, pages::{fwlog::{at, enc, trouble}, interfaces, reporting::named, suricata::cut}, suricata, sys};
+use crate::{audit, charts::chart, engine::tag, gui::{Ctx, frame, get, num}, health::{Span, history, read}, memes, nflog, pages::{diag::ifaces, fwlog::{at, enc, trouble}, interfaces, reporting::named, suricata::cut}, suricata, sys};
 use maud::{Html, html};
 use serde_json::{Value, json};
 use std::net::IpAddr;
@@ -113,9 +113,8 @@ fn rule(zones: &[(String, String)], e: &nflog::Entry) -> Option<String> {
 
 fn firewall(cx: &Ctx) -> Vec<Msg> {
     // Once for all the lines: every view copies the whole config.
-    let s = &cx.e.settings;
-    let mut zones = vec![(s.wan.to_string(), "wan".to_string())];
-    zones.extend(cx.e.view().running.inside(s).into_iter().map(|(name, dev, _)| (dev, name)));
+    // To a rule both WANs are "wan", and it has no name for management.
+    let zones: Vec<_> = ifaces(cx).into_iter().filter(|i| i.0 != "mgmt").map(|(name, dev)| (dev, if name == "wan 2" { "wan".into() } else { name })).collect();
     nflog::recent(READ, |_| true).into_iter().map(|e| {
         let (level, what) = match e.verdict() { _ if translated(&e) => (6, "Tradotto"), "accept" => (6, "Passato"), "reject" => (4, "Rifiutato"), _ => (4, "Bloccato") };
         let way = if e.oif.is_empty() { e.iif.clone() } else { format!("{} → {}", e.iif, e.oif) };
