@@ -32,7 +32,7 @@ ip -n "$w" link set e0 down
 soon "panel: cable out" ports "Porta fw: ruolo WAN, scollegata"
 ip -n "$w" link set e0 up; ip -n "$w" route replace default via 10.91.0.1
 has "system: kernel" "$(live system)" "Linux $(uname -r)"
-has "system: last change" "$(live system)" "second"
+is "system: last change" "$(live system | grep -oE "Ultima modifica</dt><dd>[^<]*, [0-9]+ (second|minut)[a-z]+ fa" | wc -l)" 1
 
 # 3 MB from the LAN to the WAN, then a trickle over the same connection.
 ( head -c 3000000 /dev/zero; for _ in $(seq 40); do echo; sleep 0.2; done ) | ip netns exec "$l" nc -w 8 10.91.0.2 80 >/dev/null 2>&1 &
