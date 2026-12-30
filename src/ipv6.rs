@@ -2,7 +2,7 @@
 //! dnsmasq announces what it finds on the interfaces, nftables decides who passes. Only the first WAN: its prefix works nowhere else.
 use crate::{config::{Config, Net6, Settings}, net::MARK, sys::{self, run}};
 use serde_json::Value;
-use std::{net::Ipv6Addr, path::Path};
+use std::{fs, net::Ipv6Addr, path::Path};
 
 fn rows(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
@@ -52,6 +52,10 @@ pub fn activate(cfg: &Config, s: &Settings) -> Result<(), String> {
     let want: Vec<(String, String)> = plan.nets.iter().filter(|n| rows(&now).any(|l| l["ifname"] == *n.1)).filter_map(|(_, dev, a)| Some((dev.clone(), a.as_ref()?.to_string()))).collect();
     for (dev, addr) in have.iter().filter(|a| !want.contains(a)) {
         wrong.extend(run(&["ip", "-6", "addr", "del", addr, "dev", dev]).err().map(|e| format!("L'indirizzo {addr} non se ne va da {dev}: {e}")));
+    }
+    // The firewall must not take an address from an announcement on its own networks, not even from its own.
+    for (dev, _) in &want {
+        let _ = fs::write(format!("/proc/sys/net/ipv6/conf/{dev}/accept_ra"), "0");
     }
     for (dev, addr) in want.iter().filter(|a| !have.contains(a)) {
         wrong.extend(run(&["ip", "-6", "addr", "add", addr, "dev", dev, "metric", MARK, "nodad"]).err().map(|e| format!("Indirizzo {addr} su {dev}: {e}")));

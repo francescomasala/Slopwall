@@ -40,7 +40,7 @@ ip -n "$w" addr add 2001:db8:1::2/64 dev e0 nodad; for a in 66 67 68; do ip -n "
 ip -n "$f" addr add 2001:db8:1::1/64 dev fw nodad; ip -n "$f" -6 route add default via 2001:db8:1::2
 for net in 2001:db8:40c3::/56 2001:db8:dead::/64; do ip -n "$w" -6 route add $net via 2001:db8:1::1; done
 for x in "$w 80" "$w 443" "$l 80" "$v 80" "$m 80" "$f 22" "$f 8000"; do set -- $x; ip netns exec "$1" nc -6 -lk "$2" >/dev/null & done
-global() { ip -n "$1" -j -6 addr show dev "$2" scope global | python3 -c 'import json,sys; print(*[a["local"] for l in json.load(sys.stdin) for a in l.get("addr_info",[]) if "local" in a and a.get("preferred_life_time",1)])'; }
+global() { ip -n "$1" -j -6 addr show dev "$2" scope global | python3 -c 'import json,sys; print(*[a["local"] for l in json.load(sys.stdin) for a in l.get("addr_info",[]) if "local" in a and a.get("preferred_life_time",1) and not a.get("tentative")])'; }
 # SLAAC takes a moment.
 slaac() { for _ in $(seq 100); do case $(global "$1" e0) in "$2"*) return;; esac; sleep 0.2; done; bad "no address in $2 for $1: $(ip -n "$1" -6 addr; cat "$tmp/dnsmasq.conf"; ip -n "$f" -6 addr)"; }
 from6() { ip netns exec "$w" nc -6 -z -w1 -s "$1" "$2" "$3" 2>/dev/null; }
@@ -156,7 +156,7 @@ rule '{"action":"drop","dst":"firewall","src":"10.92.0.2","proto":"both","port":
 deny  "block towards the firewall on an IPv4 source" "$l" 2001:db8:40c3::1 53
 rule '{"action":"drop","proto":"icmp"}'
 is "block on ICMP: ping over IPv6 too" "$(ip netns exec "$l" ping -6 -c1 -W1 2001:db8:1::2 | grep -c ' 0% packet loss' || true)" 0
-rule '{"action":"drop","src":"10.92.0.2","schedule":"mai"}],"schedules":[{"name":"mai","days":"'"$(date -d yesterday +%a | LC_ALL=C tr A-Z a-z)"'","from":"10:00","to":"10:01"}'
+rule '{"action":"drop","src":"10.92.0.2","schedule":"mai"}],"schedules":[{"name":"mai","days":"'"$(LC_ALL=C date -d yesterday +%a | tr A-Z a-z)"'","from":"10:00","to":"10:01"}'
 allow "outside its schedule a rule stops nothing" "$l" 2001:db8:1::2 80
 apply "${base/\"chaos\":0/\"chaos\":0,\"lan_default\":\"drop\"},\"rules\":[{\"action\":\"accept\",\"src\":\"10.92.0.2\"}]}"
 deny  "a pass on an IPv4 address opens no IPv6" "$l" 2001:db8:1::2 80
@@ -214,8 +214,9 @@ cat > "$tmp/hold.py" <<'PY'
 import os, socket, sys, time
 s = socket.create_connection(("2001:db8:1::2", 80))
 def send(): # whether the other side still answers
-    s.send(b"x"); time.sleep(1.5)
-    return "acked" if s.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)[24:28] == bytes(4) else "stuck"
+    acked = lambda: int.from_bytes(s.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 128)[120:128], sys.byteorder)
+    before = acked(); s.send(b"x"); time.sleep(1.5)
+    return "acked" if acked() > before else "stuck"
 print(send(), flush=True)
 while not os.path.exists(sys.argv[1]): time.sleep(0.1)
 print(send())

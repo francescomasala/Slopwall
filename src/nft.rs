@@ -225,6 +225,7 @@ flush table inet slopwall\n";
     out += &format!("    iifname {wan} jump wan_closed\n  }}\n");
 
     // MGMT forwards nothing. IPv6 is routed only if somebody switched it on, and only between the inside networks that have it and the first WAN.
+    // It comes first: switched off, it stops what was open too.
     let routed = if v6 {
         let on = names(&[s.wan.to_string()].into_iter().chain(ipv6::networks(cfg, s).into_iter().map(|n| n.1)).collect::<Vec<_>>());
         format!("iifname != {on} meta nfproto ipv6 drop\n    oifname != {on} meta nfproto ipv6 drop")
@@ -232,11 +233,11 @@ flush table inet slopwall\n";
         "meta nfproto ipv6 drop".into()
     };
     out += &format!("  chain forward {{
+    {routed}
     ct state established,related accept
     ct state invalid drop
     iifname \"{mgmt}\" drop
     oifname \"{mgmt}\" drop
-    {routed}
     fib saddr{mark} . iif oif missing drop
 {banned}{wan_shut}");
     for (n, r) in rules.iter().filter(|(_, r)| r.dst != Addr::Me) {
