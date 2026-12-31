@@ -1,4 +1,4 @@
-use crate::{config::{Action, Config}, engine::View, failover, gui::{Ctx, bytes, frame, num, output, table}, ipv6 as six, net::MARK, nft, sys};
+use crate::{config::{Action, Config}, engine::View, failover, gui::{Ctx, bytes, frame, num, output, table}, ipv6 as six, net::MARK, nft, routing, sys};
 use maud::{Html, html};
 use serde_json::Value;
 use std::{collections::BTreeMap, net::{Ipv4Addr, UdpSocket}, path::Path, thread, time::{Duration, Instant}};
@@ -137,6 +137,7 @@ pub fn wan2(_cx: &Ctx) -> Html {
             h2 { "Cosa sapere prima" }
             ul {
                 li { "Le due linee non si sommano: si usa la prima finché risponde." }
+                li { "BGP e OSPF sulla «WAN» parlano solo dalla prima. Se il vicino tace, le sue rotte spariscono dopo mezzo minuto." }
                 li { "Port forward, regole WAN, WireGuard e IPsec valgono su tutte e due, anche mentre la riserva aspetta. Chi si collega da fuori, e l'altra sede di un tunnel, deve conoscere anche il secondo indirizzo." }
                 li { "Le traduzioni con un IP virtuale valgono solo sulla prima WAN. Dalla riserva si esce con il suo indirizzo." }
                 li { "La riserva è solo IPv4: " a href="/interfaces/ipv6" { "IPv6" } " esce soltanto dalla prima WAN." }
@@ -178,7 +179,7 @@ pub fn ipv6(cx: &Ctx) -> Html {
             ul {
                 li { "Le regole senza indirizzi, la regola finale, il caos, gli orari e il registro valgono anche per IPv6. Una regola che fa passare un IPv4 vale solo per IPv4." }
                 li { b { "Da Internet in IPv6 non entra niente" } ", nemmeno con una regola WAN, un port forward o una VPN: quelli restano in IPv4. Passano le risposte e i messaggi ICMPv6 senza cui IPv6 non funziona. Il firewall risponde al ping." }
-                li { "Le reti interne in IPv6 non si parlano mai tra loro. Management, WireGuard e IPsec restano in IPv4." }
+                li { "Le reti interne in IPv6 non si parlano mai tra loro. Management, WireGuard, IPsec, BGP e OSPF restano in IPv4." }
                 li { "Porte trappola, scansioni e ban ci sono anche in IPv6. Il ban vale per tutta la rete /64 di chi bussa, perché cambiare indirizzo lì dentro non costa niente. «Mai bannati» riconosce solo IPv4 e MAC." }
                 li { "Suricata, se è accesa, guarda anche IPv6 e conosce le reti di questa pagina." }
                 li { "Le blocklist del DNS valgono anche per gli indirizzi IPv6. Il firewall continua a fare le sue domande ai server DNS in IPv4." }
@@ -217,7 +218,7 @@ fn kernel_routes(family: &str, title: Html) -> Html {
         html! { (or(text(r, "gateway"), if r["type"] == "unreachable" { "Nessuno: qui si ferma" } else { "Collegata direttamente" })) },
         html! { (text(r, "dev")) @if rows(&r["flags"]).any(|f| f == "linkdown" || f == "dead") { " " span.block { "▲ scollegata" } } },
         html! { (or(text(r, "prefsrc"), "-")) },
-        html! { @match text(r, "protocol") { MARK => { a href=(if family == "-6" { "/interfaces/ipv6" } else { "/system/routes" }) { "slopwall" } }, "kernel" => { "Indirizzo dell'interfaccia" }, "dhcp" => { "DHCP" }, "ra" => { "Router del provider" }, "static" | "boot" | "" => { "Sistema" }, p => { (p) } } },
+        html! { @match text(r, "protocol") { MARK => { a href=(if family == "-6" { "/interfaces/ipv6" } else { "/system/routes" }) { "slopwall" } }, "kernel" => { "Indirizzo dell'interfaccia" }, p if routing::origin(p).is_some() => { a href="/routing/status" { (routing::origin(p).unwrap_or_default()) } }, "dhcp" => { "DHCP" }, "ra" => { "Router del provider" }, "static" | "boot" | "" => { "Sistema" }, p => { (p) } } },
         html! { (r["metric"].as_u64().unwrap_or(0)) },
     ]).collect();
     html! { section.box {

@@ -30,9 +30,10 @@ printf '<!DOCTYPE html>\n1.1.1.1\n' > "$tmp/www/html"; printf '0.0.0.0 ads.examp
 alias_() { echo "{\"name\":\"$1\",\"kind\":\"url\",\"content\":\"$W/$2\",\"hours\":24}"; }
 now=$(($(date +%s) / 60 * 60)); hm() { date -d "@$1" +%H:%M; }
 row() { echo "{\"what\":\"$1\",\"at\":\"$(hm "$2")\",\"days\":\"mon,tue,wed,thu,fri,sat,sun\"}"; }
-CRON="$(row dns $now),$(row dns $((now + 60))),$(row reboot $now),$(row reboot $((now + 60)))"
-# The reboot of this minute was already done: this is the start after it.
-echo "[{\"time\":$now,\"what\":\"reboot\",\"who\":\"x\"},{\"time\":$((now + 60)),\"what\":\"reboot\",\"who\":\"x\"}]" > "$tmp/jobs.json"
+# Every minute for a while: nobody knows how long a slow machine takes to get here.
+CRON=$(for n in $(seq 0 9); do row dns $((now + n * 60)); row reboot $((now + n * 60)); done | paste -sd,)
+# The reboot of these minutes was already done: this is the start after it.
+for n in $(seq 0 9); do echo "{\"time\":$((now + n * 60)),\"what\":\"reboot\",\"who\":\"x\"}"; done | jq -sc . > "$tmp/jobs.json"
 lists_config() { echo "{\"chaos\":0,\"aliases\":[$(alias_ good good),$(alias_ moved moved),$(alias_ missing missing),$(alias_ cut cut),$(alias_ huge huge),$(alias_ many many),$(alias_ html html),$(alias_ junk junk),$(alias_ empty empty),{\"name\":\"fisso\",\"content\":\"10.91.0.0/24\n1.1.1.1\"}$1],\"rules\":[{\"action\":\"drop\",\"dst\":\"good\"}],\"blocklists\":[{\"url\":\"$W/names\"},{\"url\":\"$W/names2\"}],\"cron\":[$CRON]}"; }
 lists_config "" > "$tmp/config.json"
 gui
@@ -83,5 +84,6 @@ has "last runs" "$(page $C)" "Riavviati"
 is "no reboot button here" "$(post $C do=run:reboot)" 400
 for _ in $(seq 80); do set_ late | grep -q 7.7.7.7 && [ "$(wc -l < "$tmp/systemctl")" -ge 2 ] && break; sleep 0.2; done
 has "a new alias downloads by itself" "$(set_ late)" "7.7.7.7"
-is "a scheduled job ran, the reboot was not repeated" "$(sort -u "$tmp/systemctl"; wc -l < "$tmp/systemctl")" "restart slopwall-dns.service"$'\n'2
+is "the reboot was not repeated" "$(sort -u "$tmp/systemctl")" "restart slopwall-dns.service"
+is "a scheduled job ran, never twice in its minute" "$(jq -c '[.[] | select(.what == "dns" and .who != "root") | .time] | [length > 0, length == (unique | length)]' "$tmp/jobs.json")" "[true,true]"
 has "it is in the audit log" "$(cat "$tmp/audit.jsonl")" '"who":"pianificazione"'

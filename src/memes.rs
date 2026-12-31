@@ -313,6 +313,12 @@ pub const TAGLINES: &[(&str, &str)] = &[
     ("VPN: WireGuard: Stato", "Dall'ultimo handshake si capisce chi ha chiuso il portatile e chi finge"),
     ("VPN: IPsec: Site-to-Site", "Due uffici, una chiave e un foglio Excel con scritto \"definitivo_3\""),
     ("VPN: IPsec: Stato", "Fase 1 sì, fase 2 no: come i lavori in bagno"),
+    ("Routing: Generale", "Chiedere la strada ai vicini, ma con il foglio dei vicini di cui ti fidi"),
+    ("Routing: BGP: Generale", "Un numero tutto tuo, da dire con la voce di chi ha un ufficio in centro"),
+    ("Routing: BGP: Vicini", "\"Da qui si arriva dappertutto\", dice. Sì, anche mio cugino"),
+    ("Routing: OSPF: Generale", "Il percorso più breve, calcolato da qualcuno che non ha mai cercato parcheggio"),
+    ("Routing: OSPF: Interfacce", "Ciao ogni dieci secondi. Dopo quaranta di silenzio si dividono i mobili"),
+    ("Routing: Stato", "Full non è il parcheggio: vuol dire che va tutto bene"),
     ("Servizi: Rilevamento intrusioni", "Esche e contatori sul lato WAN. Dentro i pacchetti non guarda: per i pettegolezzi c'è il suricato"),
     ("Servizi: Suricata: Amministrazione", "Un suricato in piedi, di vedetta. Lui i pacchetti li annusa davvero"),
     ("Servizi: Suricata: Raccolte", "Figurine rare di malware, ne mancano sempre trecento"),
@@ -485,6 +491,17 @@ pub const IPSEC: &[&str] = &[
     "L'altra sede dice che da loro è tutto a posto. Lo dice anche l'altra altra sede",
     "Un tunnel unisce due uffici che si parlavano benissimo via piccione",
     "Il gruppo 5 di Diffie-Hellman si è sciolto anni fa, ma in provincia suona ancora",
+];
+
+/// BGP and OSPF pages.
+pub const ROUTING: &[&str] = &[
+    "BGP si basa sulla fiducia. Per questo qui c'è un elenco",
+    "Un vicino annuncia 0.0.0.0/0: è il modo dei router di dire \"ghe pensi mi\"",
+    "Gli AS a 4 byte sono arrivati quando i numeri belli erano già tutti presi",
+    "Dijkstra: un metodo rigoroso per scoprire che bisognava tornare indietro alla rotonda",
+    "L'AS path è come la chat del condominio: più nomi ci sono, più conviene prendere le scale",
+    "Una rotta sfuggita è come una mail con tutti in copia: arriva dappertutto e nessuno la voleva",
+    "Il costo OSPF di questa porta è 10. Più IVA",
 ];
 
 /// WireGuard pages.
@@ -792,7 +809,7 @@ pub const FORGED: &[&str] = &[
 
 /// What the useless assistant has to say, by the start of the page title.
 const NOTES: &[(&str, &[&str])] = &[
-    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN: IPsec", IPSEC), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Suricata", SURICATA), ("Servizi: Wake on LAN", WOL),
+    ("Interfacce: Diagnostica", DIAG), ("Alimentazione", POWER), ("VPN: IPsec", IPSEC), ("Routing", ROUTING), ("VPN", WIREGUARD), ("Servizi: DNS e DHCP", DHCP), ("Servizi: Suricata", SURICATA), ("Servizi: Wake on LAN", WOL),
     ("Sistema: Gateway", GATEWAY), ("Sistema: Rotte", GATEWAY), ("Firewall: Shaper", SHAPER), ("Sistema: Configurazione: Storico", HISTORY),
     ("Sistema: Configurazione: Procedura guidata", WIZARD), ("Sistema: Conformità", COMPLIANCE), ("Rapporti: Traffico", NOC), ("Aiuto: Supporto", SUPPORT),
     ("Firewall: File di log: Oracolo", ORACLE), ("Lobby: Modalità Congress", CONGRESS), ("Lobby", ESC), ("Aiuto", ESC), ("", ASSISTANT),
@@ -817,7 +834,7 @@ mod tests {
 
     #[test]
     fn lists_are_filled_and_lines_are_short() {
-        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, IPSEC, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA, LOVE, WORK, HEALTH, ADVICE, ORACLE, CONGRESS, OFFSEASON, CEREMONY, WINNER, LOSER, TIE, FORGED, TRACE].into_iter().chain(DAYS) {
+        for list in [DROP, BAN, AGENT, EMPTY, BLOCK, TESTIMONIALS, MARQUEE, BADGES, ASSISTANT, ANNOUNCEMENTS, CITIZEN, NOC, BLADES, SUPPORT, WIZARD, COMPLIANCE, LOG, POWER, DIAG, DHCP, IPSEC, ROUTING, WIREGUARD, WOL, GATEWAY, SHAPER, HISTORY, ESC, SURICATA, LOVE, WORK, HEALTH, ADVICE, ORACLE, CONGRESS, OFFSEASON, CEREMONY, WINNER, LOSER, TIE, FORGED, TRACE].into_iter().chain(DAYS) {
             assert!(!list.is_empty());
             assert!(list.contains(&pick(list)));
             for line in list {

@@ -103,6 +103,9 @@ fn reason(cfg: &Config, e: &Entry) -> Html {
             @if !cfg.tunnels().is_empty() && (e.proto == 50 || e.proto == 17 && matches!(e.dport, Some(500 | 4500))) {
                 p { "È traffico IPsec, ma non dall'altra sede: quella porta è aperta solo per l'indirizzo scritto nella riga del " a href="/vpn/ipsec/tunnels" { "tunnel" } "." }
             }
+            @if cfg.routing.on && (e.proto == 89 || e.proto == 6 && e.dport == Some(179)) {
+                p { "Vuole parlare di rotte. BGP risponde solo all'indirizzo dei " a href="/routing/bgp/neighbors" { "vicini" } " accesi, OSPF solo sulle " a href="/routing/ospf/interfaces" { "interfacce" } " accese." }
+            }
             p { b { "Cosa fare: " } "di solito niente, da Internet bussano tutto il giorno a tutti. "
                 @if e.src.is_ipv6() { "Se invece aspettavi questa connessione, falla arrivare in IPv4: da Internet in IPv6 qui non entra nessuno, e nessuna regola può aprirgli." }
                 @else { "Se invece aspettavi questa connessione, serve un " a href="/firewall/nat/forward" { "port forward" } " verso il server giusto." } }

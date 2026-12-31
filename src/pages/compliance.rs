@@ -91,6 +91,8 @@ fn checks(cx: &Ctx) -> Vec<Check> {
         let mut open: Vec<String> = c.forwards.iter().filter(|f| f.on).map(|f| format!("porta {}", what(&f.port))).collect();
         open.extend(rules.iter().map(|r| format!("regola WAN, porte {}", what(&r.port))));
         open.extend(c.wg.iter().filter(|w| w.on).map(|w| format!("WireGuard {}", w.port)));
+        open.extend(c.bgp_peers.iter().filter(|p| c.routing.on && p.on && &*p.iface == "wan").map(|p| format!("BGP da {}", p.addr)));
+        open.extend(c.ospf_ifaces.iter().filter(|i| c.routing.on && i.on && !i.passive && &*i.iface == "wan").map(|_| "OSPF".to_string()));
         open.extend(c.ipsec.iter().filter(|t| t.on).map(|t| format!("IPsec da {}", t.peer)));
         let risky = [23, 445, 3389, 5900].into_iter().find(|&p| c.forwards.iter().any(|f| f.on && f.port.has(p)) || rules.iter().any(|r| r.port.has(p)));
         match (risky, open.len()) {
@@ -110,6 +112,7 @@ fn checks(cx: &Ctx) -> Vec<Check> {
                 ("tcp", "22") => who == "sshd" || who == "systemd",
                 (_, "53") | ("udp", "67" | "547") => who == "dnsmasq",
                 ("udp", "68" | "546") => ["dhcpcd", "systemd-network", "dhclient", "NetworkManager"].contains(&who),
+                ("tcp", "179") if c.routing.on => who == "bgpd",
                 ("udp", "500" | "4500") if !c.tunnels().is_empty() => who == "charon-systemd",
                 ("udp", p) => c.wg.iter().any(|w| w.on && w.port.to_string() == p),
                 _ => false,

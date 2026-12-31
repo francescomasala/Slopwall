@@ -452,7 +452,7 @@ mod tests {
                 {"action": "drop", "dst": "firewall", "proto": "icmp"}, {"action": "accept", "iface": "wan", "dst": "10.0.0.2", "proto": "udp", "port": "1-5,9"}],
             "forwards": [{"port": "80", "to": "10.0.0.2", "to_port": 81, "src": "a", "log": true}, {"port": "p", "proto": "both", "to": "10.0.0.3"}],
             "onetoone": [{"ext": "198.51.100.9", "int": "10.0.0.9"}], "outbound": [{"nonat": true}, {"to": "198.51.100.7", "dst": "a"}, {"proto": "tcp", "port": "p"}],
-            "pipes": [{"name": "tubo"}], "shaper": [{"pipe": "tubo", "src": "m"}, {"pipe": "tubo", "proto": "tcp", "port": "443"}], "suricata": {"on": true, "zones": "wan"}, "ipv6": {"on": true}})).unwrap()
+            "pipes": [{"name": "tubo"}], "shaper": [{"pipe": "tubo", "src": "m"}, {"pipe": "tubo", "proto": "tcp", "port": "443"}], "suricata": {"on": true, "zones": "wan"}, "ipv6": {"on": true}, "routing": {"on": true}, "bgp": {"asn": 65001}, "bgp_peers": [{"name": "core", "addr": "10.0.0.2", "asn": 65002}], "ospf_ifaces": [{}]})).unwrap()
     }
 
     #[test]

@@ -39,7 +39,7 @@ U=http://localhost
 J=(-H 'Content-Type: application/json')
 api() { curl -sf --unix-socket "$tmp/gui.sock" "$U/api/$1" "${@:2}"; }
 code() { curl -s -o "$tmp/out" -w '%{http_code}' --unix-socket "$tmp/gui.sock" "$@"; }
-apply() { api apply "${J[@]}" -d "$1" >/dev/null; }
+apply() { [ "$(code "${J[@]}" -d "$1" $U/api/apply)" = 200 ] || { echo "     $part: apply refused: $(head -c 600 "$tmp/out")"; return 1; }; }
 confirm() { api confirm "${J[@]}" -d '{}' >/dev/null; }
 ok() { echo "ok   $part: $1"; }; bad() { echo "FAIL $part: $1"; cat "$tmp/log"; exit 1; }
 can() { ip netns exec "$1" nc -z -w1 "$2" "$3" 2>/dev/null; }
