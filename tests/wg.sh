@@ -72,7 +72,7 @@ lan=$(on "$f" ip route show 10.92.0.0/24)
 is "a peer cannot take over the LAN" "$(code "${J[@]}" -d "$(conf "${peer/192.168.50.0/10.92.0.0}")" $U/api/apply)" 400
 has "and it says why" "$(cat "$tmp/out")" "la rete 10.92.0.0/24 di un peer è già collegata a fl"
 is "the LAN is still there" "$(on "$f" ip route show 10.92.0.0/24)" "$lan"
-is "the same network twice is refused" "$(code "${J[@]}" -d "$(conf "$peer,${peer/\"key\":\"?/\"key\":\"A}")" $U/api/apply)" 400
+is "the same network twice is refused" "$(code "${J[@]}" -d "$(conf "$peer,$(sed "s|\"key\":\"[^\"]*|\"key\":\"$(wg genkey)|" <<<"$peer")")" $U/api/apply)" 400
 has "and it says why" "$(cat "$tmp/out")" "la rete 10.40.3.2 compare due volte"
 has "a refused apply leaves the routes" "$(on "$f" ip route)" "192.168.50.0/24 dev wg-casa"
 
